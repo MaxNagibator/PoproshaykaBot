@@ -19,7 +19,8 @@ public sealed class TileHeaderLine : Panel
             return (title, available - title);
         }
 
-        var titleWidth = Math.Floor(Math.Min(title, Math.Max(available - status - 1, available * TitleFloorShare)));
+        var cap = Math.Max(available - status - 1, available * TitleFloorShare);
+        var titleWidth = title <= cap ? title : Math.Floor(cap);
 
         return (titleWidth, available - titleWidth);
     }

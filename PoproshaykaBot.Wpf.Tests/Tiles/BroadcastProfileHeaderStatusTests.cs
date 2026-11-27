@@ -52,6 +52,7 @@ public class BroadcastProfileHeaderStatusTests
     [TestCase(190, 150, 78, 111, 79,TestName = "Короткий_статус_целиком_заголовок_режется")]
     [TestCase(190, 150, 200, 95, 95, TestName = "Длинный_статус_не_режет_заголовок_ниже_половины")]
     [TestCase(190, 60, 300, 60, 130, TestName = "Короткий_заголовок_отдаёт_статусу_всё_остальное")]
+    [TestCase(360, 45.42, 340, 45.42, 314.58, TestName = "Дробная_ширина_короткого_заголовка_не_режется_по_Floor")]
     [TestCase(0, 150, 80, 0, 0, TestName = "Нулевая_ширина_без_отрицательных_слотов")]
     public void Строка_шапки_делит_ширину_заголовка_и_статуса(double available, double title, double status, double expectedTitle, double expectedStatus)
     {
