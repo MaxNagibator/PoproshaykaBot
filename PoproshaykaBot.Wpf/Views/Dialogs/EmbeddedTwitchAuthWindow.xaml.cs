@@ -3,6 +3,7 @@ using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels.Dialogs;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -80,6 +81,19 @@ public partial class EmbeddedTwitchAuthWindow : Window
         }
     }
 
+    internal static bool TryResolveNewWindowNavigationUri(string? rawUri, [NotNullWhen(true)] out string? targetUri)
+    {
+        if (Uri.TryCreate(rawUri, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            targetUri = uri.AbsoluteUri;
+            return true;
+        }
+
+        targetUri = null;
+        return false;
+    }
+
     private static void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
     {
         if (sender is not CoreWebView2 core)
@@ -87,8 +101,11 @@ public partial class EmbeddedTwitchAuthWindow : Window
             return;
         }
 
-        e.NewWindow = core;
         e.Handled = true;
+        if (TryResolveNewWindowNavigationUri(e.Uri, out var targetUri))
+        {
+            core.Navigate(targetUri);
+        }
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)

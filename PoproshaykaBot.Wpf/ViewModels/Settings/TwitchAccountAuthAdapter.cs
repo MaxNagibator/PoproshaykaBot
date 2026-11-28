@@ -30,6 +30,8 @@ public sealed class TwitchAccountAuthAdapter :
     private readonly IEmbeddedTwitchAuthDialog _embeddedAuth;
 
     private TwitchAccountSettings _draft = new();
+    private TwitchAccountSettings _loaded = new();
+    private bool _credentialsModifiedInDraft;
 
     public TwitchAccountAuthAdapter(
         PlatformAuthRole role,
@@ -103,6 +105,8 @@ public sealed class TwitchAccountAuthAdapter :
         }
 
         _draft = JsonStoreClone.DeepClone(twitchAccount);
+        _loaded = JsonStoreClone.DeepClone(twitchAccount);
+        _credentialsModifiedInDraft = false;
     }
 
     public void SaveTo(IRoleAccountSettings target)
@@ -112,14 +116,22 @@ public sealed class TwitchAccountAuthAdapter :
             throw new ArgumentException("Ожидались настройки аккаунта Twitch.", nameof(target));
         }
 
-        twitchTarget.AccessToken = _draft.AccessToken;
-        twitchTarget.RefreshToken = _draft.RefreshToken;
-        twitchTarget.Login = _draft.Login;
-        twitchTarget.UserId = _draft.UserId;
-        twitchTarget.BrowserProfileName = _draft.BrowserProfileName;
+        if (_credentialsModifiedInDraft)
+        {
+            CopyCredentials(_draft, twitchTarget);
+        }
+        else
+        {
+            var live = _accountsStore.Load(_role);
+            var source = HasCredentialChanges(_loaded, live)
+                ? live
+                : HasAnyAccountState(twitchTarget) && HasCredentialChanges(_loaded, twitchTarget)
+                    ? twitchTarget
+                    : _draft;
+            CopyCredentials(source, twitchTarget);
+        }
+
         twitchTarget.Scopes = [.._draft.Scopes];
-        twitchTarget.StoredScopes = [.._draft.StoredScopes];
-        twitchTarget.AccessTokenExpiresAt = _draft.AccessTokenExpiresAt;
     }
 
     public string ReadAccessToken() => _draft.AccessToken;
@@ -156,6 +168,7 @@ public sealed class TwitchAccountAuthAdapter :
         _draft.BrowserProfileName = null;
         _draft.AccessTokenExpiresAt = null;
         _draft.StoredScopes = [];
+        _credentialsModifiedInDraft = true;
     }
 
     public void ClearDraft()
@@ -167,6 +180,7 @@ public sealed class TwitchAccountAuthAdapter :
         _draft.BrowserProfileName = null;
         _draft.AccessTokenExpiresAt = null;
         _draft.StoredScopes = [];
+        _credentialsModifiedInDraft = true;
     }
 
     public bool TryPrepareBrowserAuthorization(
@@ -198,6 +212,7 @@ public sealed class TwitchAccountAuthAdapter :
             ct);
 
         result.ApplyTo(_draft, now);
+        _credentialsModifiedInDraft = true;
 
         return new(
             Succeeded: true,
@@ -234,6 +249,7 @@ public sealed class TwitchAccountAuthAdapter :
             && !string.IsNullOrEmpty(flow.AccessToken))
         {
             flow.ApplyTo(_draft, now);
+            _credentialsModifiedInDraft = true;
             return new(
                 Succeeded: true,
                 IsWarning: false,
@@ -311,6 +327,8 @@ public sealed class TwitchAccountAuthAdapter :
         _draft.Scopes = [..refreshedLive.Scopes];
         _draft.StoredScopes = [..refreshedLive.StoredScopes];
         _draft.AccessTokenExpiresAt = refreshedLive.AccessTokenExpiresAt;
+        _loaded = JsonStoreClone.DeepClone(_draft);
+        _credentialsModifiedInDraft = false;
 
         return new(
             Succeeded: true,
@@ -403,5 +421,38 @@ public sealed class TwitchAccountAuthAdapter :
     private static string[] ParseScopes(string scopesText)
     {
         return scopesText.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    private static void CopyCredentials(TwitchAccountSettings source, TwitchAccountSettings target)
+    {
+        target.AccessToken = source.AccessToken;
+        target.RefreshToken = source.RefreshToken;
+        target.Login = source.Login;
+        target.UserId = source.UserId;
+        target.BrowserProfileName = source.BrowserProfileName;
+        target.StoredScopes = [..source.StoredScopes];
+        target.AccessTokenExpiresAt = source.AccessTokenExpiresAt;
+    }
+
+    private static bool HasCredentialChanges(TwitchAccountSettings baseline, TwitchAccountSettings current)
+    {
+        return !string.Equals(baseline.AccessToken, current.AccessToken, StringComparison.Ordinal)
+            || !string.Equals(baseline.RefreshToken, current.RefreshToken, StringComparison.Ordinal)
+            || !string.Equals(baseline.Login, current.Login, StringComparison.Ordinal)
+            || !string.Equals(baseline.UserId, current.UserId, StringComparison.Ordinal)
+            || !string.Equals(baseline.BrowserProfileName, current.BrowserProfileName, StringComparison.Ordinal)
+            || baseline.AccessTokenExpiresAt != current.AccessTokenExpiresAt
+            || !baseline.StoredScopes.SequenceEqual(current.StoredScopes, StringComparer.Ordinal);
+    }
+
+    private static bool HasAnyAccountState(TwitchAccountSettings account)
+    {
+        return !string.IsNullOrEmpty(account.AccessToken)
+            || !string.IsNullOrEmpty(account.RefreshToken)
+            || !string.IsNullOrEmpty(account.Login)
+            || !string.IsNullOrEmpty(account.UserId)
+            || !string.IsNullOrEmpty(account.BrowserProfileName)
+            || account.AccessTokenExpiresAt is not null
+            || account.StoredScopes.Length > 0;
     }
 }

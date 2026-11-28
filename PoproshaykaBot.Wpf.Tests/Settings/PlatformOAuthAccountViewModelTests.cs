@@ -322,6 +322,172 @@ public sealed class PlatformOAuthAccountViewModelTests
         Assert.That(twitchBot.ResetScopesCommand.CanExecute(null), Is.False);
     }
 
+    [Test]
+    public void Twitch_adapter_SaveTo_preserves_background_refreshed_tokens_and_stored_scopes_when_credentials_unchanged()
+    {
+        var accountsStore = new AccountsStore(filePath: Path.Combine(_directory, "accounts-bg.json"));
+        var t1 = new DateTimeOffset(2026, 11, 28, 10, 0, 0, TimeSpan.Zero);
+        var t2 = t1.AddHours(4);
+        var initial = new TwitchAccountSettings
+        {
+            AccessToken = "old-access",
+            RefreshToken = "old-refresh",
+            Login = "bot",
+            UserId = "42",
+            Scopes = [TwitchScopes.UserReadChat],
+            StoredScopes = [TwitchScopes.UserReadChat],
+            AccessTokenExpiresAt = t1,
+        };
+        accountsStore.UpsertContext(PlatformAuthRole.Bot, AuthContextIds.Default, "bot", initial);
+
+        var adapter = new TwitchAccountAuthAdapter(
+            PlatformAuthRole.Bot,
+            new FakeTwitchService(),
+            accountsStore,
+            () => new("tw-client", "tw-secret", "http://localhost:8080/callback", "channel"),
+            new StubEmbeddedTwitchAuthDialog());
+        using var vm = new PlatformOAuthAccountViewModel(
+            adapter,
+            new RecordingDialogService { ConfirmResult = true },
+            new StubShellLauncher(),
+            new ManualUiDispatcher(),
+            TimeProvider.System,
+            new RecordingLogger());
+
+        vm.Load(initial);
+        vm.ScopesText = $"{TwitchScopes.UserReadChat} {TwitchScopes.UserWriteChat} {TwitchScopes.UserManageWhispers}";
+
+        var inMemoryRefreshedTarget = new TwitchAccountSettings
+        {
+            AccessToken = "target-bg-access",
+            RefreshToken = "target-bg-refresh",
+            Login = "bot",
+            UserId = "42",
+            Scopes = [TwitchScopes.UserReadChat],
+            StoredScopes = [TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat],
+            AccessTokenExpiresAt = t2,
+        };
+        vm.SaveTo(inMemoryRefreshedTarget);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(inMemoryRefreshedTarget.AccessToken, Is.EqualTo("target-bg-access"));
+            Assert.That(inMemoryRefreshedTarget.RefreshToken, Is.EqualTo("target-bg-refresh"));
+            Assert.That(inMemoryRefreshedTarget.StoredScopes, Is.EqualTo(new[] { TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat }));
+            Assert.That(inMemoryRefreshedTarget.AccessTokenExpiresAt, Is.EqualTo(t2));
+            Assert.That(inMemoryRefreshedTarget.Scopes, Is.EqualTo(new[] { TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat, TwitchScopes.UserManageWhispers }));
+        }
+
+        accountsStore.Mutate(PlatformAuthRole.Bot, account =>
+        {
+            account.AccessToken = "store-bg-access";
+            account.RefreshToken = "store-bg-refresh";
+            account.StoredScopes = [TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat];
+            account.AccessTokenExpiresAt = t2;
+        });
+
+        var freshTarget = new TwitchAccountSettings();
+        vm.SaveTo(freshTarget);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(freshTarget.AccessToken, Is.EqualTo("store-bg-access"));
+            Assert.That(freshTarget.RefreshToken, Is.EqualTo("store-bg-refresh"));
+            Assert.That(freshTarget.StoredScopes, Is.EqualTo(new[] { TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat }));
+            Assert.That(freshTarget.AccessTokenExpiresAt, Is.EqualTo(t2));
+            Assert.That(freshTarget.Scopes, Is.EqualTo(new[] { TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat, TwitchScopes.UserManageWhispers }));
+        }
+
+        var t3 = t2.AddHours(4);
+        accountsStore.Mutate(PlatformAuthRole.Bot, account =>
+        {
+            account.AccessToken = "store-bg-access-2";
+            account.RefreshToken = "store-bg-refresh-2";
+            account.StoredScopes = [TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat, TwitchScopes.UserManageWhispers];
+            account.AccessTokenExpiresAt = t3;
+        });
+
+        var staleAfterFirstRefreshTarget = new TwitchAccountSettings
+        {
+            AccessToken = "target-bg-access",
+            RefreshToken = "target-bg-refresh",
+            Login = "bot",
+            UserId = "42",
+            Scopes = [TwitchScopes.UserReadChat],
+            StoredScopes = [TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat],
+            AccessTokenExpiresAt = t2,
+        };
+        vm.SaveTo(staleAfterFirstRefreshTarget);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(staleAfterFirstRefreshTarget.AccessToken, Is.EqualTo("store-bg-access-2"));
+            Assert.That(staleAfterFirstRefreshTarget.RefreshToken, Is.EqualTo("store-bg-refresh-2"));
+            Assert.That(staleAfterFirstRefreshTarget.StoredScopes, Is.EqualTo(new[] { TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat, TwitchScopes.UserManageWhispers }));
+            Assert.That(staleAfterFirstRefreshTarget.AccessTokenExpiresAt, Is.EqualTo(t3));
+            Assert.That(staleAfterFirstRefreshTarget.Scopes, Is.EqualTo(new[] { TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat, TwitchScopes.UserManageWhispers }));
+        }
+    }
+
+    [Test]
+    public void Twitch_adapter_SaveTo_applies_explicit_manual_edit_and_clear_over_background_refresh()
+    {
+        var accountsStore = new AccountsStore(filePath: Path.Combine(_directory, "accounts-override.json"));
+        var initial = new TwitchAccountSettings
+        {
+            AccessToken = "old-access",
+            RefreshToken = "old-refresh",
+            Login = "bot",
+            UserId = "42",
+            StoredScopes = [TwitchScopes.UserReadChat],
+        };
+        accountsStore.UpsertContext(PlatformAuthRole.Bot, AuthContextIds.Default, "bot", initial);
+
+        var adapter = new TwitchAccountAuthAdapter(
+            PlatformAuthRole.Bot,
+            new FakeTwitchService(),
+            accountsStore,
+            () => new("tw-client", "tw-secret", "http://localhost:8080/callback", "channel"),
+            new StubEmbeddedTwitchAuthDialog());
+        using var vm = new PlatformOAuthAccountViewModel(
+            adapter,
+            new RecordingDialogService { ConfirmResult = true },
+            new StubShellLauncher(),
+            new ManualUiDispatcher(),
+            TimeProvider.System,
+            new RecordingLogger());
+
+        vm.Load(initial);
+
+        accountsStore.Mutate(PlatformAuthRole.Bot, account =>
+        {
+            account.AccessToken = "store-bg-access";
+            account.RefreshToken = "store-bg-refresh";
+            account.StoredScopes = [TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat];
+        });
+
+        vm.AccessTokenValue = "manual-access";
+        var manualTarget = new TwitchAccountSettings();
+        vm.SaveTo(manualTarget);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(manualTarget.AccessToken, Is.EqualTo("manual-access"));
+            Assert.That(manualTarget.StoredScopes, Is.Empty);
+        }
+
+        vm.ClearCommand.Execute(null);
+        var clearedTarget = accountsStore.Load(PlatformAuthRole.Bot);
+        vm.SaveTo(clearedTarget);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(clearedTarget.AccessToken, Is.Empty);
+            Assert.That(clearedTarget.RefreshToken, Is.Empty);
+            Assert.That(clearedTarget.StoredScopes, Is.Empty);
+        }
+    }
+
     private PlatformOAuthAccountViewModel CreateTwitchVm(
         bool confirmResult = true,
         RecordingDialogService? dialogs = null,

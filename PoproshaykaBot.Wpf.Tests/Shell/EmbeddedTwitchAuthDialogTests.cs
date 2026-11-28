@@ -4,6 +4,7 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Twitch.Auth;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels.Dialogs;
+using PoproshaykaBot.Wpf.Views.Dialogs;
 
 namespace PoproshaykaBot.Wpf.Tests.Shell;
 
@@ -153,6 +154,30 @@ public class EmbeddedTwitchAuthDialogTests
 
         viewModel.Cancel();
         await flow;
+    }
+
+    [TestCase("https://id.twitch.tv/login", true, "https://id.twitch.tv/login")]
+    [TestCase("http://localhost:8080/callback?code=1", true, "http://localhost:8080/callback?code=1")]
+    [TestCase("HTTPS://twitch.tv/", true, "https://twitch.tv/")]
+    [TestCase("javascript:alert(1)", false, null)]
+    [TestCase("about:blank", false, null)]
+    [TestCase("file:///C:/temp/test.html", false, null)]
+    [TestCase("/relative/path", false, null)]
+    [TestCase("", false, null)]
+    [TestCase("   ", false, null)]
+    [TestCase(null, false, null)]
+    public void Новое_окно_перенаправляет_только_http_и_https_адреса(
+        string? rawUri,
+        bool expectedAllowed,
+        string? expectedTarget)
+    {
+        var allowed = EmbeddedTwitchAuthWindow.TryResolveNewWindowNavigationUri(rawUri, out var targetUri);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(allowed, Is.EqualTo(expectedAllowed));
+            Assert.That(targetUri, Is.EqualTo(expectedTarget));
+        }
     }
 
     private static EmbeddedTwitchAuthDialogViewModel Create(FakeOAuthService oauth)
