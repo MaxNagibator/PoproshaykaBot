@@ -47,6 +47,7 @@ public sealed class PollEventSubscriber(
 
         eventSubClient.OnSessionWelcome += HandleSessionWelcomeAsync;
         eventSubClient.OnNotification += HandleNotificationAsync;
+        eventSubClient.OnSessionReconnect += HandleSessionReconnectAsync;
         eventSubClient.OnRevocation += HandleRevocationAsync;
         eventSubClient.OnDisconnected += HandleDisconnectedAsync;
         _subscribed = true;
@@ -70,6 +71,7 @@ public sealed class PollEventSubscriber(
 
         eventSubClient.OnSessionWelcome -= HandleSessionWelcomeAsync;
         eventSubClient.OnNotification -= HandleNotificationAsync;
+        eventSubClient.OnSessionReconnect -= HandleSessionReconnectAsync;
         eventSubClient.OnRevocation -= HandleRevocationAsync;
         eventSubClient.OnDisconnected -= HandleDisconnectedAsync;
         _subscribed = false;
@@ -155,6 +157,12 @@ public sealed class PollEventSubscriber(
     private void RefreshHealth()
     {
         IsHealthy = SubscriptionTypes.All(_ledger.Holds);
+    }
+
+    private Task HandleSessionReconnectAsync(EventSubReconnectArgs args, CancellationToken ct)
+    {
+        _retry.MigrateSession(args.OldSessionId, args.NewSessionId);
+        return Task.CompletedTask;
     }
 
     private Task HandleDisconnectedAsync(EventSubDisconnectedArgs args, CancellationToken ct)

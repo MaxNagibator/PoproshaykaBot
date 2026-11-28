@@ -5,6 +5,7 @@ using PoproshaykaBot.Core.Infrastructure.Events.Broadcasting;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Twitch.Chat;
+using System.Diagnostics.CodeAnalysis;
 
 namespace PoproshaykaBot.Core.Broadcast;
 
@@ -95,6 +96,9 @@ public sealed class BroadcastScheduler(
             return;
         }
 
+        CancellationTokenSource? previousCts;
+        PeriodicTimer? previousTimer;
+
         lock (_stateLock)
         {
             _channel = channel;
@@ -107,24 +111,34 @@ public sealed class BroadcastScheduler(
 
             logger.LogInformation("Рассылка запущена для канала {Channel}. Интервал: {IntervalMinutes} мин", _channel, minutes);
 
-            _stopCts?.Cancel();
-            _stopCts?.Dispose();
+            previousCts = _stopCts;
             _stopCts = new();
 
-            _timer?.Dispose();
-            _timer = new(_interval, timeProvider);
+            previousTimer = _timer;
+            var loopTimer = new PeriodicTimer(_interval, timeProvider);
+            _timer = loopTimer;
 
             NextBroadcastTime = timeProvider.GetLocalNow().DateTime + _interval;
 
             var previousTask = _runnerTask;
-            _runnerTask = RunLoopAsync(previousTask, _stopCts.Token);
+            _runnerTask = RunLoopAsync(previousTask, _runEpoch, _channel, loopTimer, _stopCts.Token);
         }
+
+        if (previousCts is not null)
+        {
+            previousCts.Cancel();
+            previousCts.Dispose();
+        }
+
+        previousTimer?.Dispose();
 
         PublishStateChanged();
     }
 
     public void Stop()
     {
+        CancellationTokenSource? ctsToCancel;
+
         lock (_stateLock)
         {
             logger.LogInformation("Остановка планировщика рассылки для канала {Channel}", _channel);
@@ -133,7 +147,14 @@ public sealed class BroadcastScheduler(
             _runEpoch++;
             Interlocked.Exchange(ref _sentMessagesCount, 0);
             NextBroadcastTime = null;
-            _stopCts?.Cancel();
+            ctsToCancel = _stopCts;
+            _stopCts = null;
+        }
+
+        if (ctsToCancel is not null)
+        {
+            ctsToCancel.Cancel();
+            ctsToCancel.Dispose();
         }
 
         PublishStateChanged();
@@ -196,7 +217,7 @@ public sealed class BroadcastScheduler(
         logger.LogDebug("Освобождение ресурсов планировщика успешно завершено");
     }
 
-    private ChatEnqueueResult TrySend(string channel, bool manual)
+    private ChatEnqueueResult TrySend(string channel, bool manual, int? expectedEpoch = null)
     {
         lock (_sendLock)
         {
@@ -205,6 +226,11 @@ public sealed class BroadcastScheduler(
 
             lock (_stateLock)
             {
+                if (expectedEpoch is { } requiredEpoch && _runEpoch != requiredEpoch)
+                {
+                    return ChatEnqueueResult.NotConnected;
+                }
+
                 epoch = _runEpoch;
                 number = _sentMessagesCount + 1;
             }
@@ -321,7 +347,8 @@ public sealed class BroadcastScheduler(
             .Render();
     }
 
-    private async Task RunLoopAsync(Task? previousTask, CancellationToken cancellationToken)
+    [SuppressMessage("Minor Code Smell", "S6667", Justification = "Отмена по CancellationToken – штатный ход, стек исключения диагностики не добавляет.")]
+    private async Task RunLoopAsync(Task? previousTask, int loopEpoch, string loopChannel, PeriodicTimer loopTimer, CancellationToken cancellationToken)
     {
         if (previousTask != null)
         {
@@ -330,9 +357,9 @@ public sealed class BroadcastScheduler(
                 logger.LogDebug("Ожидание завершения предыдущего цикла рассылки перед запуском нового");
                 await previousTask.ConfigureAwait(false);
             }
-            catch (OperationCanceledException ex)
+            catch (OperationCanceledException)
             {
-                logger.LogDebug(ex, "Предыдущий цикл рассылки был успешно отменен");
+                logger.LogDebug("Предыдущий цикл рассылки был успешно отменен");
             }
             catch (Exception ex)
             {
@@ -340,21 +367,20 @@ public sealed class BroadcastScheduler(
             }
         }
 
-        string? loopChannel;
-        lock (_stateLock)
-        {
-            loopChannel = _channel;
-        }
-
         logger.LogDebug("Фоновый цикл рассылки запущен для канала {Channel}", loopChannel);
 
         try
         {
-            while (await _timer!.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            while (await loopTimer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
                 string? currentChannel;
                 lock (_stateLock)
                 {
+                    if (_runEpoch != loopEpoch)
+                    {
+                        break;
+                    }
+
                     currentChannel = _channel;
                 }
 
@@ -364,26 +390,32 @@ public sealed class BroadcastScheduler(
                     break;
                 }
 
-                var attempt = TrySend(currentChannel, false);
+                var attempt = TrySend(currentChannel, false, loopEpoch);
 
-                if (attempt is ChatEnqueueResult.EmptyMessage)
-                {
-                    PublishStateChanged();
-                    continue;
-                }
-
+                var stillCurrent = false;
                 lock (_stateLock)
                 {
-                    NextBroadcastTime = timeProvider.GetLocalNow().DateTime + _interval;
+                    if (_runEpoch == loopEpoch)
+                    {
+                        stillCurrent = true;
+                        if (attempt is not ChatEnqueueResult.EmptyMessage)
+                        {
+                            NextBroadcastTime = timeProvider.GetLocalNow().DateTime + _interval;
+                        }
+                    }
+                }
 
+                if (!stillCurrent)
+                {
+                    break;
                 }
 
                 PublishStateChanged();
             }
         }
-        catch (OperationCanceledException ex)
+        catch (OperationCanceledException)
         {
-            logger.LogDebug(ex, "Фоновый цикл рассылки штатно остановлен (сработал CancellationToken)");
+            logger.LogDebug("Фоновый цикл рассылки штатно остановлен (сработал CancellationToken)");
         }
         catch (Exception ex)
         {

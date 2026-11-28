@@ -279,6 +279,22 @@ public sealed class JsonStoreFormatContractTests
         Assert.That(loaded.PlatformBadgeMode, Is.EqualTo(expectedMode));
     }
 
+    [TestCase("""{"messageImageRoles":"Broadcaster, FutureRole, Vip"}""",
+        MessageImageSenderRoles.Broadcaster | MessageImageSenderRoles.Vip)]
+    [TestCase("""{"messageImageRoles":"FutureRole"}""",
+        MessageImageSenderRoles.None)]
+    [TestCase("""{"messageImageRoles":71}""",
+        (MessageImageSenderRoles)71)]
+    public void ObsChatStore_TolerantlyReadsUnknownMessageImageSenderRoles(string json, MessageImageSenderRoles expected)
+    {
+        var path = Path.Combine(_directory.FullName, "obs-chat-future-roles.json");
+        File.WriteAllText(path, json);
+
+        var loaded = new ObsChatStore(Substitute.For<IEventBus>(), NullLogger<ObsChatStore>.Instance, path).Load();
+
+        Assert.That(loaded.MessageImageRoles, Is.EqualTo(expected));
+    }
+
     [Test]
     public void ObsIntegrationStore_WritesTheFormatFixedBeforeTheSharedLayer()
     {

@@ -36,6 +36,7 @@ public sealed class GameBoxArtCache : IGameBoxArtCache
     private readonly SemaphoreSlim _network = new(1, 1);
     private readonly ConcurrentDictionary<string, string> _paths = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _misses = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTimeOffset> _imageFailures = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _images = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _indexLock = new();
 
@@ -162,6 +163,7 @@ public sealed class GameBoxArtCache : IGameBoxArtCache
         {
             File.Delete(path);
             Forget(fileName);
+            ForgetImageFailure(name);
             SaveIndexIfDirty();
         }
         catch (Exception exception)
@@ -316,6 +318,10 @@ public sealed class GameBoxArtCache : IGameBoxArtCache
                     result[name] = path;
                     consecutiveFailures = 0;
                 }
+                else if (download.SaveFailed)
+                {
+                    RememberImageFailure(name);
+                }
                 else if (download.NetworkFailed && ++consecutiveFailures >= MaxConsecutiveDownloadFailures)
                 {
                     _logger.LogDebug(
@@ -389,7 +395,7 @@ public sealed class GameBoxArtCache : IGameBoxArtCache
 
             if (!TrySave(gameName, path, bytes))
             {
-                return BoxArtDownload.Skipped;
+                return BoxArtDownload.NotSaved;
             }
 
             _paths[gameName] = path;
@@ -517,15 +523,18 @@ public sealed class GameBoxArtCache : IGameBoxArtCache
     {
         lock (_indexLock)
         {
-            if (!_misses.TryGetValue(gameName, out var missedAt))
-            {
-                return true;
-            }
-
             var now = _timeProvider.GetUtcNow();
 
-            return missedAt > now || now - missedAt >= _options.MissLifetime;
+            return !IsWithinMissLifetime(_misses, gameName, now)
+                   && !IsWithinMissLifetime(_imageFailures, gameName, now);
         }
+    }
+
+    private bool IsWithinMissLifetime(Dictionary<string, DateTimeOffset> map, string gameName, DateTimeOffset now)
+    {
+        return map.TryGetValue(gameName, out var recordedAt)
+               && recordedAt <= now
+               && now - recordedAt < _options.MissLifetime;
     }
 
     private void RememberMiss(string gameName)
@@ -534,6 +543,26 @@ public sealed class GameBoxArtCache : IGameBoxArtCache
         {
             _misses[gameName] = _timeProvider.GetUtcNow();
             _indexDirty = true;
+        }
+    }
+
+    private void RememberImageFailure(string gameName)
+    {
+        lock (_indexLock)
+        {
+            _imageFailures[gameName] = _timeProvider.GetUtcNow();
+            _indexDirty = true;
+        }
+    }
+
+    private void ForgetImageFailure(string gameName)
+    {
+        lock (_indexLock)
+        {
+            if (_imageFailures.Remove(gameName))
+            {
+                _indexDirty = true;
+            }
         }
     }
 
@@ -655,6 +684,14 @@ public sealed class GameBoxArtCache : IGameBoxArtCache
                     if (name is { Length: > 0 })
                     {
                         _misses[name.Trim()] = missedAt;
+                    }
+                }
+
+                foreach (var (name, failedAt) in model.ImageFailures ?? [])
+                {
+                    if (name is { Length: > 0 })
+                    {
+                        _imageFailures[name.Trim()] = failedAt;
                     }
                 }
 
@@ -840,6 +877,7 @@ public sealed class GameBoxArtCache : IGameBoxArtCache
             var model = new GameBoxArtIndex
             {
                 Misses = new(_misses, StringComparer.OrdinalIgnoreCase),
+                ImageFailures = new(_imageFailures, StringComparer.OrdinalIgnoreCase),
                 Images = new(_images, StringComparer.OrdinalIgnoreCase),
             };
 
@@ -905,20 +943,24 @@ public sealed class GameBoxArtCache : IGameBoxArtCache
     {
         public Dictionary<string, DateTimeOffset> Misses { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+        public Dictionary<string, DateTimeOffset> ImageFailures { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
         public Dictionary<string, DateTimeOffset> Images { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private readonly record struct CachedImage(FileInfo File, DateTimeOffset UsedAt);
 
-    private readonly record struct BoxArtDownload(string? Path, bool NetworkFailed)
+    private readonly record struct BoxArtDownload(string? Path, bool NetworkFailed, bool SaveFailed)
     {
-        public static BoxArtDownload Skipped { get; } = new(null, false);
+        public static BoxArtDownload Skipped { get; } = new(null, false, false);
 
-        public static BoxArtDownload Failed { get; } = new(null, true);
+        public static BoxArtDownload Failed { get; } = new(null, true, false);
+
+        public static BoxArtDownload NotSaved { get; } = new(null, false, true);
 
         public static BoxArtDownload Saved(string path)
         {
-            return new(path, false);
+            return new(path, false, false);
         }
     }
 }

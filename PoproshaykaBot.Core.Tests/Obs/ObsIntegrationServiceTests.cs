@@ -465,7 +465,13 @@ public sealed class ObsIntegrationServiceTests
         {
             Assert.That(_service.LastExchangeAt, Is.Not.Null);
             Assert.That(_service.LastExchangeAt, Is.EqualTo(_client.LastExchangeAt));
+            Assert.That(_service.LastEventAt, Is.Null);
         }
+
+        var eventTime = DateTimeOffset.UtcNow.AddSeconds(5);
+        _client.RecordEvent(eventTime);
+
+        Assert.That(_service.LastEventAt, Is.EqualTo(eventTime));
     }
 
     private sealed class FakeObsWebSocketClient : IObsWebSocketClient
@@ -482,9 +488,16 @@ public sealed class ObsIntegrationServiceTests
 
         public DateTimeOffset? LastExchangeAt { get; private set; }
 
+        public DateTimeOffset? LastEventAt { get; private set; }
+
         public int ConnectCount { get; private set; }
 
         public List<RequestRecord> Requests { get; } = [];
+
+        public void RecordEvent(DateTimeOffset timestamp)
+        {
+            LastEventAt = timestamp;
+        }
 
         public Task<ObsConnectionSnapshot> ConnectAsync(ObsConnectionOptions options, CancellationToken cancellationToken)
         {

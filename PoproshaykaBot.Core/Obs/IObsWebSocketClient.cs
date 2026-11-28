@@ -10,6 +10,8 @@ public interface IObsWebSocketClient : IAsyncDisposable
 
     DateTimeOffset? LastExchangeAt { get; }
 
+    DateTimeOffset? LastEventAt => null;
+
     Task<ObsConnectionSnapshot> ConnectAsync(ObsConnectionOptions options, CancellationToken cancellationToken);
 
     Task DisconnectAsync(CancellationToken cancellationToken);

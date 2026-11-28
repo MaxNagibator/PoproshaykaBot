@@ -44,6 +44,7 @@ public sealed class ChannelUpdateSubscriber(
 
         eventSubClient.OnSessionWelcome += HandleSessionWelcomeAsync;
         eventSubClient.OnNotification += HandleNotificationAsync;
+        eventSubClient.OnSessionReconnect += HandleSessionReconnectAsync;
         eventSubClient.OnRevocation += HandleRevocationAsync;
         eventSubClient.OnDisconnected += HandleDisconnectedAsync;
         _subscribed = true;
@@ -61,6 +62,7 @@ public sealed class ChannelUpdateSubscriber(
 
         eventSubClient.OnSessionWelcome -= HandleSessionWelcomeAsync;
         eventSubClient.OnNotification -= HandleNotificationAsync;
+        eventSubClient.OnSessionReconnect -= HandleSessionReconnectAsync;
         eventSubClient.OnRevocation -= HandleRevocationAsync;
         eventSubClient.OnDisconnected -= HandleDisconnectedAsync;
         _subscribed = false;
@@ -208,6 +210,12 @@ public sealed class ChannelUpdateSubscriber(
         {
             IsHealthy = true;
         }
+    }
+
+    private Task HandleSessionReconnectAsync(EventSubReconnectArgs args, CancellationToken cancellationToken)
+    {
+        _retry.MigrateSession(args.OldSessionId, args.NewSessionId);
+        return Task.CompletedTask;
     }
 
     private Task HandleDisconnectedAsync(EventSubDisconnectedArgs args, CancellationToken cancellationToken)

@@ -7,7 +7,7 @@ using System.Text.Json;
 
 namespace PoproshaykaBot.Core.Obs;
 
-public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger) : IObsWebSocketClient
+public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger, TimeProvider? timeProvider = null) : IObsWebSocketClient
 {
     private const string InputVolumeMetersEventType = "InputVolumeMeters";
 
@@ -52,10 +52,12 @@ public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger) : IOb
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly Lock _syncLock = new();
 
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private ClientWebSocket? _socket;
     private CancellationTokenSource? _receiveCts;
     private Task? _receiveTask;
     private long _lastExchangeAtUtcTicks;
+    private long _lastEventAtUtcTicks;
 
     public event EventHandler<ObsWebSocketEventArgs>? EventReceived;
 
@@ -64,6 +66,15 @@ public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger) : IOb
         get
         {
             var ticks = Interlocked.Read(ref _lastExchangeAtUtcTicks);
+            return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+        }
+    }
+
+    public DateTimeOffset? LastEventAt
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _lastEventAtUtcTicks);
             return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
         }
     }
@@ -356,7 +367,7 @@ public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger) : IOb
         }
     }
 
-    private void DispatchMessage(string json)
+    internal void DispatchMessage(string json)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
@@ -380,6 +391,8 @@ public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger) : IOb
 
     private void DispatchEvent(JsonElement data)
     {
+        Interlocked.Exchange(ref _lastEventAtUtcTicks, _timeProvider.GetUtcNow().UtcTicks);
+
         var eventType = GetOptionalString(data, "eventType") ?? string.Empty;
         if (!string.Equals(eventType, InputVolumeMetersEventType, StringComparison.Ordinal))
         {
@@ -416,7 +429,7 @@ public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger) : IOb
             return;
         }
 
-        Interlocked.Exchange(ref _lastExchangeAtUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
+        Interlocked.Exchange(ref _lastExchangeAtUtcTicks, _timeProvider.GetUtcNow().UtcTicks);
 
         var status = data.GetProperty("requestStatus");
         var response = new ObsRequestResponse(status.GetProperty("result").GetBoolean(),

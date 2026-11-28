@@ -221,6 +221,68 @@ public sealed class CommandSettingsStoreTests
         Assert.That(settings.ResolveAccessLevel("ранг"), Is.EqualTo(expected));
     }
 
+    private enum AccessBeforeFutureLevel
+    {
+        Everyone = 0,
+        Moderators = 1,
+        Broadcaster = 2,
+    }
+
+    [SuppressMessage("Major Code Smell", "S1144", Justification = "Сеттеры заполняет System.Text.Json при чтении файла глазами прошлой сборки.")]
+    [SuppressMessage("Minor Code Smell", "S3459", Justification = "Свойство заполняет System.Text.Json при чтении файла глазами прошлой сборки.")]
+    private sealed class LegacyAccessOverride
+    {
+        public bool Enabled { get; set; } = true;
+
+        public AccessBeforeFutureLevel? Access { get; set; }
+    }
+
+    [SuppressMessage("Major Code Smell", "S1144", Justification = "Сеттеры заполняет System.Text.Json при чтении файла глазами прошлой сборки.")]
+    private sealed class LegacyAccessSettings
+    {
+        public Dictionary<string, LegacyAccessOverride> Commands { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Test]
+    public void Уровень_прав_пишется_числом_и_терпимо_читает_строки_и_незнакомые_имена()
+    {
+        var store = new CommandSettingsStore(null, _path);
+        store.Mutate(settings => settings.Commands["ранг"] = new()
+        {
+            Access = CommandAccessLevel.Moderators,
+        });
+
+        using (var doc = JsonDocument.Parse(File.ReadAllText(_path)))
+        {
+            var accessElement = doc.RootElement.GetProperty("commands").GetProperty("ранг").GetProperty("access");
+            Assert.That(accessElement.ValueKind, Is.EqualTo(JsonValueKind.Number));
+            Assert.That(accessElement.GetInt32(), Is.EqualTo((int)CommandAccessLevel.Moderators));
+        }
+
+        var legacyRead = JsonSerializer.Deserialize<LegacyAccessSettings>(File.ReadAllText(_path), JsonStoreOptions.Default)!;
+        Assert.That(legacyRead.Commands["ранг"].Access, Is.EqualTo(AccessBeforeFutureLevel.Moderators));
+
+        File.WriteAllText(_path,
+            """
+            {
+              "commands": {
+                "ранг": { "enabled": true, "access": "Moderators" },
+                "донат": { "enabled": true, "access": "FutureStrictRole" },
+                "пресет": { "enabled": true, "access": null }
+              }
+            }
+            """);
+
+        var loaded = new CommandSettingsStore(null, _path).Load();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(loaded.ResolveAccessLevel("ранг"), Is.EqualTo(CommandAccessLevel.Moderators));
+            Assert.That(loaded.ResolveAccessLevel("донат"), Is.EqualTo(CommandAccessLevel.Broadcaster));
+            Assert.That(loaded.ReadAccess("пресет"), Is.Null);
+        });
+    }
+
     [Test]
     public void Файл_прошлой_сборки_читается_как_прежде()
     {

@@ -18,7 +18,7 @@ public sealed class ObsIntegrationStore
         var path = filePath ?? AppPaths.SettingsFile(SettingsFileNames.ObsIntegrationFileName);
 
         _eventBus = eventBus;
-        _store = new(path, logger, describe: Describe);
+        _store = new(path, logger, backupRedactor: AccountsTokenRedactor.RedactObsIntegration, describe: Describe);
 
         logger?.LogDebug("ObsIntegrationStore инициализирован из {FilePath}", path);
     }

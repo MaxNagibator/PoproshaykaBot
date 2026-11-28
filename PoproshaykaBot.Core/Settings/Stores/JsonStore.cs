@@ -14,6 +14,7 @@ internal sealed class JsonStore<T>
     private readonly Func<string, string>? _backupRedactor;
     private readonly Func<string, T?>? _parser;
     private readonly Func<T, string>? _describe;
+    private readonly bool _keepBackup;
     private readonly Lock _syncLock = new();
 
     private T _state;
@@ -23,7 +24,8 @@ internal sealed class JsonStore<T>
         ILogger? logger = null,
         Func<string, string>? backupRedactor = null,
         Func<string, T?>? parser = null,
-        Func<T, string>? describe = null)
+        Func<T, string>? describe = null,
+        bool? keepBackup = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(filePath);
 
@@ -32,6 +34,7 @@ internal sealed class JsonStore<T>
         _backupRedactor = backupRedactor;
         _parser = parser;
         _describe = describe;
+        _keepBackup = keepBackup ?? (backupRedactor == null);
         _state = ReadFile();
     }
 
@@ -216,7 +219,7 @@ internal sealed class JsonStore<T>
     {
         try
         {
-            AtomicFile.Save(_filePath, json, _logger, keepBackup: _backupRedactor == null);
+            AtomicFile.Save(_filePath, json, _logger, keepBackup: _keepBackup);
             return null;
         }
         catch (Exception exception)

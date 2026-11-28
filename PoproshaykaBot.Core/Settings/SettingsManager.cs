@@ -22,7 +22,7 @@ public class SettingsManager
     {
         _logger = logger;
         _settingsFilePath = settingsFilePath ?? AppPaths.SettingsFile(SettingsFileNames.SettingsFileName);
-        _store = new(_settingsFilePath, logger, parser: ParseFile, describe: SettingsDescriber.Describe);
+        _store = new(_settingsFilePath, logger, parser: ParseFile, describe: SettingsDescriber.Describe, keepBackup: false);
     }
 
     public virtual AppSettings Current

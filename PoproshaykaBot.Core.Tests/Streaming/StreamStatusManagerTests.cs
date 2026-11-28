@@ -845,4 +845,90 @@ public sealed class StreamStatusManagerTests
             Assert.That(received.Stream.StartedAt, Is.EqualTo(startedAt));
         }
     }
+
+    [Test]
+    public async Task Миграция_session_reconnect_переносит_повтор_подписки_на_новую_сессию()
+    {
+        var time = new ManualTimeProvider();
+        await using var manager = new StreamStatusManager(_eventSubClient,
+            _helix,
+            _broadcasterIdProvider,
+            _targetChannel,
+            _settingsManager,
+            _eventBus,
+            time,
+            NullLogger<StreamStatusManager>.Instance);
+
+        _helix.CreateEventSubSubscriptionAsync("stream.online",
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                "session-1",
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<string>(new HelixRequestException(HttpMethod.Post,
+                "helix/eventsub/subscriptions",
+                HttpStatusCode.Conflict,
+                "subscription already exists",
+                null)));
+
+        _helix.CreateEventSubSubscriptionAsync("stream.online",
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                "session-2",
+                Arg.Any<CancellationToken>())
+            .Returns("sub-online-migrated");
+
+        _helix.GetEventSubSubscriptionsByUserAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns([StreamSubscription("sub-foreign", "stream.online", "session-0")]);
+
+        _eventSubClient.SessionId.Returns("session-1");
+        await manager.StartAsync(NullProgress, CancellationToken.None);
+
+        _eventSubClient.OnSessionWelcome +=
+            Raise.Event<EventSubAsyncHandler<EventSubSessionWelcomeArgs>>(new EventSubSessionWelcomeArgs("session-1", 60), CancellationToken.None);
+
+        await time.WaitForPendingTimersAsync(1);
+
+        _eventSubClient.SessionId.Returns("session-2");
+        _eventSubClient.OnSessionReconnect +=
+            Raise.Event<EventSubAsyncHandler<EventSubReconnectArgs>>(new EventSubReconnectArgs("wss://example.invalid/ws", "session-1", "session-2"),
+                CancellationToken.None);
+
+        time.Advance(EventSubSubscriptionRetry.FirstDelay);
+        await Task.Yield();
+
+        await _helix.Received(1)
+            .CreateEventSubSubscriptionAsync("stream.online",
+                "1",
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                "session-2",
+                Arg.Any<CancellationToken>());
+
+        await manager.StopAsync(NullProgress, CancellationToken.None);
+    }
+
+    [Test]
+    public async Task Игнорируемая_нотификация_EventSub_не_пишет_Debug_в_журнал()
+    {
+        var recordingLogger = new RecordingLogger<StreamStatusManager>();
+        await using var manager = new StreamStatusManager(_eventSubClient,
+            _helix,
+            _broadcasterIdProvider,
+            _targetChannel,
+            _settingsManager,
+            _eventBus,
+            _clock,
+            recordingLogger);
+
+        await manager.StartAsync(NullProgress, CancellationToken.None);
+        recordingLogger.Entries.Clear();
+
+        _eventSubClient.OnNotification +=
+            Raise.Event<EventSubAsyncHandler<EventSubNotificationArgs>>(
+                new EventSubNotificationArgs("channel.chat.message", "1", "msg-1", DateTime.UtcNow, JsonElement.Parse("{}"), "sub-1"),
+                CancellationToken.None);
+
+        Assert.That(recordingLogger.Entries.Where(static entry => entry.Level >= LogLevel.Debug), Is.Empty);
+
+        await manager.StopAsync(NullProgress, CancellationToken.None);
+    }
 }

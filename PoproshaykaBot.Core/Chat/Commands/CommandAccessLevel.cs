@@ -1,5 +1,8 @@
-﻿namespace PoproshaykaBot.Core.Chat.Commands;
+﻿using System.Text.Json.Serialization;
 
+namespace PoproshaykaBot.Core.Chat.Commands;
+
+[JsonConverter(typeof(CommandAccessLevelJsonConverter))]
 public enum CommandAccessLevel
 {
     Everyone = 0,

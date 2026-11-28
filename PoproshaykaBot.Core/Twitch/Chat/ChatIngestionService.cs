@@ -84,6 +84,7 @@ public sealed class ChatIngestionService(
 
         eventSubClient.OnSessionWelcome += HandleSessionWelcomeAsync;
         eventSubClient.OnNotification += HandleNotificationAsync;
+        eventSubClient.OnSessionReconnect += HandleSessionReconnectAsync;
         eventSubClient.OnDisconnected += HandleDisconnectedAsync;
         eventSubClient.OnRevocation += HandleRevocationAsync;
         _subscribed = true;
@@ -107,6 +108,7 @@ public sealed class ChatIngestionService(
 
         eventSubClient.OnSessionWelcome -= HandleSessionWelcomeAsync;
         eventSubClient.OnNotification -= HandleNotificationAsync;
+        eventSubClient.OnSessionReconnect -= HandleSessionReconnectAsync;
         eventSubClient.OnDisconnected -= HandleDisconnectedAsync;
         eventSubClient.OnRevocation -= HandleRevocationAsync;
         _subscribed = false;
@@ -307,6 +309,12 @@ public sealed class ChatIngestionService(
         {
             logger.LogError(ex, "ChatIngestionService: ошибка обработки channel.chat.message");
         }
+    }
+
+    private Task HandleSessionReconnectAsync(EventSubReconnectArgs args, CancellationToken ct)
+    {
+        _retry.MigrateSession(args.OldSessionId, args.NewSessionId);
+        return Task.CompletedTask;
     }
 
     private Task HandleDisconnectedAsync(EventSubDisconnectedArgs args, CancellationToken ct)

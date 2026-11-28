@@ -199,7 +199,7 @@ public sealed class SseService : IAsyncDisposable
 
     public void AddChatMessage(ChatMessageData chatMessage, bool legacyClientsOnly = false)
     {
-        _logger.LogDebug("Подготовка нового сообщения чата для отправки в SSE");
+        _logger.LogTrace("Подготовка нового сообщения чата для отправки в SSE");
 
         try
         {

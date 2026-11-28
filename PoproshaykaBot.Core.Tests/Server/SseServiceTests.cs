@@ -141,6 +141,14 @@ public sealed class SseServiceTests
     }
 
     [Test]
+    public void AddChatMessage_HappyPath_DoesNotEmitDebugOrHigherLogs()
+    {
+        _service.AddChatMessage(SampleMessage());
+
+        Assert.That(_logger.Entries.Where(static entry => entry.Level >= LogLevel.Debug), Is.Empty);
+    }
+
+    [Test]
     public async Task AddChatMessage_WithRegisteredClient_DeliversFormattedSseToClient()
     {
         _service.Start();

@@ -1,4 +1,5 @@
 ﻿using System.Drawing;
+using System.Text.Json.Serialization;
 
 namespace PoproshaykaBot.Core.Settings.Obs;
 
@@ -49,6 +50,8 @@ public sealed class ObsChatSettings
     public int UserAvatarSizePixels { get; set; } = 32;
 
     public bool ShowMessageImages { get; set; } = false;
+
+    [JsonConverter(typeof(MessageImageSenderRolesJsonConverter))]
     public MessageImageSenderRoles MessageImageRoles { get; set; } = DefaultMessageImageRoles;
     public List<string> MessageImageAllowedHosts { get; set; } = [..DefaultMessageImageAllowedHosts];
     public int MessageImageMaxHeightPixels { get; set; } = 160;

@@ -1,5 +1,7 @@
-﻿using NSubstitute.ExceptionExtensions;
+﻿using Microsoft.Extensions.Logging;
+using NSubstitute.ExceptionExtensions;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Tests.Server;
 
 namespace PoproshaykaBot.Core.Tests.Infrastructure.Events;
 
@@ -447,6 +449,30 @@ public sealed class InMemoryEventBusTests
     public void ContinueAfterPublish_NullContinuation_Throws()
     {
         Assert.Throws<ArgumentNullException>(() => _bus.ContinueAfterPublish(null!));
+    }
+
+    [Test]
+    public async Task PublishAsync_HappyPath_DoesNotEmitDebugOrHigherLogs()
+    {
+        var logger = new RecordingLogger<InMemoryEventBus>();
+        var bus = new InMemoryEventBus(logger);
+        var continuationRan = CreateSignal();
+
+        using var sub = bus.Subscribe<TestEvent>((_, _) =>
+        {
+            bus.ContinueAfterPublish(() =>
+            {
+                continuationRan.SetResult();
+                return Task.CompletedTask;
+            });
+            return Task.CompletedTask;
+        });
+
+        logger.Entries.Clear();
+        await bus.PublishAsync(new TestEvent("chat-message"));
+        await continuationRan.Task.WaitAsync(WaitTimeout);
+
+        Assert.That(logger.Entries.Where(static entry => entry.Level >= LogLevel.Debug), Is.Empty);
     }
 
     private static TaskCompletionSource CreateSignal()

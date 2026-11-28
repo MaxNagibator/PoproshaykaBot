@@ -405,15 +405,16 @@ public sealed class TwitchEventSubClient(ILogger<TwitchEventSubClient> logger) :
             session.KeepaliveTimeout = TimeSpan.FromSeconds(seconds);
         }
 
-        SessionId = dto.Session.Id;
-        session.SessionId = dto.Session.Id;
-
         if (session.Predecessor is not { } predecessor)
         {
+            SessionId = dto.Session.Id;
+            session.SessionId = dto.Session.Id;
             logger.LogInformation("EventSub session_welcome: id={SessionId}, keepalive={Seconds} сек", dto.Session.Id, session.KeepaliveTimeout.TotalSeconds);
             await SafeRaiseAsync(OnSessionWelcome, new(dto.Session.Id, dto.Session.KeepaliveTimeoutSeconds), cancellationToken);
             return;
         }
+
+        session.SessionId = dto.Session.Id;
 
         lock (_stateLock)
         {
@@ -425,6 +426,7 @@ public sealed class TwitchEventSubClient(ILogger<TwitchEventSubClient> logger) :
 
         await CloseMigratedSocketAsync(predecessor);
         await SafeRaiseAsync(OnSessionReconnect, new(session.Uri.OriginalString, session.OldSessionId, dto.Session.Id), cancellationToken);
+        SessionId = dto.Session.Id;
     }
 
     private async Task HandleNotificationAsync(EventSubMessageDto message, CancellationToken cancellationToken)

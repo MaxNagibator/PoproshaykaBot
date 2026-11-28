@@ -165,6 +165,69 @@ public class BroadcastSchedulerTests
         Assert.That(_scheduler.SentMessagesCount, Is.Zero);
     }
 
+    [Test]
+    public async Task Штатная_остановка_пишет_в_лог_без_исключения_со_стеком()
+    {
+        _scheduler.Start("test-channel");
+        await WaitForPublishAsync();
+
+        _scheduler.Stop();
+        await WaitForPublishAsync();
+        await _scheduler.DisposeAsync();
+
+        var stopEntries = _logger.Entries
+            .Where(entry => entry.Message.Contains("Фоновый цикл рассылки штатно остановлен", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(stopEntries, Has.Count.EqualTo(1));
+            Assert.That(stopEntries[0].Level, Is.EqualTo(LogLevel.Debug));
+            Assert.That(stopEntries[0].Exception, Is.Null);
+        });
+    }
+
+    [Test]
+    public async Task Повторный_запуск_и_остановка_переключают_активность_без_ошибок()
+    {
+        _scheduler.Start("test-channel");
+        await WaitForPublishAsync();
+        Assert.That(_scheduler.IsActive, Is.True);
+
+        _scheduler.Start("test-channel");
+        await WaitForPublishAsync();
+        Assert.That(_scheduler.IsActive, Is.True);
+
+        _scheduler.Stop();
+        await WaitForPublishAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_scheduler.IsActive, Is.False);
+            Assert.That(_logger.Entries.Where(entry => entry.Level >= LogLevel.Warning), Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task Срабатывание_таймера_вытесненного_цикла_при_перезапуске_не_отправляет_рассылку()
+    {
+        _scheduler.Start("first-channel");
+        await WaitForPublishAsync();
+
+        var firstTimer = _time.LastCreatedTimer!;
+        _scheduler.Start("second-channel");
+        await WaitForPublishAsync();
+
+        firstTimer.Fire();
+        await Task.Delay(50);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_scheduler.SentMessagesCount, Is.Zero);
+            Assert.That(_logger.Entries.Any(entry => entry.Message.Contains("принята в очередь", StringComparison.Ordinal)), Is.False);
+        });
+    }
+
     private async Task WaitForPublishAsync()
     {
         Assert.That(await _published.WaitAsync(TimeSpan.FromSeconds(5)), Is.True, "Планировщик не опубликовал состояние");
@@ -173,6 +236,17 @@ public class BroadcastSchedulerTests
     private sealed class ManualTimerProvider : TimeProvider
     {
         private readonly List<ManualTimer> _timers = [];
+
+        public ManualTimer? LastCreatedTimer
+        {
+            get
+            {
+                lock (_timers)
+                {
+                    return _timers.Count > 0 ? _timers[^1] : null;
+                }
+            }
+        }
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
@@ -202,7 +276,7 @@ public class BroadcastSchedulerTests
         }
     }
 
-    private sealed class ManualTimer(TimerCallback callback, object? state) : ITimer
+    internal sealed class ManualTimer(TimerCallback callback, object? state) : ITimer
     {
         private bool _disposed;
 

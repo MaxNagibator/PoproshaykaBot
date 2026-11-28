@@ -484,4 +484,19 @@ public sealed class DiagnosticsSnapshotSourceTests
             Assert.That(snapshot.YouTubeQuota, Is.Null);
         });
     }
+
+    [Test]
+    public void Снимок_берёт_LastEventAt_из_событий_OBS_а_не_из_LastExchangeAt()
+    {
+        var exchangeAt = DateTimeOffset.UtcNow.AddMinutes(-2);
+        _obsClient.LastExchangeAt.Returns(exchangeAt);
+        _obsClient.LastEventAt.Returns((DateTimeOffset?)null);
+
+        Assert.That(_source.Capture().Obs!.LastEventAt, Is.Null);
+
+        var eventAt = DateTimeOffset.UtcNow.AddSeconds(-10);
+        _obsClient.LastEventAt.Returns(eventAt);
+
+        Assert.That(_source.Capture().Obs!.LastEventAt, Is.EqualTo(eventAt));
+    }
 }

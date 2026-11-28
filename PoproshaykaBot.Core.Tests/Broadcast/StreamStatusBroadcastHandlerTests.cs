@@ -111,8 +111,59 @@ public sealed class StreamStatusBroadcastHandlerTests
 
         await _eventBus.PublishAsync(new BroadcastStarted(Guid.NewGuid(), StreamingPlatform.Twitch, Channel, null, DateTimeOffset.UtcNow));
 
-        _scheduler.Received(1).Start(Channel);
-        _messenger.Received(1).SendToConnected("Стрим начался", ChatSendCategory.EventNotification);
+        Received.InOrder(() =>
+        {
+            _messenger.SendToConnected("Стрим начался", ChatSendCategory.EventNotification);
+            _scheduler.Start(Channel);
+        });
+    }
+
+    [Test]
+    public async Task BroadcastStarted_BotDisconnectedThenConnects_SendsStartMessageBeforeStartingScheduler()
+    {
+        await _eventBus.PublishAsync(new BroadcastStarted(Guid.NewGuid(), StreamingPlatform.Twitch, Channel, null, DateTimeOffset.UtcNow));
+        _livePlatforms.Add(StreamingPlatform.Twitch);
+
+        await _eventBus.PublishAsync(new PlatformConnectionChanged(StreamingPlatform.Twitch, BotLifecyclePhase.Connected));
+
+        Received.InOrder(() =>
+        {
+            _messenger.Send(StreamingPlatform.Twitch, "Стрим начался", ChatSendCategory.EventNotification);
+            _scheduler.Start(Channel);
+        });
+    }
+
+    [Test]
+    public async Task BroadcastStarted_BroadcastEndsDuringStartNotification_DoesNotStartSchedulerAfterwards()
+    {
+        using var releaseSend = new ManualResetEventSlim();
+        var sendEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _messenger.SendToConnected("Стрим начался", ChatSendCategory.EventNotification)
+            .Returns(_ =>
+            {
+                sendEntered.TrySetResult();
+                Assert.That(releaseSend.Wait(TimeSpan.FromSeconds(5)), Is.True);
+                return new BroadcastSendResult(new Dictionary<StreamingPlatform, ChatEnqueueResult>
+                {
+                    [StreamingPlatform.Twitch] = ChatEnqueueResult.Queued,
+                });
+            });
+
+        await _eventBus.PublishAsync(new PlatformConnectionChanged(StreamingPlatform.Twitch, BotLifecyclePhase.Connected));
+        _livePlatforms.Add(StreamingPlatform.Twitch);
+
+        await RunConcurrentDuringBlockedSendAsync(
+            () => _eventBus.PublishAsync(new BroadcastStarted(Guid.NewGuid(), StreamingPlatform.Twitch, Channel, null, DateTimeOffset.UtcNow)),
+            () =>
+            {
+                _livePlatforms.Clear();
+                return _eventBus.PublishAsync(new BroadcastEnded(Guid.NewGuid(), StreamingPlatform.Twitch, Channel, DateTimeOffset.UtcNow));
+            },
+            sendEntered,
+            releaseSend);
+
+        _scheduler.DidNotReceive().Start(Arg.Any<string>());
     }
 
     [Test]
@@ -597,15 +648,58 @@ public sealed class StreamStatusBroadcastHandlerTests
         await _eventBus.PublishAsync(new PlatformConnectionChanged(StreamingPlatform.YouTube, BotLifecyclePhase.Connected));
 
         _messenger.DidNotReceive().Send(StreamingPlatform.YouTube, "Стрим начался", ChatSendCategory.EventNotification);
+        _scheduler.DidNotReceive().Start(Arg.Any<string>());
 
         await _eventBus.PublishAsync(new PlatformChatAvailabilityChanged(StreamingPlatform.YouTube, true));
         _messenger.DidNotReceive().Send(StreamingPlatform.YouTube, "Стрим начался", ChatSendCategory.EventNotification);
+        _scheduler.DidNotReceive().Start(Arg.Any<string>());
 
         youtubeConnected = true;
         await _eventBus.PublishAsync(new PlatformChatAvailabilityChanged(StreamingPlatform.YouTube, true));
         await _eventBus.PublishAsync(new PlatformChatAvailabilityChanged(StreamingPlatform.YouTube, true));
 
         _messenger.Received(1).Send(StreamingPlatform.YouTube, "Стрим начался", ChatSendCategory.EventNotification);
+        Received.InOrder(() =>
+        {
+            _messenger.Send(StreamingPlatform.YouTube, "Стрим начался", ChatSendCategory.EventNotification);
+            _scheduler.Start(Channel);
+        });
+    }
+
+    [Test]
+    public async Task BroadcastEnded_DuringSchedulerStartTransition_StopsSchedulerAfterwards()
+    {
+        using var startEntered = new ManualResetEventSlim();
+        using var releaseStart = new ManualResetEventSlim();
+
+        _scheduler.When(s => s.Start(Arg.Any<string>())).Do(_ =>
+        {
+            startEntered.Set();
+            Assert.That(releaseStart.Wait(TimeSpan.FromSeconds(5)), Is.True);
+            _schedulerActive = true;
+        });
+
+        await _eventBus.PublishAsync(new PlatformConnectionChanged(StreamingPlatform.Twitch, BotLifecyclePhase.Connected));
+        _livePlatforms.Add(StreamingPlatform.Twitch);
+
+        var startTask = Task.Run(() =>
+            _eventBus.PublishAsync(new BroadcastStarted(Guid.NewGuid(), StreamingPlatform.Twitch, Channel, null, DateTimeOffset.UtcNow)));
+
+        Assert.That(startEntered.Wait(TimeSpan.FromSeconds(5)), Is.True);
+
+        var endTask = Task.Run(() =>
+        {
+            _livePlatforms.Clear();
+            return _eventBus.PublishAsync(new BroadcastEnded(Guid.NewGuid(), StreamingPlatform.Twitch, Channel, DateTimeOffset.UtcNow));
+        });
+
+        await Task.Delay(50);
+        releaseStart.Set();
+
+        await Task.WhenAll(startTask, endTask);
+
+        Assert.That(_schedulerActive, Is.False);
+        _scheduler.Received(1).Stop();
     }
 
     [TestCase(true)]

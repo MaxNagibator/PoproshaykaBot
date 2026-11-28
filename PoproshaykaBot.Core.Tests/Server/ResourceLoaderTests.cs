@@ -53,6 +53,8 @@ public sealed class ResourceLoaderTests
             Assert.That(js, Does.Contain("avatarMissTtlMs"));
             Assert.That(css, Does.Not.Contain("max-height: 100px"));
             Assert.That(css, Does.Contain("var(--exit-max-height"));
+            Assert.That(js, Does.Not.Contain("behavior: 'smooth'"));
+            Assert.That(js, Does.Contain("stopScrollAnimation"));
         }
     }
 
@@ -68,6 +70,35 @@ public sealed class ResourceLoaderTests
             Assert.That(flowCss, Does.Contain("data-overlay-theme=\"flow\""));
             Assert.That(flowCss, Does.Contain("flow-shape"));
             Assert.That(flowCss, Does.Contain("flow-medal"));
+        }
+    }
+
+    [Test]
+    public void ObsCss_OrdersSubscriberBeforeHigherRoles()
+    {
+        var css = ResourceLoader.LoadResourceText("PoproshaykaBot.Core.Assets.obs.css");
+
+        var subscriber = css.IndexOf(".message.subscriber {", StringComparison.Ordinal);
+        var vip = css.IndexOf(".message.vip {", StringComparison.Ordinal);
+        var moderator = css.IndexOf(".message.moderator {", StringComparison.Ordinal);
+        var broadcaster = css.IndexOf(".message.broadcaster {", StringComparison.Ordinal);
+
+        var subscriberAvatar = css.IndexOf(".message.subscriber .avatar {", StringComparison.Ordinal);
+        var vipAvatar = css.IndexOf(".message.vip .avatar {", StringComparison.Ordinal);
+        var moderatorAvatar = css.IndexOf(".message.moderator .avatar {", StringComparison.Ordinal);
+        var broadcasterAvatar = css.IndexOf(".message.broadcaster .avatar {", StringComparison.Ordinal);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(subscriber, Is.GreaterThanOrEqualTo(0));
+            Assert.That(vip, Is.GreaterThan(subscriber));
+            Assert.That(moderator, Is.GreaterThan(vip));
+            Assert.That(broadcaster, Is.GreaterThan(moderator));
+
+            Assert.That(subscriberAvatar, Is.GreaterThanOrEqualTo(0));
+            Assert.That(vipAvatar, Is.GreaterThan(subscriberAvatar));
+            Assert.That(moderatorAvatar, Is.GreaterThan(vipAvatar));
+            Assert.That(broadcasterAvatar, Is.GreaterThan(moderatorAvatar));
         }
     }
 }

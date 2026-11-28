@@ -140,14 +140,9 @@ body::-webkit-scrollbar {
 }
 
 /* User type differentiation */
-.message.broadcaster {
-    border-left: 3px solid var(--broadcaster-color);
-    box-shadow: var(--shadow-small), 0px 0px 10px rgba(255, 107, 107, 0.3);
-}
-
-.message.moderator {
-    border-left: 2px solid var(--moderator-color);
-    box-shadow: var(--shadow-small), 0px 0px 8px rgba(81, 207, 102, 0.2);
+.message.subscriber {
+    border-left: 1px solid var(--subscriber-color);
+    box-shadow: var(--shadow-small), 0px 0px 6px rgba(51, 154, 240, 0.15);
 }
 
 .message.vip {
@@ -155,9 +150,14 @@ body::-webkit-scrollbar {
     box-shadow: var(--shadow-small), 0px 0px 8px rgba(132, 94, 247, 0.2);
 }
 
-.message.subscriber {
-    border-left: 1px solid var(--subscriber-color);
-    box-shadow: var(--shadow-small), 0px 0px 6px rgba(51, 154, 240, 0.15);
+.message.moderator {
+    border-left: 2px solid var(--moderator-color);
+    box-shadow: var(--shadow-small), 0px 0px 8px rgba(81, 207, 102, 0.2);
+}
+
+.message.broadcaster {
+    border-left: 3px solid var(--broadcaster-color);
+    box-shadow: var(--shadow-small), 0px 0px 10px rgba(255, 107, 107, 0.3);
 }
 
 .message.first-time {
@@ -625,14 +625,9 @@ body::-webkit-scrollbar {
     display: none;
 }
 
-.message.broadcaster .avatar {
-    border-color: var(--broadcaster-color);
-    box-shadow: 0 0 8px rgba(255, 107, 107, 0.5);
-}
-
-.message.moderator .avatar {
-    border-color: var(--moderator-color);
-    box-shadow: 0 0 6px rgba(81, 207, 102, 0.45);
+.message.subscriber .avatar {
+    border-color: var(--subscriber-color);
+    box-shadow: 0 0 4px rgba(51, 154, 240, 0.4);
 }
 
 .message.vip .avatar {
@@ -640,9 +635,14 @@ body::-webkit-scrollbar {
     box-shadow: 0 0 6px rgba(132, 94, 247, 0.45);
 }
 
-.message.subscriber .avatar {
-    border-color: var(--subscriber-color);
-    box-shadow: 0 0 4px rgba(51, 154, 240, 0.4);
+.message.moderator .avatar {
+    border-color: var(--moderator-color);
+    box-shadow: 0 0 6px rgba(81, 207, 102, 0.45);
+}
+
+.message.broadcaster .avatar {
+    border-color: var(--broadcaster-color);
+    box-shadow: 0 0 8px rgba(255, 107, 107, 0.5);
 }
 
 .message.first-time .avatar {

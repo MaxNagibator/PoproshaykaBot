@@ -145,7 +145,7 @@ public sealed class DiagnosticsSnapshotSource(
         var isEnabled = obsIntegrationStore?.Load().Enabled;
         return new(
             ResolveObsState(current),
-            obs.LastExchangeAt,
+            obs.LastEventAt,
             isEnabled,
             current.ObsWebSocketVersion,
             current.ErrorMessage);

@@ -136,9 +136,25 @@ public sealed class EventSubSubscriptionRetryTests
     }
 
     [Test]
-    public async Task Повтор_ограничен_потолком_попыток_и_сдаётся_одним_предупреждением()
+    public async Task Повтор_после_потолка_продолжает_с_редкой_выдержкой_и_подхватывает_освободившуюся_подписку()
     {
-        SetUpCreate(Conflict());
+        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns(
+                Conflict(),
+                Conflict(),
+                Conflict(),
+                Conflict(),
+                Conflict(),
+                Conflict(),
+                Conflict(),
+                Conflict(),
+                Conflict(),
+                Conflict(),
+                Task.FromResult("sub-after-cap"));
 
         await CreateAsync(CancellationToken.None);
 
@@ -148,10 +164,7 @@ public sealed class EventSubSubscriptionRetryTests
             _time.Advance(EventSubSubscriptionRetry.MaxDelay);
         }
 
-        await _time.WaitForPendingTimersAsync(0);
-        _time.Advance(EventSubSubscriptionRetry.MaxDelay);
-
-        await ReceivedCreates(1 + EventSubSubscriptionRetry.MaxAttempts);
+        await _time.WaitForPendingTimersAsync(1);
 
         var warnings = _logger.Entries.Where(x => x.Level >= LogLevel.Warning).ToArray();
 
@@ -160,7 +173,186 @@ public sealed class EventSubSubscriptionRetryTests
             Assert.That(warnings, Has.Length.EqualTo(2));
             Assert.That(warnings[^1].Message, Does.Contain("после 8 попыток повтора"));
             Assert.That(_retried.Task.IsCompleted, Is.False);
+            Assert.That(_time.PendingTimers, Is.EqualTo(1));
         }
+
+        _time.Advance(EventSubSubscriptionRetry.MaxDelay);
+        await ReceivedCreates(1 + EventSubSubscriptionRetry.MaxAttempts);
+
+        _time.Advance(EventSubSubscriptionRetry.SlowDelay - EventSubSubscriptionRetry.MaxDelay);
+        await _time.WaitForPendingTimersAsync(1);
+        Assert.That(_logger.Entries.Count(x => x.Level >= LogLevel.Warning), Is.EqualTo(2));
+
+        _time.Advance(EventSubSubscriptionRetry.SlowDelay);
+        var retried = await _retried.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(retried.Outcome, Is.EqualTo(EventSubSubscribeOutcome.Created));
+            Assert.That(retried.SubscriptionIds, Is.EqualTo(new[] { "sub-after-cap" }));
+            Assert.That(_logger.Entries.Count(x => x.Level >= LogLevel.Warning), Is.EqualTo(2));
+            Assert.That(_time.PendingTimers, Is.Zero);
+        }
+
+        await ReceivedCreates(1 + EventSubSubscriptionRetry.MaxAttempts + 2);
+    }
+
+    [Test]
+    public async Task Миграция_сессии_переносит_активный_повтор_на_новую_сессию()
+    {
+        _helix.CreateEventSubSubscriptionAsync(Type,
+                "2",
+                Condition,
+                CurrentSession,
+                Arg.Any<CancellationToken>())
+            .Returns(_ => Conflict());
+
+        _helix.CreateEventSubSubscriptionAsync(Type,
+                "2",
+                Condition,
+                "session-migrated",
+                Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult("sub-migrated"));
+
+        await CreateAsync(CancellationToken.None);
+        await _time.WaitForPendingTimersAsync(1);
+
+        _eventSubClient.SessionId.Returns("session-migrated");
+        _retry.MigrateSession(CurrentSession, "session-migrated");
+
+        _time.Advance(EventSubSubscriptionRetry.FirstDelay);
+
+        var retried = await _retried.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(retried.Outcome, Is.EqualTo(EventSubSubscribeOutcome.Created));
+            Assert.That(retried.SubscriptionIds, Is.EqualTo(new[] { "sub-migrated" }));
+            Assert.That(_time.PendingTimers, Is.Zero);
+        }
+
+        await ReceivedCreates(CurrentSession, 1);
+        await ReceivedCreates("session-migrated", 1);
+    }
+
+    [Test]
+    public async Task Миграция_во_время_первого_создания_переносит_повтор_на_новую_сессию()
+    {
+        var lookup = new TaskCompletionSource<IReadOnlyList<EventSubSubscriptionInfo>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _helix.CreateEventSubSubscriptionAsync(Type, "2", Condition, CurrentSession, Arg.Any<CancellationToken>())
+            .Returns(_ => Conflict());
+        _helix.CreateEventSubSubscriptionAsync(Type, "2", Condition, "session-migrated", Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult("sub-migrated"));
+        _helix.GetEventSubSubscriptionsByUserAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns(lookup.Task);
+
+        var first = CreateAsync(CancellationToken.None);
+
+        _eventSubClient.SessionId.Returns("session-migrated");
+        _retry.MigrateSession(CurrentSession, "session-migrated");
+
+        lookup.SetResult([
+            new EventSubSubscriptionInfo("sub-foreign",
+                Type,
+                "enabled",
+                "session-other",
+                new Dictionary<string, string> { ["broadcaster_user_id"] = BroadcasterId }),
+        ]);
+
+        Assert.That((await first.WaitAsync(TimeSpan.FromSeconds(5))).Outcome, Is.EqualTo(EventSubSubscribeOutcome.TakenByOtherSession));
+
+        await _time.WaitForPendingTimersAsync(1);
+        _time.Advance(EventSubSubscriptionRetry.FirstDelay);
+
+        var retried = await _retried.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(retried.SubscriptionIds, Is.EqualTo(new[] { "sub-migrated" }));
+        await ReceivedCreates("session-migrated", 1);
+    }
+
+    [Test]
+    public async Task Миграция_во_время_выполнения_запроса_повтора_проверяет_подписку_на_новой_сессии_без_удаления()
+    {
+        var session = CurrentSession;
+        _eventSubClient.SessionId.Returns(_ => session);
+
+        var calls = 0;
+        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var requestedSession = call.ArgAt<string>(3);
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    return Conflict();
+                }
+
+                if (string.Equals(requestedSession, CurrentSession, StringComparison.Ordinal))
+                {
+                    session = "session-migrated";
+                    _retry.MigrateSession(CurrentSession, "session-migrated");
+                    return Task.FromResult("sub-in-flight");
+                }
+
+                return Conflict();
+            });
+
+        _helix.GetEventSubSubscriptionsByUserAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult<IReadOnlyList<EventSubSubscriptionInfo>>([
+                new EventSubSubscriptionInfo(
+                    string.Equals(session, "session-migrated", StringComparison.Ordinal) ? "sub-in-flight" : "sub-foreign",
+                    Type,
+                    "enabled",
+                    string.Equals(session, "session-migrated", StringComparison.Ordinal) ? "session-migrated" : "session-other",
+                    new Dictionary<string, string> { ["broadcaster_user_id"] = BroadcasterId }),
+            ]));
+
+        await CreateAsync(CancellationToken.None);
+        await _time.WaitForPendingTimersAsync(1);
+        _time.Advance(EventSubSubscriptionRetry.FirstDelay);
+
+        var retried = await _retried.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(retried.Outcome, Is.EqualTo(EventSubSubscribeOutcome.Reused));
+            Assert.That(retried.SubscriptionIds, Is.EqualTo(new[] { "sub-in-flight" }));
+            Assert.That(_time.PendingTimers, Is.Zero);
+        }
+
+        await _helix.DidNotReceive().DeleteEventSubSubscriptionAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task Отмена_welcome_после_миграции_не_воскрешает_предыдущий_повтор()
+    {
+        var lookup = new TaskCompletionSource<IReadOnlyList<EventSubSubscriptionInfo>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _helix.CreateEventSubSubscriptionAsync(Type, "2", Condition, CurrentSession, Arg.Any<CancellationToken>())
+            .Returns(_ => Conflict());
+        _helix.GetEventSubSubscriptionsByUserAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns(lookup.Task);
+
+        var first = CreateAsync(CancellationToken.None);
+
+        _eventSubClient.SessionId.Returns("session-migrated");
+        _retry.MigrateSession(CurrentSession, "session-migrated");
+        _retry.Cancel();
+
+        lookup.SetResult([
+            new EventSubSubscriptionInfo("sub-foreign",
+                Type,
+                "enabled",
+                "session-other",
+                new Dictionary<string, string> { ["broadcaster_user_id"] = BroadcasterId }),
+        ]);
+
+        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(_time.PendingTimers, Is.Zero);
+        _time.Advance(EventSubSubscriptionRetry.SlowDelay);
+        await ReceivedCreates(CurrentSession, 1);
+        await ReceivedCreates("session-migrated", 0);
     }
 
     [Test]
@@ -397,9 +589,7 @@ public sealed class EventSubSubscriptionRetryTests
             _time.Advance(EventSubSubscriptionRetry.MaxDelay);
         }
 
-        await _time.WaitForPendingTimersAsync(0);
-        _time.Advance(EventSubSubscriptionRetry.MaxDelay);
-        await ReceivedCreates(1 + EventSubSubscriptionRetry.MaxAttempts);
+        await _time.WaitForPendingTimersAsync(1);
 
         var warnings = _logger.Entries.Where(x => x.Level >= LogLevel.Warning).ToArray();
 
@@ -409,6 +599,9 @@ public sealed class EventSubSubscriptionRetryTests
             Assert.That(warnings[^1].Message, Does.Contain("найти занявшую её подписку не удалось"));
             Assert.That(_retried.Task.IsCompleted, Is.False);
         }
+
+        await _retry.CancelAndDrainAsync(CancellationToken.None);
+        await ReceivedCreates(1 + EventSubSubscriptionRetry.MaxAttempts);
     }
 
     [Test]
@@ -456,6 +649,84 @@ public sealed class EventSubSubscriptionRetryTests
         await drain.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
+    [Test]
+    public async Task Миграция_сессии_до_обновления_SessionId_не_обрывает_повтор()
+    {
+        _helix.CreateEventSubSubscriptionAsync(Type,
+                "2",
+                Condition,
+                CurrentSession,
+                Arg.Any<CancellationToken>())
+            .Returns(_ => Conflict());
+
+        _helix.CreateEventSubSubscriptionAsync(Type,
+                "2",
+                Condition,
+                "session-migrated",
+                Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult("sub-migrated"));
+
+        await CreateAsync(CancellationToken.None);
+        await _time.WaitForPendingTimersAsync(1);
+
+        // MigrateSession вызывается из OnSessionReconnect до переключения SessionId клиента
+        _retry.MigrateSession(CurrentSession, "session-migrated");
+        _time.Advance(EventSubSubscriptionRetry.FirstDelay);
+
+        var retried = await _retried.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(retried.Outcome, Is.EqualTo(EventSubSubscribeOutcome.Created));
+            Assert.That(retried.SubscriptionIds, Is.EqualTo(new[] { "sub-migrated" }));
+        }
+    }
+
+    [Test]
+    public async Task Остановка_во_время_перепроверки_мигрировавшей_подписки_удаляет_созданный_id()
+    {
+        var secondAttemptStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondAttemptGate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _helix.CreateEventSubSubscriptionAsync(Type,
+                "2",
+                Condition,
+                CurrentSession,
+                Arg.Any<CancellationToken>())
+            .Returns(
+                _ => Conflict(),
+                _ =>
+                {
+                    _retry.MigrateSession(CurrentSession, "session-migrated");
+                    _eventSubClient.SessionId.Returns("session-migrated");
+                    return Task.FromResult("sub-old-session");
+                });
+
+        _helix.CreateEventSubSubscriptionAsync(Type,
+                "2",
+                Condition,
+                "session-migrated",
+                Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var token = call.Arg<CancellationToken>();
+                token.Register(() => secondAttemptGate.TrySetCanceled(token));
+                secondAttemptStarted.TrySetResult();
+                return secondAttemptGate.Task;
+            });
+
+        var deleted = TrackDeletes();
+
+        await CreateAsync(CancellationToken.None);
+        await _time.WaitForPendingTimersAsync(1);
+        _time.Advance(EventSubSubscriptionRetry.FirstDelay);
+
+        await secondAttemptStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await _retry.CancelAndDrainAsync(CancellationToken.None);
+
+        Assert.That(await deleted.Task.WaitAsync(TimeSpan.FromSeconds(5)), Is.EqualTo("sub-old-session"));
+    }
+
     private TaskCompletionSource<string> TrackDeletes()
     {
         var deleted = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -491,12 +762,17 @@ public sealed class EventSubSubscriptionRetryTests
             cancellationToken);
     }
 
-    private async Task ReceivedCreates(int count)
+    private Task ReceivedCreates(int count)
+    {
+        return ReceivedCreates(CurrentSession, count);
+    }
+
+    private async Task ReceivedCreates(string sessionId, int count)
     {
         await Task.Yield();
 
         await _helix.Received(count)
-            .CreateEventSubSubscriptionAsync(Type, "2", Condition, CurrentSession, Arg.Any<CancellationToken>());
+            .CreateEventSubSubscriptionAsync(Type, "2", Condition, sessionId, Arg.Any<CancellationToken>());
     }
 
     private void SetUpCreate(Task<string> first, params Task<string>[] rest)

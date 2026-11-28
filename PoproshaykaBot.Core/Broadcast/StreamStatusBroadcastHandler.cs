@@ -37,6 +37,7 @@ public sealed class StreamStatusBroadcastHandler :
     private readonly IDisposable _phaseSubscription;
     private readonly IDisposable _chatAvailabilitySubscription;
     private readonly Lock _stateLock = new();
+    private readonly Lock _schedulerLock = new();
 
     private readonly HashSet<StreamingPlatform> _connectedPlatforms = [];
     private readonly HashSet<StreamingPlatform> _pendingStartNotifications = [];
@@ -78,12 +79,11 @@ public sealed class StreamStatusBroadcastHandler :
     {
         var targets = _targetsProvider.GetTargetPlatforms();
         var connected = @event.Phase == BotLifecyclePhase.Connected;
-        var shouldStartScheduler = false;
+        var checkScheduler = false;
         var shouldStopScheduler = false;
         var sendDeferredStart = false;
         long generation = 0;
         long sendId = 0;
-        string? channelToStart = null;
 
         lock (_stateLock)
         {
@@ -107,16 +107,15 @@ public sealed class StreamStatusBroadcastHandler :
                     }
                     else
                     {
-                        if (_platformRegistry is null
-                            || (_platformRegistry.TryGet(@event.Platform, out var adapter) && adapter.IsConnected))
+                        var isChatReady = IsPlatformChatReadyLocked(@event.Platform);
+                        if (isChatReady)
                         {
                             sendDeferredStart = TryAcquireOrDeferStartSendLocked(@event.Platform, out generation, out sendId);
                         }
 
-                        if (targets.Contains(@event.Platform) && !_scheduler.IsActive)
+                        if (targets.Contains(@event.Platform) && !_scheduler.IsActive && isChatReady)
                         {
-                            channelToStart = ResolveSchedulerChannelLocked();
-                            shouldStartScheduler = !string.IsNullOrWhiteSpace(channelToStart);
+                            checkScheduler = true;
                         }
                     }
                 }
@@ -125,18 +124,26 @@ public sealed class StreamStatusBroadcastHandler :
 
         if (shouldStopScheduler)
         {
-            _logger.LogInformation("Остановка планировщика автоматической рассылки при отключении площадки {Platform}", @event.Platform);
-            _scheduler.Stop();
+            lock (_schedulerLock)
+            {
+                var stopNow = false;
+                lock (_stateLock)
+                {
+                    stopNow = _scheduler.IsActive && !_connectedPlatforms.Overlaps(targets);
+                }
+
+                if (stopNow)
+                {
+                    _logger.LogInformation("Остановка планировщика автоматической рассылки при отключении площадки {Platform}", @event.Platform);
+                    _scheduler.Stop();
+                }
+            }
+
             return Task.CompletedTask;
         }
 
         try
         {
-            if (shouldStartScheduler && channelToStart is not null)
-            {
-                StartSchedulerIfEnabled(channelToStart);
-            }
-
             if (sendDeferredStart)
             {
                 SendStartNotificationToPlatform(@event.Platform, generation, sendId);
@@ -150,6 +157,11 @@ public sealed class StreamStatusBroadcastHandler :
             }
         }
 
+        if (checkScheduler)
+        {
+            StartSchedulerIfStillEligible(targets, sendDeferredStart ? generation : null);
+        }
+
         return Task.CompletedTask;
     }
 
@@ -160,23 +172,44 @@ public sealed class StreamStatusBroadcastHandler :
             return Task.CompletedTask;
         }
 
+        var targets = _targetsProvider.GetTargetPlatforms();
         var sendDeferredStart = false;
+        var checkScheduler = false;
         long generation = 0;
         long sendId = 0;
 
         lock (_stateLock)
         {
-            var isChatReady = _platformRegistry is null
-                || (_platformRegistry.TryGet(@event.Platform, out var adapter) && adapter.IsConnected);
+            var isChatReady = IsPlatformChatReadyLocked(@event.Platform);
             if (_broadcastState.IsAnyLive && _connectedPlatforms.Contains(@event.Platform) && isChatReady)
             {
                 sendDeferredStart = TryAcquireOrDeferStartSendLocked(@event.Platform, out generation, out sendId);
+
+                if (targets.Contains(@event.Platform) && !_scheduler.IsActive)
+                {
+                    checkScheduler = true;
+                }
             }
         }
 
-        if (sendDeferredStart)
+        try
         {
-            SendStartNotificationToPlatform(@event.Platform, generation, sendId);
+            if (sendDeferredStart)
+            {
+                SendStartNotificationToPlatform(@event.Platform, generation, sendId);
+            }
+        }
+        finally
+        {
+            if (sendDeferredStart)
+            {
+                ReleaseActiveStartSend(@event.Platform, sendId);
+            }
+        }
+
+        if (checkScheduler)
+        {
+            StartSchedulerIfStillEligible(targets, sendDeferredStart ? generation : null);
         }
 
         return Task.CompletedTask;
@@ -189,8 +222,7 @@ public sealed class StreamStatusBroadcastHandler :
         var targets = _targetsProvider.GetTargetPlatforms();
         Dictionary<StreamingPlatform, long>? sendIds = null;
         long generation;
-        string channelToStart;
-        var shouldStartScheduler = false;
+        var checkScheduler = false;
 
         lock (_stateLock)
         {
@@ -225,22 +257,12 @@ public sealed class StreamStatusBroadcastHandler :
 
             if (_connectedPlatforms.Overlaps(targets) && !_scheduler.IsActive)
             {
-                channelToStart = ResolveSchedulerChannelLocked();
-                shouldStartScheduler = !string.IsNullOrWhiteSpace(channelToStart);
-            }
-            else
-            {
-                channelToStart = @event.Channel;
+                checkScheduler = true;
             }
         }
 
         try
         {
-            if (shouldStartScheduler)
-            {
-                StartSchedulerIfEnabled(channelToStart);
-            }
-
             if (sendIds is { Count: > 0 })
             {
                 SendStartNotification(@event.Channel, sendIds, generation);
@@ -252,6 +274,11 @@ public sealed class StreamStatusBroadcastHandler :
             {
                 ReleaseActiveStartSends(sendIds);
             }
+        }
+
+        if (checkScheduler)
+        {
+            StartSchedulerIfStillEligible(targets, generation);
         }
 
         return Task.CompletedTask;
@@ -296,11 +323,14 @@ public sealed class StreamStatusBroadcastHandler :
 
         var settings = _settingsManager.Current.Twitch.AutoBroadcast;
 
-        if (settings.AutoBroadcastEnabled && _scheduler.IsActive)
+        lock (_schedulerLock)
         {
-            _logger.LogInformation("Остановка планировщика автоматической рассылки для эфира {BroadcastId}", @event.BroadcastId);
-            _scheduler.Stop();
-            _logger.LogInformation("⚫ Стрим офлайн. Автоматически останавливаю рассылку.");
+            if (settings.AutoBroadcastEnabled && _scheduler.IsActive)
+            {
+                _logger.LogInformation("Остановка планировщика автоматической рассылки для эфира {BroadcastId}", @event.BroadcastId);
+                _scheduler.Stop();
+                _logger.LogInformation("⚫ Стрим офлайн. Автоматически останавливаю рассылку.");
+            }
         }
 
         if (connectedTargets.Count > 0
@@ -342,6 +372,52 @@ public sealed class StreamStatusBroadcastHandler :
         }
 
         return _targetChannelProvider.Current.Login;
+    }
+
+    private void StartSchedulerIfStillEligible(IReadOnlySet<StreamingPlatform> targets, long? requiredGeneration)
+    {
+        lock (_schedulerLock)
+        {
+            string? channelToStart = null;
+
+            lock (_stateLock)
+            {
+                if (_broadcastState.IsAnyLive
+                    && (requiredGeneration is null || _broadcastGeneration == requiredGeneration.Value)
+                    && !_scheduler.IsActive
+                    && HasReadyTargetPlatformLocked(targets))
+                {
+                    channelToStart = ResolveSchedulerChannelLocked();
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(channelToStart))
+            {
+                StartSchedulerIfEnabled(channelToStart);
+            }
+        }
+    }
+
+    private bool HasReadyTargetPlatformLocked(IReadOnlySet<StreamingPlatform> targets)
+    {
+        foreach (var platform in _connectedPlatforms)
+        {
+            if (targets.Contains(platform)
+                && IsPlatformChatReadyLocked(platform)
+                && !_pendingStartNotifications.Contains(platform)
+                && !_activeStartSends.ContainsKey(platform))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsPlatformChatReadyLocked(StreamingPlatform platform)
+    {
+        return _platformRegistry is null
+               || (_platformRegistry.TryGet(platform, out var adapter) && adapter.IsConnected);
     }
 
     private void StartSchedulerIfEnabled(string channel)

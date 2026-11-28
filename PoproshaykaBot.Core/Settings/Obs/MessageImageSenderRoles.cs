@@ -1,6 +1,9 @@
-﻿namespace PoproshaykaBot.Core.Settings.Obs;
+﻿using System.Text.Json.Serialization;
+
+namespace PoproshaykaBot.Core.Settings.Obs;
 
 [Flags]
+[JsonConverter(typeof(MessageImageSenderRolesJsonConverter))]
 public enum MessageImageSenderRoles
 {
     None = 0,

@@ -51,6 +51,7 @@
     let scrollPauseAfterUserMs = 3000;
     let lastScrollTime = 0;
     let scrollAnimationId = null;
+    let animatedScrollTop = null;
 
     let userMessageAnimation = 'slide-in-right';
     let botMessageAnimation = 'fade-in-up';
@@ -693,51 +694,63 @@
         return false;
     }
 
+    function stopScrollAnimation() {
+        if (scrollAnimationId !== null) {
+            cancelAnimationFrame(scrollAnimationId);
+            scrollAnimationId = null;
+        }
+        animatedScrollTop = null;
+    }
+
     function smoothScrollToBottom(force = false) {
         if (!force && (!autoScrollEnabled || scrollPaused)) return;
 
         const currentTime = Date.now();
-        if (currentTime - lastScrollTime < 16) return; // Throttle to ~60fps
+        if (!force && currentTime - lastScrollTime < 16) return; // Throttle to ~60fps
         lastScrollTime = currentTime;
 
-        if (scrollAnimationId) {
-            cancelAnimationFrame(scrollAnimationId);
+        stopScrollAnimation();
+        chatContainer.style.scrollBehavior = 'auto';
+
+        const startTop = chatContainer.scrollTop;
+        const targetTop = Math.max(0, chatContainer.scrollHeight - chatContainer.clientHeight);
+
+        if (!enableSmoothScroll || scrollAnimationDuration <= 0) {
+            chatContainer.scrollTop = targetTop;
+            return;
         }
 
-        if (enableSmoothScroll && 'scrollBehavior' in document.documentElement.style) {
-            chatContainer.scrollTo({
-                top: chatContainer.scrollHeight,
-                behavior: 'smooth'
-            });
-        } else {
-            const startTop = chatContainer.scrollTop;
-            const targetTop = chatContainer.scrollHeight - chatContainer.clientHeight;
-            const distance = targetTop - startTop;
+        const distance = targetTop - startTop;
+        if (Math.abs(distance) < 1) {
+            chatContainer.scrollTop = targetTop;
+            return;
+        }
 
-            if (Math.abs(distance) < 1) {
-                chatContainer.scrollTop = targetTop;
+        const duration = scrollAnimationDuration;
+        const startTime = performance.now();
+
+        function animateScroll(now) {
+            if (animatedScrollTop !== null && Math.abs(chatContainer.scrollTop - animatedScrollTop) > 2) {
+                stopScrollAnimation();
                 return;
             }
 
-            const startTime = performance.now();
+            const elapsed = now - startTime;
+            const progress = Math.min(elapsed / duration, 1);
+            const easeOut = 1 - Math.pow(1 - progress, 3);
 
-            function animateScroll(currentTime) {
-                const elapsed = currentTime - startTime;
-                const progress = Math.min(elapsed / scrollAnimationDuration, 1);
+            chatContainer.scrollTop = startTop + distance * easeOut;
+            animatedScrollTop = chatContainer.scrollTop;
 
-                const easeOut = 1 - Math.pow(1 - progress, 3);
-
-                chatContainer.scrollTop = startTop + distance * easeOut;
-
-                if (progress < 1) {
-                    scrollAnimationId = requestAnimationFrame(animateScroll);
-                } else {
-                    scrollAnimationId = null;
-                }
+            if (progress < 1) {
+                scrollAnimationId = requestAnimationFrame(animateScroll);
+            } else {
+                scrollAnimationId = null;
+                animatedScrollTop = null;
             }
-
-            scrollAnimationId = requestAnimationFrame(animateScroll);
         }
+
+        scrollAnimationId = requestAnimationFrame(animateScroll);
     }
 
     function isNearBottom() {
@@ -795,7 +808,23 @@
 
     if (chatContainer) {
         let scrollTimeout;
+        ['wheel', 'touchstart', 'pointerdown'].forEach(eventName => {
+            chatContainer.addEventListener(eventName, () => {
+                if (scrollAnimationId !== null) {
+                    stopScrollAnimation();
+                }
+            }, { passive: true });
+        });
+
         chatContainer.addEventListener('scroll', () => {
+            if (scrollAnimationId !== null) {
+                if (animatedScrollTop === null || Math.abs(chatContainer.scrollTop - animatedScrollTop) <= 2) {
+                    return;
+                }
+
+                stopScrollAnimation();
+            }
+
             clearTimeout(scrollTimeout);
             scrollTimeout = setTimeout(handleUserScroll, 50);
         }, { passive: true });

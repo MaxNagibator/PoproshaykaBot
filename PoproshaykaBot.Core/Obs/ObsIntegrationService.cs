@@ -70,9 +70,9 @@ public sealed class ObsIntegrationService(
 
     public bool IsStatusObserved => _statusObserved;
 
-    // TODO: время последнего события OBS (смена сцены, старт записи) – отдельным полем по IObsWebSocketClient.EventReceived,
-    // когда карточке диагностики станет мало времени ответа на запрос
     public DateTimeOffset? LastExchangeAt => client.LastExchangeAt;
+
+    public DateTimeOffset? LastEventAt => client.LastEventAt;
 
     public async Task<ObsConnectionSnapshot> ConnectAsync(ObsIntegrationSettings settings, CancellationToken cancellationToken)
     {

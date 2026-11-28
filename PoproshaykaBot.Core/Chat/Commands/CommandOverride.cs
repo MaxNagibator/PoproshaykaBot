@@ -41,5 +41,6 @@ public sealed class CommandOverride
     [JsonConverter(typeof(CommandResponseTargetJsonConverter))]
     public CommandResponseTarget? ResponseTarget { get; set; }
 
+    [JsonConverter(typeof(CommandAccessLevelJsonConverter))]
     public CommandAccessLevel? Access { get; set; }
 }

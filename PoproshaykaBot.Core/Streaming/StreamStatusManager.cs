@@ -493,13 +493,14 @@ public sealed class StreamStatusManager : IStreamStatus, IPlatformChannelMonitor
                 break;
 
             default:
-                _logger.LogDebug("StreamStatusManager игнорирует EventSub-нотификацию типа {Type}", args.SubscriptionType);
+                _logger.LogTrace("StreamStatusManager игнорирует EventSub-нотификацию типа {Type}", args.SubscriptionType);
                 break;
         }
     }
 
     private Task OnSessionReconnectAsync(EventSubReconnectArgs args, CancellationToken cancellationToken)
     {
+        _retry.MigrateSession(args.OldSessionId, args.NewSessionId);
         _logger.LogInformation("Сессия EventSub мигрировала: {OldSession} → {NewSession}; подписки и статус стрима сохраняются", args.OldSessionId, args.NewSessionId);
         return Task.CompletedTask;
     }

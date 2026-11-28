@@ -33,7 +33,7 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
             return;
         }
 
-        logger.LogDebug("Публикация события {EventType} для {HandlerCount} подписчиков", eventTypeName, snapshot.Length);
+        logger.LogTrace("Публикация события {EventType} для {HandlerCount} подписчиков", eventTypeName, snapshot.Length);
 
         var scope = new PublishScope();
         var previousScope = _currentScope.Value;
@@ -77,7 +77,7 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
 
         if (scope?.TryAdd(continuation) == true)
         {
-            logger.LogDebug("Продолжение отложено до конца текущей публикации");
+            logger.LogTrace("Продолжение отложено до конца текущей публикации");
             return;
         }
 
@@ -153,7 +153,7 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
             return;
         }
 
-        logger.LogDebug("Запуск {ContinuationCount} продолжений после публикации события {EventType}", continuations.Length, scopeName);
+        logger.LogTrace("Запуск {ContinuationCount} продолжений после публикации события {EventType}", continuations.Length, scopeName);
 
         using (ExecutionContext.SuppressFlow())
         {

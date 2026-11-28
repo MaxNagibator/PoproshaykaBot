@@ -602,6 +602,43 @@ public sealed class GameBoxArtCacheTests
         }
     }
 
+    [Test]
+    public async Task Отказ_записи_обложки_запоминается_и_повторяется_только_после_срока_промаха()
+    {
+        Knows("Minecraft");
+        var cache = Create();
+
+        var first = await cache.GetPathsAsync(["Minecraft"]);
+        var targetPath = first["Minecraft"];
+        cache.Invalidate("Minecraft");
+        Directory.CreateDirectory(targetPath);
+
+        var blocked = await cache.GetPathsAsync(["Minecraft"]);
+        var repeated = await cache.GetPathsAsync(["Minecraft"]);
+        var restarted = await Create().GetPathsAsync(["Minecraft"]);
+        var warningsBeforeExpiry = _logger.Entries
+            .Where(entry => entry.Level == LogLevel.Warning && entry.Message.Contains("не сохранена", StringComparison.Ordinal))
+            .ToList();
+
+        _time.UtcNow += TimeSpan.FromDays(6);
+        var beforeExpiry = await Create().GetPathsAsync(["Minecraft"]);
+
+        Directory.Delete(targetPath);
+        _time.UtcNow += TimeSpan.FromDays(1);
+        var afterExpiry = await Create().GetPathsAsync(["Minecraft"]);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(blocked, Is.Empty);
+            Assert.That(repeated, Is.Empty);
+            Assert.That(restarted, Is.Empty);
+            Assert.That(beforeExpiry, Is.Empty);
+            Assert.That(warningsBeforeExpiry, Has.Count.EqualTo(1), "повторные заходы до истечения срока не должны шуметь Warning");
+            Assert.That(afterExpiry["Minecraft"], Is.EqualTo(targetPath));
+            Assert.That(_cdn.Requests, Has.Count.EqualTo(3));
+        }
+    }
+
     private static StubHttpMessageHandler ImageHandler()
     {
         return new()
