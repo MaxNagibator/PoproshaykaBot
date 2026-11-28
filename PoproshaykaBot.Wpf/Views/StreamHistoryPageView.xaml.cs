@@ -105,6 +105,8 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     private double _segmentCardsWidth;
     private double _detailWidth = DetailMinWidth;
     private double _detailWidthScale = 1;
+    private double? _detailChattersWidth;
+    private double _detailChattersWidthScale = 1;
     private double? _detailShare;
     private GridLength? _stackedDetailHeight;
     private StreamHistoryPageViewModel? _viewModel;
@@ -460,6 +462,8 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             return;
         }
 
+        RememberDetailSplit();
+
         _detailStacked = stacked;
         _detailApplied = true;
         _detailRowsByHand = false;
@@ -482,20 +486,36 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         }
         else
         {
+            var chattersWidth = _detailChattersWidth is { } chatters
+                ? new GridLength(chatters * scale)
+                : GridLength.Auto;
+
             DetailSplit.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star), MinWidth = SegmentsPaneMinWidth * scale });
             DetailSplit.ColumnDefinitions.Add(new() { Width = new(12, GridUnitType.Pixel) });
             DetailSplit.ColumnDefinitions.Add(new()
             {
-                Width = GridLength.Auto,
+                Width = chattersWidth,
                 MinWidth = ChattersMinWidth * scale,
                 MaxWidth = 360 * scale,
             });
+
+            _detailChattersWidthScale = scale;
 
             Place(SegmentsPane, 0, 0);
             Place(DetailSplitter, 0, 1);
             Place(ChattersPane, 0, 2);
 
             DetailSplitter.ResizeDirection = GridResizeDirection.Columns;
+        }
+    }
+
+    private void RememberDetailSplit()
+    {
+        var columns = DetailSplit.ColumnDefinitions;
+
+        if (columns.Count == 3 && columns[2].Width.IsAbsolute)
+        {
+            _detailChattersWidth = columns[2].Width.Value / _detailChattersWidthScale;
         }
     }
 

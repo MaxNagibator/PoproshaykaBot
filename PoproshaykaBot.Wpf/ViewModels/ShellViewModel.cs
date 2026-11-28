@@ -69,6 +69,8 @@ public sealed class McpConnectNotificationGate : IMcpConnectNotificationGate
 
 public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
 {
+    internal static readonly TimeSpan AutoConnectCancelGraceWindow = TimeSpan.FromSeconds(1);
+
     private readonly IBotConnectionController _connectionManager;
     private readonly IChatPlatformRegistry? _platformRegistry;
     private readonly ILogger<ShellViewModel> _logger;
@@ -94,6 +96,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     private readonly IMainWindowController _mainWindow;
     private readonly UpdateSettingsSectionViewModel? _updateSettings;
     private readonly IMcpConnectNotificationGate _mcpConnectNotificationGate;
+    private readonly TimeProvider _timeProvider;
     private readonly InlineConfirmationState _disconnectConfirmation;
     private NavigationItem? _current;
     private bool _returningToPage;
@@ -101,6 +104,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     private bool _closing;
     private string? _lastPartialFailureKey;
     private int _userRequestVersion;
+    private long? _autoConnectStartedAt;
+    private bool _userInitiatedConnect;
     private bool _disposed;
 
     [ObservableProperty]
@@ -152,6 +157,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         _mainWindow = mainWindow;
         _updateSettings = updateSettings;
         _mcpConnectNotificationGate = mcpConnectNotificationGate ?? new McpConnectNotificationGate();
+        _timeProvider = timeProvider ?? TimeProvider.System;
         Toasts = toasts ?? new ToastHostViewModel(uiDispatcher);
         _connectionManager = connectionManager;
         _platformRegistry = platformRegistry;
@@ -855,6 +861,13 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         switch (Phase)
         {
             case BotLifecyclePhase.Connecting:
+                if (_autoConnectStartedAt is { } startedAt
+                    && _timeProvider.GetElapsedTime(startedAt) < AutoConnectCancelGraceWindow)
+                {
+                    return;
+                }
+
+                _autoConnectStartedAt = null;
                 _connectionManager.CancelConnection();
                 break;
 
@@ -883,6 +896,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             default:
                 _mcpConnectNotificationGate.ResetErrorDialogSuppression();
                 _logger.BotConnectRequested();
+                _autoConnectStartedAt = null;
+                _userInitiatedConnect = true;
 
                 try
                 {
@@ -890,6 +905,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
                 }
                 catch (InvalidOperationException exception)
                 {
+                    _userInitiatedConnect = false;
                     _logger.BotStartConnectionFailed(exception);
                 }
 
@@ -952,6 +968,12 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
 
                 _mcpConnectNotificationGate.ResetErrorDialogSuppression();
                 _logger.PlatformConnectRequested(platformName);
+                _autoConnectStartedAt = null;
+                var expectConnectingPhase = Phase is not (BotLifecyclePhase.Connected or BotLifecyclePhase.Connecting);
+                if (expectConnectingPhase)
+                {
+                    _userInitiatedConnect = true;
+                }
 
                 try
                 {
@@ -959,6 +981,11 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
                 }
                 catch (InvalidOperationException exception)
                 {
+                    if (expectConnectingPhase)
+                    {
+                        _userInitiatedConnect = false;
+                    }
+
                     _logger.PlatformStartConnectionFailed(exception, platformName);
                 }
 
@@ -1060,6 +1087,24 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
 
     private void OnLifecyclePhaseChanged(BotLifecyclePhaseChanged phaseEvent)
     {
+        if (phaseEvent.Phase == BotLifecyclePhase.Connecting)
+        {
+            if (_userInitiatedConnect)
+            {
+                _userInitiatedConnect = false;
+                _autoConnectStartedAt = null;
+            }
+            else if (Phase != BotLifecyclePhase.Connecting)
+            {
+                _autoConnectStartedAt = _timeProvider.GetTimestamp();
+            }
+        }
+        else
+        {
+            _userInitiatedConnect = false;
+            _autoConnectStartedAt = null;
+        }
+
         ApplyPhase(phaseEvent.Phase);
         RefreshPartialFailureStatus();
         OnPropertyChanged(nameof(ConnectButtonTooltip));

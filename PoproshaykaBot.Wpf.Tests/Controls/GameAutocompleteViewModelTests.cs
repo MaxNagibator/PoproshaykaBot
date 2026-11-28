@@ -66,6 +66,67 @@ public sealed class GameAutocompleteViewModelTests
         Assert.That(calls[1].Token.IsCancellationRequested, Is.True, "Освобождение отменяет идущий поиск");
     }
 
+    [Test]
+    public async Task ShortQuery_WhileSearchPending_CancelsPendingAndPreventsReopening()
+    {
+        var pending = new TaskCompletionSource<IReadOnlyList<GameSuggestion>>();
+        var resolver = new ScriptedResolver((_, _) => pending.Task);
+        var dispatcher = new ManualUiDispatcher();
+        using var viewModel = new GameAutocompleteViewModel(resolver, dispatcher);
+        var debounce = dispatcher.Timers.Single();
+
+        viewModel.Query = "ha";
+        debounce.Tick();
+
+        var call = resolver.Calls.Single();
+        Assert.That(call.Token.IsCancellationRequested, Is.False);
+
+        viewModel.Query = "h";
+        debounce.Tick();
+
+        Assert.That(call.Token.IsCancellationRequested, Is.True,
+            "Короткий запрос обязан отменить незавершённый поиск, иначе запоздалый ответ снова откроет подсказки");
+
+        pending.TrySetResult([new("1", "Halo", string.Empty)]);
+        await Task.Yield();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(viewModel.IsSuggestionsOpen, Is.False);
+            Assert.That(viewModel.Suggestions, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task ShortQuery_ResolvesBeforeDebounceTick_CancelsImmediatelyAndKeepsSuggestionsClosed()
+    {
+        var pending = new TaskCompletionSource<IReadOnlyList<GameSuggestion>>();
+        var resolver = new ScriptedResolver((_, _) => pending.Task);
+        var dispatcher = new ManualUiDispatcher();
+        using var viewModel = new GameAutocompleteViewModel(resolver, dispatcher);
+        var debounce = dispatcher.Timers.Single();
+
+        viewModel.Query = "ha";
+        debounce.Tick();
+
+        var call = resolver.Calls.Single();
+        Assert.That(call.Token.IsCancellationRequested, Is.False);
+
+        viewModel.Query = "h";
+
+        Assert.That(call.Token.IsCancellationRequested, Is.True,
+            "Укорочение запроса ниже MinQueryLength должно отменить активный поиск сразу, не дожидаясь тика debounce");
+
+        pending.TrySetResult([new("1", "Halo", string.Empty)]);
+        await Task.Yield();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(viewModel.IsSuggestionsOpen, Is.False);
+            Assert.That(viewModel.Suggestions, Is.Empty);
+        });
+    }
+
     private sealed class ScriptedResolver(Func<string, CancellationToken, Task<IReadOnlyList<GameSuggestion>>> search) : IGameCategoryResolver
     {
         public ConcurrentQueue<(string Query, CancellationToken Token)> Calls { get; } = new();

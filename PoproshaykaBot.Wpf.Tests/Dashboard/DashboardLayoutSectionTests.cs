@@ -729,6 +729,120 @@ public class DashboardLayoutSectionTests
     }
 
     [Test]
+    public void Loading_an_existing_layout_with_a_crowded_empty_column_or_row_shows_the_crowded_notice()
+    {
+        var columnSection = CreateSection();
+        columnSection.Reference = DashboardPreviewReference.Window1024;
+        columnSection.LoadSettings(TwoColumnLayout());
+        columnSection.ColumnCount = 3;
+        var expectedColumnNotice = columnSection.Notice;
+        var savedColumnLayout = columnSection.BuildLayout();
+
+        var reloadedColumnSection = CreateSection();
+        reloadedColumnSection.Reference = DashboardPreviewReference.Window1024;
+        reloadedColumnSection.LoadSettings(savedColumnLayout);
+
+        var rowTiles = new DashboardTileViewModel[]
+        {
+            new FakeTile("stream-info", minHeight: 200),
+            new FakeTile("broadcast-status", minHeight: 200),
+            new FakeTile("twitch-chat", fills: true, minHeight: 200),
+        };
+        var rowLayout = new DashboardLayoutSettings
+        {
+            ColumnCount = 1,
+            RowCount = 3,
+            Root = new SplitPane(SplitOrientation.Rows, [
+                new(new TilePane("stream-info"), 0.34),
+                new(new TilePane("broadcast-status"), 0.33),
+                new(new TilePane("twitch-chat"), 0.33),
+            ]),
+        };
+        AddTile(rowLayout, "stream-info", 0, 0);
+        AddTile(rowLayout, "broadcast-status", 1, 0);
+        AddTile(rowLayout, "twitch-chat", 2, 0);
+
+        var rowSection = new DashboardLayoutSectionViewModel(rowTiles);
+        rowSection.Reference = DashboardPreviewReference.Window1024;
+        rowSection.LoadSettings(rowLayout);
+        rowSection.RowCount = 4;
+        var expectedRowNotice = rowSection.Notice;
+        var savedRowLayout = rowSection.BuildLayout();
+
+        var reloadedRowSection = new DashboardLayoutSectionViewModel(rowTiles);
+        reloadedRowSection.Reference = DashboardPreviewReference.Window1024;
+        reloadedRowSection.LoadSettings(savedRowLayout);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(expectedColumnNotice, Does.Contain("ширины"));
+            Assert.That(reloadedColumnSection.Notice, Is.EqualTo(expectedColumnNotice));
+            Assert.That(expectedRowNotice, Does.Contain("высоты"));
+            Assert.That(reloadedRowSection.Notice, Is.EqualTo(expectedRowNotice));
+        });
+
+        reloadedColumnSection.Reference = DashboardPreviewReference.Window1920;
+        Assert.That(reloadedColumnSection.Notice, Is.Empty,
+            "При переключении на более широкий эталон предупреждение о тесноте должно сниматься.");
+    }
+
+    [Test]
+    public void Nested_wide_enough_empty_column_does_not_trigger_crowded_notice_while_narrow_nested_one_does()
+    {
+        var spaciousLayout = new DashboardLayoutSettings
+        {
+            ColumnCount = 2,
+            RowCount = 2,
+            Root = new SplitPane(SplitOrientation.Rows, [
+                new(new SplitPane(SplitOrientation.Columns, [
+                    new(new TilePane("stream-info"), 0.5),
+                    new(new TilePane("broadcast-status"), 0.5),
+                ]), 0.5),
+                new(new SplitPane(SplitOrientation.Columns, [
+                    new(new TilePane("twitch-chat"), 0.5),
+                    new(new TilePane(DashboardLayoutTree.EmptySlotTypeId), 0.5),
+                ]), 0.5),
+            ]),
+        };
+        AddTile(spaciousLayout, "stream-info", 0, 0);
+        AddTile(spaciousLayout, "broadcast-status", 0, 1);
+        AddTile(spaciousLayout, "twitch-chat", 1, 0);
+
+        var spaciousSection = CreateSection();
+        spaciousSection.Reference = DashboardPreviewReference.Window1024;
+        spaciousSection.LoadSettings(spaciousLayout);
+
+        var crowdedLayout = new DashboardLayoutSettings
+        {
+            ColumnCount = 3,
+            RowCount = 2,
+            Root = new SplitPane(SplitOrientation.Rows, [
+                new(new TilePane("stream-info"), 0.5),
+                new(new SplitPane(SplitOrientation.Columns, [
+                    new(new TilePane("broadcast-status"), 0.34),
+                    new(new TilePane("twitch-chat"), 0.33),
+                    new(new TilePane(DashboardLayoutTree.EmptySlotTypeId), 0.33),
+                ]), 0.5),
+            ]),
+        };
+        AddTile(crowdedLayout, "stream-info", 0, 0, columnSpan: 3);
+        AddTile(crowdedLayout, "broadcast-status", 1, 0);
+        AddTile(crowdedLayout, "twitch-chat", 1, 1);
+
+        var crowdedSection = CreateSection();
+        crowdedSection.Reference = DashboardPreviewReference.Window1024;
+        crowdedSection.LoadSettings(crowdedLayout);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(spaciousSection.Notice, Is.Empty,
+                "Пустая ячейка в нижней строке с одной плиткой получает ~402 DIP и не должна ложно помечаться тесной из-за верхней строки.");
+            Assert.That(crowdedSection.Notice, Does.Contain("ширины"),
+                "Пустая колонка в нижней строке с двумя плитками на эталоне 1024 действительно тесна и должна предупреждать.");
+        });
+    }
+
+    [Test]
     public void A_stacked_preview_says_that_the_new_cell_is_not_shown_there()
     {
         var layout = new DashboardLayoutSettings

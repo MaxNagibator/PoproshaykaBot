@@ -655,26 +655,59 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
             return;
         }
 
+        var desired = tile.IsCollapsed;
         var persisted = false;
+        DashboardLayoutSettings? layout;
 
-        var layout = _coordinator.Mutate(current =>
+        try
         {
-            var setting = current?.Tiles.FirstOrDefault(t => string.Equals(t.TypeId, tile.TypeId, StringComparison.Ordinal));
-
-            if (setting is null)
+            layout = _coordinator.Mutate(current =>
             {
-                return null;
-            }
+                var setting = current?.Tiles.FirstOrDefault(t => string.Equals(t.TypeId, tile.TypeId, StringComparison.Ordinal));
 
-            setting.IsCollapsed = tile.IsCollapsed;
-            persisted = true;
+                if (setting is null)
+                {
+                    return null;
+                }
 
-            return current;
-        });
+                setting.IsCollapsed = desired;
+                persisted = true;
+
+                return current;
+            });
+        }
+        catch (Exception exception)
+        {
+            _sessionLogger?.DashboardLayoutSaveFailed(exception);
+            RollbackCollapse(tile, !desired);
+
+            return;
+        }
 
         if (persisted && layout is not null)
         {
             ApplyLayout(layout);
+        }
+    }
+
+    private void RollbackCollapse(DashboardTileViewModel tile, bool previousState)
+    {
+        if (_layout is not null)
+        {
+            ApplyLayout(_layout);
+
+            return;
+        }
+
+        _suppressCollapsePersist = true;
+
+        try
+        {
+            tile.IsCollapsed = previousState;
+        }
+        finally
+        {
+            _suppressCollapsePersist = false;
         }
     }
 

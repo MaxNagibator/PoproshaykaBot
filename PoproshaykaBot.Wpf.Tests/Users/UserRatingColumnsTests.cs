@@ -206,6 +206,41 @@ public class UserRatingColumnsTests
         }
     }
 
+    [Test]
+    public void Подпись_штрафа_в_составе_баллов_не_режется_при_масштабе_1_6_на_узком_экране()
+    {
+        try
+        {
+            ApplyScale(1.6);
+
+            var page = CreatePage();
+            var view = new UserStatisticsPageView { DataContext = page };
+
+            Assert.That(page.TrySelect("2"), Is.True);
+            Arrange(view, 1024);
+
+            var penaltyText = (TextBlock)view.FindName("PenaltyPartText")!;
+            var legend = (FrameworkElement)view.FindName("CompositionLegend")!;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(penaltyText.Visibility, Is.EqualTo(Visibility.Visible));
+                Assert.That(penaltyText.Text, Is.EqualTo(page.SelectedRow!.PenaltyPartText));
+                Assert.That(penaltyText.ToolTip, Is.EqualTo(page.SelectedRow!.PenaltyPartText));
+                Assert.That(penaltyText.TextWrapping, Is.EqualTo(TextWrapping.Wrap));
+                Assert.That(System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(penaltyText), Is.Null,
+                    "Подпись штрафа должна переноситься внутри легенды, а не обрезаться правым краем");
+                Assert.That(penaltyText.TranslatePoint(new(penaltyText.ActualWidth, 0), legend).X,
+                    Is.LessThanOrEqualTo(legend.ActualWidth + 0.5),
+                    "Подпись штрафа не должна выходить за ширину легенды");
+            }
+        }
+        finally
+        {
+            ApplyScale(FontScaleManager.DefaultScale);
+        }
+    }
+
     private static double TextSlack(FrameworkElement view, TextBlock text)
     {
         text.Measure(new(double.PositiveInfinity, double.PositiveInfinity));

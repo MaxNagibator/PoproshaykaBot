@@ -166,6 +166,55 @@ public class DashboardEditSessionTests
     }
 
     [Test]
+    public void A_collapse_outside_edit_mode_that_the_file_refused_is_logged_and_rolled_back()
+    {
+        var store = new FakeLayoutStore(SideBySide());
+        var logger = new RecordingLogger<DashboardEditSession>();
+        var streamInfo = new FakeTile("stream-info");
+        var chat = new FakeTile("twitch-chat", fills: true);
+
+        using var dashboard = new DashboardViewModel(
+            [streamInfo, chat],
+            new(store),
+            TimeProvider.System,
+            logger);
+
+        store.FailSaves = true;
+        streamInfo.IsCollapsed = true;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(streamInfo.IsCollapsed, Is.False,
+                "При отказе записи свёртки вне режима правки состояние плитки должно откатиться к файлу.");
+            Assert.That(logger.ErrorCount, Is.EqualTo(1),
+                "Сбой сохранения раскладки должен быть записан в журнал.");
+            Assert.That(store.LoadDashboard()!.Tiles.Single(tile => tile.TypeId == "stream-info").IsCollapsed, Is.False);
+        });
+    }
+
+    private sealed class RecordingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public int ErrorCount { get; private set; }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= Microsoft.Extensions.Logging.LogLevel.Error)
+            {
+                ErrorCount++;
+            }
+        }
+    }
+
+    [Test]
     public void Reset_to_defaults_keeps_the_collapse_the_file_holds()
     {
         var layout = SideBySide();

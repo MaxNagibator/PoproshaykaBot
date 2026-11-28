@@ -15,6 +15,8 @@ namespace PoproshaykaBot.Wpf.ViewModels.Settings;
 public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
 {
     private const string NoRootNotice = "Эту раскладку нельзя править деревом: сетку не режет ни один сквозной шов. Сбросьте раскладку, чтобы начать заново.";
+    private const string CrowdedColumnNotice = "Новой колонке при этом эталоне почти не остаётся ширины: плитки уже на минимуме. Возьмите эталон шире или уберите плитку.";
+    private const string CrowdedRowNotice = "Новой строке при этом эталоне почти не остаётся высоты: плитки уже на минимуме. Возьмите эталон выше или уберите плитку.";
 
     private readonly Dictionary<string, TileMeta> _catalog;
     private readonly Dictionary<string, DashboardTileViewModel> _previewTiles = new(StringComparer.Ordinal);
@@ -379,24 +381,158 @@ public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
 
     private string Crowded(bool widened, bool heightened)
     {
-        if (Pane is not { } pane)
+        if (Pane is not { } pane || (!widened && !heightened))
         {
             return string.Empty;
         }
 
-        if (widened
-            && ContentArea.Width - pane.MinWidth(DashboardPaneSurface.ScaledStarBandMinWidth) < DashboardPaneSurface.ScaledStarBandMinWidth)
+        return FindCrowdedNotice(pane, ContentArea.Width, ContentArea.Height, widened, heightened);
+    }
+
+    private static string FindCrowdedNotice(
+        PaneLayout pane,
+        double availableWidth,
+        double availableHeight,
+        bool checkColumns,
+        bool checkRows)
+    {
+        if (pane is not SplitPaneLayout split)
         {
-            return "Новой колонке при этом эталоне почти не остаётся ширины: плитки уже на минимуме. Возьмите эталон шире или уберите плитку.";
+            return string.Empty;
         }
 
-        if (heightened
-            && ContentArea.Height - pane.MinHeight(DashboardPaneSurface.ScaledStarBandMinHeight) < DashboardPaneSurface.ScaledStarBandMinHeight)
+        var alongColumns = split.Orientation == SplitOrientation.Columns;
+        var hasEmpty = split.Children.Any(child => child.Pane is EmptyPaneLayout);
+
+        if (hasEmpty)
         {
-            return "Новой строке при этом эталоне почти не остаётся высоты: плитки уже на минимуме. Возьмите эталон выше или уберите плитку.";
+            if (alongColumns
+                && checkColumns
+                && availableWidth - split.MinWidth(DashboardPaneSurface.ScaledStarBandMinWidth) < DashboardPaneSurface.ScaledStarBandMinWidth)
+            {
+                return CrowdedColumnNotice;
+            }
+
+            if (!alongColumns
+                && checkRows
+                && availableHeight - split.MinHeight(DashboardPaneSurface.ScaledStarBandMinHeight) < DashboardPaneSurface.ScaledStarBandMinHeight)
+            {
+                return CrowdedRowNotice;
+            }
+        }
+
+        var availableAlong = alongColumns ? availableWidth : availableHeight;
+        var leafFloor = alongColumns
+            ? DashboardPaneSurface.ScaledStarBandMinWidth
+            : DashboardPaneSurface.ScaledStarBandMinHeight;
+        var childExtents = AllocateExtents(split.Children, availableAlong, alongColumns, leafFloor);
+
+        for (var index = 0; index < split.Children.Count; index++)
+        {
+            var childWidth = alongColumns ? childExtents[index] : availableWidth;
+            var childHeight = alongColumns ? availableHeight : childExtents[index];
+
+            if (FindCrowdedNotice(split.Children[index].Pane, childWidth, childHeight, checkColumns, checkRows) is { Length: > 0 } nested)
+            {
+                return nested;
+            }
         }
 
         return string.Empty;
+    }
+
+    private static double[] AllocateExtents(
+        IReadOnlyList<PaneLayoutSlot> children,
+        double available,
+        bool alongColumns,
+        double leafFloor)
+    {
+        var count = children.Count;
+        var extents = new double[count];
+        var fixedChild = new bool[count];
+        var mins = new double[count];
+        var maxs = new double[count];
+        var remaining = Math.Max(0, available);
+
+        for (var i = 0; i < count; i++)
+        {
+            var slot = children[i];
+            mins[i] = alongColumns ? slot.Pane.MinWidth(leafFloor) : slot.Pane.MinHeight(leafFloor);
+            maxs[i] = alongColumns ? slot.Pane.Width.Max : slot.Pane.Height.Max;
+
+            if (slot.SizesToContent)
+            {
+                fixedChild[i] = true;
+                extents[i] = Math.Clamp(mins[i], mins[i], maxs[i]);
+                remaining = Math.Max(0, remaining - extents[i]);
+            }
+        }
+
+        while (true)
+        {
+            var totalWeight = 0.0;
+
+            for (var i = 0; i < count; i++)
+            {
+                if (!fixedChild[i])
+                {
+                    totalWeight += Math.Max(children[i].Weight, 0.0001);
+                }
+            }
+
+            if (totalWeight <= 0)
+            {
+                break;
+            }
+
+            var clampedAny = false;
+
+            for (var i = 0; i < count; i++)
+            {
+                if (fixedChild[i])
+                {
+                    continue;
+                }
+
+                var share = remaining * Math.Max(children[i].Weight, 0.0001) / totalWeight;
+
+                if (share < mins[i])
+                {
+                    fixedChild[i] = true;
+                    extents[i] = mins[i];
+                    remaining = Math.Max(0, remaining - extents[i]);
+                    clampedAny = true;
+                }
+                else if (share > maxs[i])
+                {
+                    fixedChild[i] = true;
+                    extents[i] = maxs[i];
+                    remaining = Math.Max(0, remaining - extents[i]);
+                    clampedAny = true;
+                }
+            }
+
+            if (!clampedAny)
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    if (!fixedChild[i])
+                    {
+                        extents[i] = remaining * Math.Max(children[i].Weight, 0.0001) / totalWeight;
+                    }
+                }
+
+                break;
+            }
+        }
+
+        return extents;
+    }
+
+    private static bool IsCrowdedNotice(string notice)
+    {
+        return string.Equals(notice, CrowdedColumnNotice, StringComparison.Ordinal)
+            || string.Equals(notice, CrowdedRowNotice, StringComparison.Ordinal);
     }
 
     private string Title(string typeId)
@@ -469,6 +605,14 @@ public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
         if (Pane is null)
         {
             Notice = NoRootNotice;
+        }
+        else if (Crowded(widened: true, heightened: true) is { Length: > 0 } crowded)
+        {
+            Notice = crowded;
+        }
+        else if (IsCrowdedNotice(Notice))
+        {
+            Notice = string.Empty;
         }
 
         OnPropertyChanged(nameof(Pane));

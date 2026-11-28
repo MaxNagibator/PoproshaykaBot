@@ -956,42 +956,68 @@
                                 </StackPanel>
                             </Grid>
 
-                            <WrapPanel Orientation="Horizontal"
+                            <WrapPanel x:Name="CompositionLegend"
+                                       Orientation="Horizontal"
                                        Margin="0,8,0,0">
-                                <StackPanel Orientation="Horizontal"
-                                            Margin="0,0,12,0">
-                                    <Ellipse Width="8"
+                                <Grid MaxWidth="{Binding ActualWidth, ElementName=CompositionLegend}"
+                                      Margin="0,0,12,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Grid.Column="0"
+                                             Width="8"
                                              Height="8"
                                              VerticalAlignment="Center"
                                              Fill="{DynamicResource Accent.Primary}" />
-                                    <TextBlock Text="{Binding SelectedRow.MessagesPartText}"
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding SelectedRow.MessagesPartText}"
+                                               ToolTip="{Binding SelectedRow.MessagesPartText}"
                                                FontSize="{DynamicResource Font.Size.Caption}"
                                                Foreground="{DynamicResource Fg.Secondary}"
+                                               TextWrapping="Wrap"
                                                Margin="5,0,0,0" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal"
-                                            Margin="0,0,12,0"
-                                            Visibility="{Binding SelectedRow.HasBonus, Converter={StaticResource BoolToVisibility}}">
-                                    <Ellipse Width="8"
+                                </Grid>
+                                <Grid MaxWidth="{Binding ActualWidth, ElementName=CompositionLegend}"
+                                      Margin="0,0,12,0"
+                                      Visibility="{Binding SelectedRow.HasBonus, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Grid.Column="0"
+                                             Width="8"
                                              Height="8"
                                              VerticalAlignment="Center"
                                              Fill="{DynamicResource State.Success}" />
-                                    <TextBlock Text="{Binding SelectedRow.BonusPartText}"
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding SelectedRow.BonusPartText}"
+                                               ToolTip="{Binding SelectedRow.BonusPartText}"
                                                FontSize="{DynamicResource Font.Size.Caption}"
                                                Foreground="{DynamicResource State.SuccessText}"
+                                               TextWrapping="Wrap"
                                                Margin="5,0,0,0" />
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal"
-                                            Visibility="{Binding SelectedRow.HasPenalty, Converter={StaticResource BoolToVisibility}}">
-                                    <Ellipse Width="8"
+                                </Grid>
+                                <Grid MaxWidth="{Binding ActualWidth, ElementName=CompositionLegend}"
+                                      Visibility="{Binding SelectedRow.HasPenalty, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse Grid.Column="0"
+                                             Width="8"
                                              Height="8"
                                              VerticalAlignment="Center"
                                              Fill="{DynamicResource State.Error}" />
-                                    <TextBlock Text="{Binding SelectedRow.PenaltyPartText}"
+                                    <TextBlock x:Name="PenaltyPartText"
+                                               Grid.Column="1"
+                                               Text="{Binding SelectedRow.PenaltyPartText}"
+                                               ToolTip="{Binding SelectedRow.PenaltyPartText}"
                                                FontSize="{DynamicResource Font.Size.Caption}"
                                                Foreground="{DynamicResource State.ErrorText}"
+                                               TextWrapping="Wrap"
                                                Margin="5,0,0,0" />
-                                </StackPanel>
+                                </Grid>
                             </WrapPanel>
 
                             <StackPanel Margin="0,16,0,0"

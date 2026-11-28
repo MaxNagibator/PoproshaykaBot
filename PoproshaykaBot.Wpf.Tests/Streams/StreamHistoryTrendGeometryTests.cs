@@ -377,6 +377,57 @@ public class StreamHistoryTrendGeometryTests
     }
 
     [Test]
+    public void Ширина_колонки_чаттеров_от_DetailSplitter_переживает_масштаб_шрифта_и_порог_700_740()
+    {
+        var area = new Size(2800, 900);
+        var page = CreateDetailPage(segments: 2, chatters: 10);
+        page.SelectedRow = page.SortedSessions.Single(row => row.Source.Title == DetailTitle);
+
+        var view = new StreamHistoryPageView { DataContext = page };
+        var detailSplit = (Grid)view.FindName("DetailSplit")!;
+
+        try
+        {
+            view.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            Arrange(view, area);
+
+            MoveSplitter(view, "LayoutSplitter", area, -1000, keyboard: false);
+            Assert.That(detailSplit.ColumnDefinitions, Has.Count.EqualTo(3), "Карточка шире 740 DIP должна быть в колоночном режиме");
+
+            MoveSplitter(view, "DetailSplitter", area, -80, keyboard: false);
+            var dragged = detailSplit.ColumnDefinitions[2].ActualWidth;
+
+            FontScaleManager.Apply(1.6);
+            Arrange(view, area);
+            var scaled = detailSplit.ColumnDefinitions[2].ActualWidth;
+
+            FontScaleManager.Apply(FontScaleManager.DefaultScale);
+            Arrange(view, area);
+            var unscaled = detailSplit.ColumnDefinitions[2].ActualWidth;
+
+            MoveSplitter(view, "LayoutSplitter", area, 800, keyboard: false);
+            Assert.That(detailSplit.ColumnDefinitions, Is.Empty, "Карточка уже 700 DIP должна перестроиться в стопку");
+
+            MoveSplitter(view, "LayoutSplitter", area, -800, keyboard: false);
+            Assert.That(detailSplit.ColumnDefinitions, Has.Count.EqualTo(3), "Карточка шире 740 DIP должна вернуться в колонки");
+            var afterThresholdRebuild = detailSplit.ColumnDefinitions[2].ActualWidth;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(dragged, Is.GreaterThan(StreamHistoryPageView.ChattersMinWidth + 40));
+                Assert.That(scaled, Is.EqualTo(dragged * 1.6).Within(Tolerance));
+                Assert.That(unscaled, Is.EqualTo(dragged).Within(Tolerance));
+                Assert.That(afterThresholdRebuild, Is.EqualTo(dragged).Within(Tolerance));
+            }
+        }
+        finally
+        {
+            FontScaleManager.Apply(FontScaleManager.DefaultScale);
+            view.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+        }
+    }
+
+    [Test]
     public void Доля_карточки_стрима_от_разделителя_в_стопке_переживает_смену_вида()
     {
         var page = CreatePage();
@@ -503,7 +554,12 @@ public class StreamHistoryTrendGeometryTests
 
     private static void MoveSplitter(StreamHistoryPageView view, Size area, double change, bool keyboard)
     {
-        var splitter = (GridSplitter)view.FindName("LayoutSplitter")!;
+        MoveSplitter(view, "LayoutSplitter", area, change, keyboard);
+    }
+
+    private static void MoveSplitter(StreamHistoryPageView view, string splitterName, Size area, double change, bool keyboard)
+    {
+        var splitter = (GridSplitter)view.FindName(splitterName)!;
         var columns = splitter.ResizeDirection == GridResizeDirection.Columns;
 
         if (keyboard)

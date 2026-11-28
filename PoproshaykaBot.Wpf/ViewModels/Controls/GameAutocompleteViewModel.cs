@@ -42,6 +42,7 @@ public sealed partial class GameAutocompleteViewModel : ObservableObject, IDispo
     {
         _suppress = true;
         _debounce.Stop();
+        CancelPendingSearch();
         Selected = string.IsNullOrEmpty(gameId) ? null : new GameSuggestion(gameId, gameName, string.Empty);
         Query = gameName ?? string.Empty;
         Suggestions.Clear();
@@ -52,10 +53,7 @@ public sealed partial class GameAutocompleteViewModel : ObservableObject, IDispo
     public void Dispose()
     {
         _debounce.Stop();
-
-        var cts = Interlocked.Exchange(ref _cts, null);
-        cts?.Cancel();
-        cts?.Dispose();
+        CancelPendingSearch();
     }
 
     partial void OnQueryChanged(string value)
@@ -67,6 +65,15 @@ public sealed partial class GameAutocompleteViewModel : ObservableObject, IDispo
 
         Selected = null;
         _debounce.Stop();
+
+        if ((value ?? string.Empty).Trim().Length < MinQueryLength)
+        {
+            CancelPendingSearch();
+            Suggestions.Clear();
+            IsSuggestionsOpen = false;
+            return;
+        }
+
         _debounce.Start();
     }
 
@@ -84,6 +91,7 @@ public sealed partial class GameAutocompleteViewModel : ObservableObject, IDispo
         {
             Suggestions.Clear();
             IsSuggestionsOpen = false;
+            await CancelAndDisposeAsync(Interlocked.Exchange(ref _cts, null));
             return;
         }
 
@@ -93,17 +101,11 @@ public sealed partial class GameAutocompleteViewModel : ObservableObject, IDispo
 
         try
         {
-            if (previous != null)
-            {
-                using (previous)
-                {
-                    await previous.CancelAsync();
-                }
-            }
+            await CancelAndDisposeAsync(previous);
 
             var results = await _resolver.SearchAsync(query, token);
 
-            if (token.IsCancellationRequested)
+            if (token.IsCancellationRequested || Query.Trim().Length < MinQueryLength)
             {
                 return;
             }
@@ -128,6 +130,24 @@ public sealed partial class GameAutocompleteViewModel : ObservableObject, IDispo
         }
     }
 
+    private void CancelPendingSearch()
+    {
+        var cts = Interlocked.Exchange(ref _cts, null);
+        cts?.Cancel();
+        cts?.Dispose();
+    }
+
+    private static async Task CancelAndDisposeAsync(CancellationTokenSource? cts)
+    {
+        if (cts is not null)
+        {
+            using (cts)
+            {
+                await cts.CancelAsync();
+            }
+        }
+    }
+
     [RelayCommand]
     private void Choose(GameSuggestion? suggestion)
     {
@@ -137,6 +157,8 @@ public sealed partial class GameAutocompleteViewModel : ObservableObject, IDispo
         }
 
         _suppress = true;
+        _debounce.Stop();
+        CancelPendingSearch();
         Selected = suggestion;
         Query = suggestion.Name;
         Suggestions.Clear();
