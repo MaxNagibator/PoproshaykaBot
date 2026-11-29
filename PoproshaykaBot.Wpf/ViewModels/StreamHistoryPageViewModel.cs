@@ -1407,12 +1407,10 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         {
             var bar = new StreamTrendBarViewModel(recent[index], scale, _trendMetric)
             {
-                IsFirst = index == 0,
-                IsLast = index == recent.Count - 1,
+                IsPeak = leader > 0 && MetricValue(recent[index], _trendMetric) == leader,
+                IsSelected = SelectedRow is not null && ReferenceEquals(recent[index], SelectedRow),
             };
 
-            bar.IsPeak = leader > 0 && bar.Value == leader;
-            bar.IsSelected = SelectedRow is not null && ReferenceEquals(bar.Row, SelectedRow);
             bars.Add(bar);
         }
 
@@ -1615,8 +1613,6 @@ public sealed partial class StreamTrendBarViewModel : ObservableObject
     }
 
     public StreamSessionRowViewModel Row { get; }
-    public bool IsFirst { get; init; }
-    public bool IsLast { get; init; }
     public long Value { get; }
     public double Share { get; }
     public bool IsClipped { get; }

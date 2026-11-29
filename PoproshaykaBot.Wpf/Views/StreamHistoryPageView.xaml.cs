@@ -1,5 +1,6 @@
 ﻿using KeepShell.Services.Platform;
 using PoproshaykaBot.Wpf.ViewModels;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation.Peers;
@@ -81,14 +82,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     public const double ListRowShare = 3;
     public const double DetailRowShare = 2;
     public const double DetailCardsRowShare = 1;
-
-    // TODO: подпись пика выходит за свой столбик на 24 DIP в каждую сторону, у крайних столбиков – на 48
-    // внутрь полосы; потолок держит пятизначное значение при 80 столбиках и масштабе шрифта 1.6,
-    // шестизначный пик или больший масштаб снова обрежут её, и тогда подписи нужен свой слой поверх
-    // полосы вместо запаса в поле
-    public static readonly Thickness TrendValueMargin = new(-24, 0, -24, 2);
-    public static readonly Thickness TrendValueFirstMargin = new(0, 0, -48, 2);
-    public static readonly Thickness TrendValueLastMargin = new(-48, 0, 0, 2);
+    private const double TrendLabelGap = 6;
 
     private readonly IClipboardService _clipboard;
 
@@ -99,6 +93,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     private bool _detailApplied;
     private bool _detailRowsQueued;
     private bool _detailRowsByHand;
+    private bool _trendOverlayQueued;
     private Guid? _detailRowsSession;
     private ScrollViewer? _segmentsViewer;
     private ScrollViewer? _chattersViewer;
@@ -110,6 +105,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     private double? _detailShare;
     private GridLength? _stackedDetailHeight;
     private StreamHistoryPageViewModel? _viewModel;
+    private INotifyCollectionChanged? _trendCollection;
 
     public StreamHistoryPageView()
         : this(new ClipboardService())
@@ -128,6 +124,10 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         HeaderStack.SizeChanged += OnHeaderOrTableChromeSizeChanged;
         SessionsHeader.SizeChanged += OnHeaderOrTableChromeSizeChanged;
         DetailSplit.SizeChanged += OnDetailSplitSizeChanged;
+        TrendStrip.SizeChanged += OnTrendGeometryChanged;
+        TrendOverlay.SizeChanged += OnTrendGeometryChanged;
+        TrendOverlayProbe.SizeChanged += OnTrendGeometryChanged;
+        TrendStrip.ItemContainerGenerator.StatusChanged += OnTrendContainersStatusChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -243,15 +243,18 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            AttachTrendCollection(_viewModel.Trend);
             SyncSessionLists(_viewModel);
 
             ScrollToSelection(_viewModel);
+            UpdateTrendOverlayLabels();
         }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         FontScaleManager.Changed -= OnFontScaleChanged;
+        DetachTrendCollection();
 
         if (_viewModel is not null)
         {
@@ -267,6 +270,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         UpdateLayoutMode();
         UpdateDetailMode();
         ApplySegmentColumns();
+        QueueTrendOverlayUpdate();
     }
 
     private void ApplyScaledFloors()
@@ -619,13 +623,15 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void ApplyCompactMode(bool compact, double scale)
     {
-        TrendStrip.Height = (compact ? TrendStripCompactHeight : TrendStripHeight) * scale;
-        TrendStrip.Margin = new(16, 6, 10, compact ? 6 : 0);
+        TrendContainer.Height = (compact ? TrendStripCompactHeight : TrendStripHeight) * scale;
+        TrendContainer.Margin = new(16, 6, 10, compact ? 6 : 0);
 
         if (DataContext is StreamHistoryPageViewModel viewModel)
         {
             viewModel.IsCompactLayout = compact;
         }
+
+        UpdateTrendOverlayLabels();
     }
 
     private void ApplyStacked(bool compactStack, double scale)
@@ -737,11 +743,11 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         var border = TableCard.BorderThickness.Top + TableCard.BorderThickness.Bottom;
         var trend = 0.0;
 
-        if (TrendStrip.Visibility == Visibility.Visible)
+        if (TrendContainer.Visibility == Visibility.Visible)
         {
-            trend += (TrendStrip.ActualHeight > 0 ? TrendStrip.ActualHeight : TrendStrip.Height)
-                + TrendStrip.Margin.Top
-                + TrendStrip.Margin.Bottom
+            trend += (TrendContainer.ActualHeight > 0 ? TrendContainer.ActualHeight : TrendContainer.Height)
+                + TrendContainer.Margin.Top
+                + TrendContainer.Margin.Bottom
                 + (TrendBaseline.Visibility == Visibility.Visible ? 1 : 0)
                 + (TrendLabels.Visibility == Visibility.Visible
                     ? Math.Max(TrendLabels.ActualHeight, TrendLabels.DesiredSize.Height) + TrendLabels.Margin.Top + TrendLabels.Margin.Bottom
@@ -811,6 +817,8 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         }
 
+        DetachTrendCollection();
+
         _viewModel = e.NewValue as StreamHistoryPageViewModel;
         SyncSessionLists(_viewModel);
 
@@ -818,9 +826,15 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            AttachTrendCollection(_viewModel.Trend);
             _layoutApplied = false;
             UpdateLayoutMode();
             ScrollToSelection(_viewModel);
+            UpdateTrendOverlayLabels();
+        }
+        else
+        {
+            UpdateTrendOverlayLabels();
         }
     }
 
@@ -850,6 +864,14 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         }
 
         if (e.PropertyName is nameof(StreamHistoryPageViewModel.SelectedRow)
+            or nameof(StreamHistoryPageViewModel.HasTrendLabels)
+            or nameof(StreamHistoryPageViewModel.HasTrend)
+            or nameof(StreamHistoryPageViewModel.IsCompactLayout))
+        {
+            UpdateTrendOverlayLabels();
+        }
+
+        if (e.PropertyName is nameof(StreamHistoryPageViewModel.SelectedRow)
             && viewModel.SelectedRow?.Source.Id != _detailRowsSession)
         {
             _detailRowsSession = viewModel.SelectedRow?.Source.Id;
@@ -862,6 +884,225 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         {
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(AnnounceNotice));
         }
+    }
+
+    internal static (double? PeakLeft, double? SelectedLeft) PlaceTrendLabels(
+        double stripWidth,
+        (double CenterX, double Width)? peak,
+        (double CenterX, double Width)? selected,
+        double gap = TrendLabelGap)
+    {
+        if (stripWidth <= 0)
+        {
+            return (null, null);
+        }
+
+        if (peak is not { } peakSlot)
+        {
+            return selected is { } onlySelected
+                ? (null, ClampTrendLabelLeft(onlySelected.CenterX, onlySelected.Width, stripWidth))
+                : (null, null);
+        }
+
+        if (selected is not { } selectedSlot)
+        {
+            return (ClampTrendLabelLeft(peakSlot.CenterX, peakSlot.Width, stripWidth), null);
+        }
+
+        var leftIsPeak = peakSlot.CenterX <= selectedSlot.CenterX;
+        var left = leftIsPeak ? peakSlot : selectedSlot;
+        var right = leftIsPeak ? selectedSlot : peakSlot;
+
+        var leftX = ClampTrendLabelLeft(left.CenterX, left.Width, stripWidth);
+        var rightX = ClampTrendLabelLeft(right.CenterX, right.Width, stripWidth);
+
+        if (leftX + left.Width + gap <= rightX)
+        {
+            return leftIsPeak ? (leftX, rightX) : (rightX, leftX);
+        }
+
+        if (left.Width + gap + right.Width > stripWidth)
+        {
+            return (null, ClampTrendLabelLeft(selectedSlot.CenterX, selectedSlot.Width, stripWidth));
+        }
+
+        var overlap = leftX + left.Width + gap - rightX;
+        leftX -= overlap / 2;
+        rightX += overlap / 2;
+
+        if (leftX < 0)
+        {
+            leftX = 0;
+            rightX = left.Width + gap;
+        }
+        else if (rightX + right.Width > stripWidth)
+        {
+            rightX = stripWidth - right.Width;
+            leftX = rightX - gap - left.Width;
+        }
+
+        return leftIsPeak ? (leftX, rightX) : (rightX, leftX);
+    }
+
+    private static double ClampTrendLabelLeft(double centerX, double width, double stripWidth)
+    {
+        var maxLeft = Math.Max(0, stripWidth - width);
+
+        return Math.Clamp(centerX - (width / 2), 0, maxLeft);
+    }
+
+    private void AttachTrendCollection(INotifyCollectionChanged collection)
+    {
+        if (ReferenceEquals(_trendCollection, collection))
+        {
+            return;
+        }
+
+        DetachTrendCollection();
+        _trendCollection = collection;
+        _trendCollection.CollectionChanged += OnTrendCollectionChanged;
+    }
+
+    private void DetachTrendCollection()
+    {
+        if (_trendCollection is null)
+        {
+            return;
+        }
+
+        _trendCollection.CollectionChanged -= OnTrendCollectionChanged;
+        _trendCollection = null;
+    }
+
+    private void OnTrendCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        QueueTrendOverlayUpdate();
+    }
+
+    private void OnTrendGeometryChanged(object? sender, SizeChangedEventArgs e)
+    {
+        UpdateTrendOverlayLabels();
+    }
+
+    private void OnTrendContainersStatusChanged(object? sender, EventArgs e)
+    {
+        if (TrendStrip.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated)
+        {
+            QueueTrendOverlayUpdate();
+        }
+    }
+
+    private void QueueTrendOverlayUpdate()
+    {
+        if (_trendOverlayQueued)
+        {
+            return;
+        }
+
+        _trendOverlayQueued = true;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(RunQueuedTrendOverlayUpdate));
+    }
+
+    private void RunQueuedTrendOverlayUpdate()
+    {
+        _trendOverlayQueued = false;
+        UpdateTrendOverlayLabels();
+    }
+
+    private void UpdateTrendOverlayLabels()
+    {
+        if (_viewModel is not { HasTrendLabels: true } viewModel || viewModel.Trend.Count == 0)
+        {
+            TrendPeakLabel.Visibility = Visibility.Collapsed;
+            TrendSelectedLabel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var stripWidth = TrendStrip.ActualWidth;
+
+        if (stripWidth <= 0)
+        {
+            TrendPeakLabel.Visibility = Visibility.Collapsed;
+            TrendSelectedLabel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var count = viewModel.Trend.Count;
+        var peakIndex = -1;
+        var selectedIndex = -1;
+
+        for (var index = 0; index < count; index++)
+        {
+            var bar = viewModel.Trend[index];
+
+            if (bar.IsPeak)
+            {
+                peakIndex = index;
+            }
+
+            if (bar.IsSelected)
+            {
+                selectedIndex = index;
+            }
+        }
+
+        if (peakIndex == selectedIndex)
+        {
+            peakIndex = -1;
+        }
+
+        var peakSlot = peakIndex >= 0
+            ? PrepareTrendLabelSlot(TrendPeakLabel, viewModel.Trend[peakIndex].ValueText, ResolveTrendBarCenter(peakIndex, count, stripWidth))
+            : ((double CenterX, double Width)?)null;
+
+        var selectedSlot = selectedIndex >= 0
+            ? PrepareTrendLabelSlot(TrendSelectedLabel, viewModel.Trend[selectedIndex].ValueText, ResolveTrendBarCenter(selectedIndex, count, stripWidth))
+            : ((double CenterX, double Width)?)null;
+
+        var (peakLeft, selectedLeft) = PlaceTrendLabels(
+            stripWidth,
+            peakSlot,
+            selectedSlot,
+            TrendLabelGap * FontScaleManager.Current);
+
+        ApplyTrendLabelPlacement(TrendPeakLabel, peakLeft);
+        ApplyTrendLabelPlacement(TrendSelectedLabel, selectedLeft);
+    }
+
+    private double ResolveTrendBarCenter(int index, int count, double stripWidth)
+    {
+        if (TrendStrip.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated
+            && TrendStrip.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement container
+            && container.ActualWidth > 0)
+        {
+            var originX = container.TransformToAncestor(TrendStrip).Transform(default).X;
+
+            return originX + (container.ActualWidth / 2);
+        }
+
+        return (index + 0.5) * (stripWidth / count);
+    }
+
+    private static (double CenterX, double Width) PrepareTrendLabelSlot(TextBlock label, string text, double centerX)
+    {
+        label.Text = text;
+        label.Visibility = Visibility.Visible;
+        label.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+
+        return (centerX, label.DesiredSize.Width);
+    }
+
+    private static void ApplyTrendLabelPlacement(TextBlock label, double? left)
+    {
+        if (left is not { } value)
+        {
+            label.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        Canvas.SetLeft(label, value);
+        Canvas.SetTop(label, 0);
+        label.Visibility = Visibility.Visible;
     }
 
     private void AnnounceNotice()

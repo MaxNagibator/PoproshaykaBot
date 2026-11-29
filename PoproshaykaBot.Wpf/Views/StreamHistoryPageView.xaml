@@ -150,28 +150,17 @@
                     <ControlTemplate TargetType="Button">
                         <Grid Background="Transparent">
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="{Binding RestTrack}" />
                                 <RowDefinition Height="{Binding FillTrack}" />
                             </Grid.RowDefinitions>
 
-                            <TextBlock x:Name="Value"
-                                       Grid.Row="0"
-                                       Text="{Binding ValueText}"
-                                       FontSize="{DynamicResource Font.Size.Caption}"
-                                       Foreground="{DynamicResource Fg.Secondary}"
-                                       TextWrapping="NoWrap"
-                                       HorizontalAlignment="Center"
-                                       Margin="{x:Static views:StreamHistoryPageView.TrendValueMargin}"
-                                       Visibility="Hidden" />
-
-                            <Border Grid.Row="1"
+                            <Border Grid.Row="0"
                                     Grid.RowSpan="2"
                                     Background="{DynamicResource Bg.SurfaceMute}"
                                     CornerRadius="{DynamicResource Radius.S}" />
 
                             <Border x:Name="Fill"
-                                    Grid.Row="2"
+                                    Grid.Row="1"
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="Transparent"
                                     BorderThickness="0"
@@ -179,7 +168,7 @@
                                     CornerRadius="{Binding Tag, RelativeSource={RelativeSource Self}, Converter={StaticResource CornerRadiusMask}, ConverterParameter=Top}" />
 
                             <Border x:Name="Break"
-                                    Grid.Row="2"
+                                    Grid.Row="1"
                                     Height="2"
                                     Margin="0,4,0,0"
                                     VerticalAlignment="Top"
@@ -192,45 +181,6 @@
                                 <Setter TargetName="Break"
                                         Property="Visibility"
                                         Value="Visible" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding IsPeak}"
-                                         Value="True">
-                                <Setter TargetName="Value"
-                                        Property="Visibility"
-                                        Value="Visible" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding IsSelected}"
-                                         Value="True">
-                                <Setter TargetName="Value"
-                                        Property="Visibility"
-                                        Value="Visible" />
-                                <Setter TargetName="Value"
-                                        Property="Foreground"
-                                        Value="{DynamicResource Accent.Text}" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding IsFirst}"
-                                         Value="True">
-                                <Setter TargetName="Value"
-                                        Property="HorizontalAlignment"
-                                        Value="Left" />
-                                <Setter TargetName="Value"
-                                        Property="Margin"
-                                        Value="{x:Static views:StreamHistoryPageView.TrendValueFirstMargin}" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding IsLast}"
-                                         Value="True">
-                                <Setter TargetName="Value"
-                                        Property="HorizontalAlignment"
-                                        Value="Right" />
-                                <Setter TargetName="Value"
-                                        Property="Margin"
-                                        Value="{x:Static views:StreamHistoryPageView.TrendValueLastMargin}" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding DataContext.IsCompactLayout, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                         Value="True">
-                                <Setter TargetName="Value"
-                                        Property="Visibility"
-                                        Value="Collapsed" />
                             </DataTrigger>
                             <Trigger Property="IsMouseOver"
                                      Value="True">
@@ -1626,35 +1576,66 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <ItemsControl x:Name="TrendStrip"
-                              Grid.Row="0"
-                              ItemsSource="{Binding Trend}"
-                              Height="40"
-                              KeyboardNavigation.TabNavigation="Once"
-                              KeyboardNavigation.DirectionalNavigation="Contained"
-                              AutomationProperties.Name="{Binding TrendCaption}"
-                              Visibility="{Binding HasTrend, Converter={StaticResource BoolToVisibility}}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <UniformGrid Rows="1" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemContainerStyle>
-                        <Style TargetType="ContentPresenter">
-                            <Setter Property="AutomationProperties.Name"
-                                    Value="{Binding Label}" />
-                        </Style>
-                    </ItemsControl.ItemContainerStyle>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Button Style="{StaticResource TrendBar}"
-                                    Command="{Binding DataContext.SelectSessionCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                    CommandParameter="{Binding Row}"
-                                    ToolTip="{Binding Label}"
-                                    AutomationProperties.Name="Выбрать стрим в таблице" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <Grid x:Name="TrendContainer"
+                      Grid.Row="0"
+                      Visibility="{Binding HasTrend, Converter={StaticResource BoolToVisibility}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0"
+                          Visibility="{Binding HasTrendLabels, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Name="TrendOverlayProbe"
+                                   Text="0"
+                                   FontSize="{DynamicResource Font.Size.Caption}"
+                                   Margin="0,0,0,2"
+                                   Visibility="Hidden"
+                                   IsHitTestVisible="False" />
+
+                        <Canvas x:Name="TrendOverlay"
+                                IsHitTestVisible="False">
+                            <TextBlock x:Name="TrendPeakLabel"
+                                       FontSize="{DynamicResource Font.Size.Caption}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       TextWrapping="NoWrap"
+                                       Visibility="Collapsed" />
+                            <TextBlock x:Name="TrendSelectedLabel"
+                                       FontSize="{DynamicResource Font.Size.Caption}"
+                                       Foreground="{DynamicResource Accent.Text}"
+                                       TextWrapping="NoWrap"
+                                       Visibility="Collapsed" />
+                        </Canvas>
+                    </Grid>
+
+                    <ItemsControl x:Name="TrendStrip"
+                                  Grid.Row="1"
+                                  ItemsSource="{Binding Trend}"
+                                  KeyboardNavigation.TabNavigation="Once"
+                                  KeyboardNavigation.DirectionalNavigation="Contained"
+                                  AutomationProperties.Name="{Binding TrendCaption}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Rows="1" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemContainerStyle>
+                            <Style TargetType="ContentPresenter">
+                                <Setter Property="AutomationProperties.Name"
+                                        Value="{Binding Label}" />
+                            </Style>
+                        </ItemsControl.ItemContainerStyle>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource TrendBar}"
+                                        Command="{Binding DataContext.SelectSessionCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                        CommandParameter="{Binding Row}"
+                                        ToolTip="{Binding Label}"
+                                        AutomationProperties.Name="Выбрать стрим в таблице" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Grid>
 
                 <Border x:Name="TrendBaseline"
                         Grid.Row="1"

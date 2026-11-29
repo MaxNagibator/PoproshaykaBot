@@ -34,6 +34,11 @@ public interface IChatCommand
     PlatformCapabilities RequiredCapabilities => PlatformCapabilities.None;
 
     /// <summary>
+    /// Описание редактируемых параметров команды, если они есть.
+    /// </summary>
+    CommandParametersDescriptor? Parameters => null;
+
+    /// <summary>
     /// Проверяет, можно ли выполнить команду в текущем контексте.
     /// </summary>
     bool CanExecute(CommandContext context);

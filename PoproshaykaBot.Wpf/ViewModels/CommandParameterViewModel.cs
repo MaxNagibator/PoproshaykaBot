@@ -1,7 +1,6 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
+using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Settings;
-using PoproshaykaBot.Wpf.Infrastructure;
-using System.Globalization;
 
 namespace PoproshaykaBot.Wpf.ViewModels;
 
@@ -56,26 +55,12 @@ public sealed partial class CommandParameterViewModel : ObservableObject
 
     public bool IsDirty => !string.Equals(Text, LoadedText, StringComparison.Ordinal);
 
-    public static string FormatNumber(decimal value)
-    {
-        return value.ToString(UiCulture.Russian);
-    }
+    public static string FormatNumber(decimal value) => CommandParameterDescriptor.FormatNumber(value);
 
-    public static bool TryParseNumber(string text, out decimal value)
-    {
-        var trimmed = text.Trim();
+    public static bool TryParseNumber(string text, out decimal value) =>
+        CommandParameterDescriptor.TryParseNumber(text, out value);
 
-        return decimal.TryParse(trimmed, NumberStyles.Number, UiCulture.Russian, out value)
-            || decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out value);
-    }
-
-    public static IReadOnlyList<string> SplitList(string text)
-    {
-        return text
-            .Split(['\r', '\n', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
+    public static IReadOnlyList<string> SplitList(string text) => CommandParameterDescriptor.SplitList(text);
 
     public void Load(AppSettings settings)
     {

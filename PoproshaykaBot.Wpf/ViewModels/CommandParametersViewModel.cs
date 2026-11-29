@@ -1,16 +1,13 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
-using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Settings;
 using System.ComponentModel;
+using CoreCommandParameterKind = PoproshaykaBot.Core.Chat.Commands.CommandParameterKind;
 
 namespace PoproshaykaBot.Wpf.ViewModels;
 
 public sealed class CommandParametersViewModel : ObservableObject
 {
-    private static readonly MessageSettings MessageDefaults = new();
-    private static readonly SpecialCommandsSettings SpecialDefaults = new();
-
     private CommandParametersViewModel(string heading, IReadOnlyList<CommandParameterViewModel> items)
     {
         Heading = heading;
@@ -34,19 +31,22 @@ public sealed class CommandParametersViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        return command switch
+        if (command.Parameters is not { Items.Count: > 0 } descriptor)
         {
-            DonateCommand => new("Ответ", [DonateMessage()]),
-            TrumpCommand => new("Параметры команды",
-            [
-                SuccessMessage(),
-                UnauthorizedMessage(),
-                Coins(),
-                PurchasePrice(),
-                AllowedUsers(),
-            ]),
-            _ => null,
-        };
+            return null;
+        }
+
+        var items = descriptor.Items
+            .Select(static item => new CommandParameterViewModel(
+                item.Label,
+                item.Hint,
+                MapKind(item.Kind),
+                item.Read,
+                item.Write,
+                item.Validate))
+            .ToList();
+
+        return new(descriptor.Heading, items);
     }
 
     public void Load(AppSettings settings)
@@ -81,79 +81,15 @@ public sealed class CommandParametersViewModel : ObservableObject
         }
     }
 
-    private static CommandParameterViewModel DonateMessage()
+    private static CommandParameterKind MapKind(CoreCommandParameterKind kind)
     {
-        return new("Текст ответа",
-            "Пустое поле вернёт стандартный ответ.",
-            CommandParameterKind.Multiline,
-            settings => settings.Twitch.Messages.DonateCommandMessage,
-            (settings, text) => settings.Twitch.Messages.DonateCommandMessage =
-                TrimOrDefault(text, MessageDefaults.DonateCommandMessage));
-    }
-
-    private static CommandParameterViewModel Coins()
-    {
-        return new("Монет на руках",
-            string.Empty,
-            CommandParameterKind.Number,
-            settings => CommandParameterViewModel.FormatNumber(settings.SpecialCommands.X2IllsonCoins),
-            (settings, text) => settings.SpecialCommands.X2IllsonCoins = ParseNumber(text, SpecialDefaults.X2IllsonCoins),
-            text => CommandParameterViewModel.TryParseNumber(text, out var value) && value >= 0
-                ? null
-                : "Введите число не меньше нуля");
-    }
-
-    private static CommandParameterViewModel PurchasePrice()
-    {
-        return new("Цена покупки, $",
-            "На неё делится прибыль, поэтому ноль недопустим",
-            CommandParameterKind.Number,
-            settings => CommandParameterViewModel.FormatNumber(settings.SpecialCommands.X2IllsonPurchasePrice),
-            (settings, text) => settings.SpecialCommands.X2IllsonPurchasePrice = ParseNumber(text, SpecialDefaults.X2IllsonPurchasePrice),
-            text => CommandParameterViewModel.TryParseNumber(text, out var value) && value > 0
-                ? null
-                : "Введите число больше нуля");
-    }
-
-    private static CommandParameterViewModel AllowedUsers()
-    {
-        return new("Особый список",
-            "По одному логину в строке; остальным команда отвечает отказом",
-            CommandParameterKind.List,
-            settings => string.Join(Environment.NewLine, settings.SpecialCommands.AllowedUsers),
-            (settings, text) => settings.SpecialCommands.AllowedUsers = [.. CommandParameterViewModel.SplitList(text)]);
-    }
-
-    private static CommandParameterViewModel SuccessMessage()
-    {
-        return new("Ответ своим",
-            string.Empty,
-            CommandParameterKind.Text,
-            settings => settings.SpecialCommands.SuccessMessage,
-            (settings, text) => settings.SpecialCommands.SuccessMessage =
-                TrimOrDefault(text, SpecialDefaults.SuccessMessage));
-    }
-
-    private static CommandParameterViewModel UnauthorizedMessage()
-    {
-        return new("Ответ остальным",
-            string.Empty,
-            CommandParameterKind.Text,
-            settings => settings.SpecialCommands.UnauthorizedMessage,
-            (settings, text) => settings.SpecialCommands.UnauthorizedMessage =
-                TrimOrDefault(text, SpecialDefaults.UnauthorizedMessage));
-    }
-
-    private static string TrimOrDefault(string text, string fallback)
-    {
-        var trimmed = text.Trim();
-
-        return trimmed.Length > 0 ? trimmed : fallback;
-    }
-
-    private static decimal ParseNumber(string text, decimal fallback)
-    {
-        return CommandParameterViewModel.TryParseNumber(text, out var value) ? value : fallback;
+        return kind switch
+        {
+            CoreCommandParameterKind.Multiline => CommandParameterKind.Multiline,
+            CoreCommandParameterKind.Number => CommandParameterKind.Number,
+            CoreCommandParameterKind.List => CommandParameterKind.List,
+            _ => CommandParameterKind.Text,
+        };
     }
 
     private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs args)

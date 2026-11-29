@@ -624,12 +624,12 @@ public class StreamHistoryTrendGeometryTests
         page.TrySelectAt(0);
         Pump(view);
 
-        var right = LabelBounds(card, TrendLabel(view, LongTrend - 1));
+        var right = LabelBounds(card, SelectedOverlayLabel(view));
 
         page.TrySelectAt(LongTrend - 1);
         Pump(view);
 
-        var left = LabelBounds(card, TrendLabel(view, 0));
+        var left = LabelBounds(card, SelectedOverlayLabel(view));
 
         using (Assert.EnterMultipleScope())
         {
@@ -637,25 +637,26 @@ public class StreamHistoryTrendGeometryTests
                 $"Подпись «{right.Text}» крайнего правого столбика вышла за правую границу карточки на {right.Right - card.ActualWidth:F1} DIP");
             Assert.That(left.Left, Is.GreaterThanOrEqualTo(-Tolerance),
                 $"Подпись «{left.Text}» крайнего левого столбика вышла за левую границу карточки на {-left.Left:F1} DIP");
-            Assert.That(right.Clipped, Is.False, "Подпись правого края обрезана – запас в поле не сработал");
-            Assert.That(left.Clipped, Is.False, "Подпись левого края обрезана – запас в поле не сработал");
+            Assert.That(right.Clipped, Is.False, "Подпись правого края обрезана – зажим оверлея не сработал");
+            Assert.That(left.Clipped, Is.False, "Подпись левого края обрезана – зажим оверлея не сработал");
         }
     }
 
-    private static (double Left, double Right, bool Clipped, string Text) LabelBounds(FrameworkElement card, TextBlock label)
+    private static (double Left, double Right, bool Clipped, string Text) LabelBounds(FrameworkElement ancestor, TextBlock label)
     {
-        var left = label.TransformToAncestor(card).Transform(default).X;
+        var left = label.TransformToAncestor(ancestor).Transform(default).X;
 
         return (left, left + label.ActualWidth, LayoutInformation.GetLayoutClip(label) is not null, label.Text);
     }
 
-    private static TextBlock TrendLabel(StreamHistoryPageView view, int index)
+    private static TextBlock PeakOverlayLabel(StreamHistoryPageView view)
     {
-        var strip = (ItemsControl)view.FindName("TrendStrip")!;
-        var presenter = (ContentPresenter)strip.ItemContainerGenerator.ContainerFromIndex(index)!;
-        var button = FindChild<Button>(presenter)!;
+        return (TextBlock)view.FindName("TrendPeakLabel")!;
+    }
 
-        return (TextBlock)button.Template.FindName("Value", button)!;
+    private static TextBlock SelectedOverlayLabel(StreamHistoryPageView view)
+    {
+        return (TextBlock)view.FindName("TrendSelectedLabel")!;
     }
 
     [Test]
@@ -666,22 +667,254 @@ public class StreamHistoryTrendGeometryTests
 
         Arrange(view, Wide);
 
-        var label = PeakLabel(view);
+        var label = PeakOverlayLabel(view);
         var text = label.Text;
         var visibility = label.Visibility;
         var clip = LayoutInformation.GetLayoutClip(label);
 
         Arrange(view);
 
-        var compact = PeakLabel(view).Visibility;
+        var compact = PeakOverlayLabel(view).Visibility;
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(visibility, Is.EqualTo(Visibility.Visible), "Подпись пика видна в широкой раскладке");
             Assert.That(text, Is.EqualTo(StreamHistoryPageViewModel.FormatNumber(FourDigitPeak)));
-            Assert.That(clip, Is.Null,
-                $"Подпись «{text}» обрезана шириной своего столбика – запас в {StreamHistoryPageView.TrendValueMargin.Left:F0} DIP не сработал");
+            Assert.That(clip, Is.Null, $"Подпись «{text}» обрезана в оверлее");
             Assert.That(compact, Is.EqualTo(Visibility.Collapsed), "В компактной раскладке подпись по-прежнему скрыта");
+        }
+    }
+
+    [TestCase(1.0, 1680)]
+    [TestCase(1.6, 2200)]
+    public void Подпись_шестизначного_пика_не_режется_на_разном_масштабе_шрифта(double scale, double width)
+    {
+        const int sixDigitPeak = 987654;
+        var area = new Size(width, 900);
+
+        try
+        {
+            FontScaleManager.Apply(scale);
+
+            var page = CreatePage(sessions: LongTrend, peak: sixDigitPeak, trendLength: LongTrend);
+            var view = new StreamHistoryPageView { DataContext = page };
+
+            Arrange(view, area);
+
+            var strip = (FrameworkElement)view.FindName("TrendStrip")!;
+            var overlay = (FrameworkElement)view.FindName("TrendOverlay")!;
+            var label = PeakOverlayLabel(view);
+            var bounds = LabelBounds(overlay, label);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(label.Visibility, Is.EqualTo(Visibility.Visible));
+                Assert.That(bounds.Text, Is.EqualTo(StreamHistoryPageViewModel.FormatNumber(sixDigitPeak)));
+                Assert.That(bounds.Clipped, Is.False);
+                Assert.That(bounds.Left, Is.GreaterThanOrEqualTo(-Tolerance));
+                Assert.That(bounds.Right, Is.LessThanOrEqualTo(strip.ActualWidth + Tolerance));
+            }
+        }
+        finally
+        {
+            FontScaleManager.Apply(FontScaleManager.DefaultScale);
+        }
+    }
+
+    [TestCase(20, 21, 1.0, 1680)]
+    [TestCase(0, 1, 1.0, 1680)]
+    [TestCase(LongTrend - 1, LongTrend - 2, 1.0, 1680)]
+    [TestCase(20, 21, 1.6, 2200)]
+    public void Подписи_пика_и_соседнего_выбранного_столбика_разводятся_без_наложения(
+        int peakChronoIndex,
+        int selectedChronoIndex,
+        double scale,
+        double width)
+    {
+        const int sixDigitPeak = 654321;
+        var area = new Size(width, 900);
+
+        try
+        {
+            FontScaleManager.Apply(scale);
+
+            var store = new BroadcastHistoryStore(
+                null,
+                Path.Combine(_directory, "broadcasts.json"),
+                Path.Combine(_directory, "sessions.json"));
+
+            for (var index = 0; index < LongTrend; index++)
+            {
+                var value = index == peakChronoIndex ? sixDigitPeak : 100 + index;
+                store.TryAppend(Session(index, value));
+            }
+
+            ISettingsStore settings = new MemorySettings();
+            settings.SetInt(SettingsKeys.StreamTrendLength, LongTrend);
+
+            var page = new StreamHistoryPageViewModel(
+                store,
+                new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance),
+                settings,
+                new GameBoxArtProvider(new FakeBoxArtCache(), NullLogger<GameBoxArtProvider>.Instance),
+                new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance));
+
+            var view = new StreamHistoryPageView { DataContext = page };
+            Arrange(view, area);
+
+            page.TrySelectAt(LongTrend - 1 - selectedChronoIndex);
+            Pump(view);
+
+            var strip = (FrameworkElement)view.FindName("TrendStrip")!;
+            var overlay = (FrameworkElement)view.FindName("TrendOverlay")!;
+            var peakLabel = PeakOverlayLabel(view);
+            var selectedLabel = SelectedOverlayLabel(view);
+            var peakBounds = LabelBounds(overlay, peakLabel);
+            var selectedBounds = LabelBounds(overlay, selectedLabel);
+            var left = peakBounds.Left <= selectedBounds.Left ? peakBounds : selectedBounds;
+            var right = peakBounds.Left <= selectedBounds.Left ? selectedBounds : peakBounds;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(peakLabel.Visibility, Is.EqualTo(Visibility.Visible));
+                Assert.That(selectedLabel.Visibility, Is.EqualTo(Visibility.Visible));
+                Assert.That(peakBounds.Clipped, Is.False);
+                Assert.That(selectedBounds.Clipped, Is.False);
+                Assert.That(left.Left, Is.GreaterThanOrEqualTo(-Tolerance));
+                Assert.That(right.Right, Is.LessThanOrEqualTo(strip.ActualWidth + Tolerance));
+                Assert.That(right.Left, Is.GreaterThanOrEqualTo(left.Right + 1),
+                    $"Подписи «{left.Text}» [{left.Left:F1}..{left.Right:F1}] и «{right.Text}» [{right.Left:F1}..{right.Right:F1}] наложились");
+            }
+        }
+        finally
+        {
+            FontScaleManager.Apply(FontScaleManager.DefaultScale);
+        }
+    }
+
+    [Test]
+    public void Первый_выбор_на_разложенной_полосе_измеряет_ширину_и_не_перекрывает_пик()
+    {
+        const int peakChronoIndex = 20;
+        const int sixDigitPeak = 654321;
+        const int rightEdgeValue = 54321;
+
+        var store = new BroadcastHistoryStore(
+            null,
+            Path.Combine(_directory, "broadcasts.json"),
+            Path.Combine(_directory, "sessions.json"));
+
+        for (var index = 0; index < LongTrend; index++)
+        {
+            var value = index == peakChronoIndex
+                ? sixDigitPeak
+                : index == LongTrend - 1
+                    ? rightEdgeValue
+                    : 100 + index;
+
+            store.TryAppend(Session(index, value));
+        }
+
+        ISettingsStore settings = new MemorySettings();
+        settings.SetInt(SettingsKeys.StreamTrendLength, LongTrend);
+
+        var page = new StreamHistoryPageViewModel(
+            store,
+            new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance),
+            settings,
+            new GameBoxArtProvider(new FakeBoxArtCache(), NullLogger<GameBoxArtProvider>.Instance),
+            new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance));
+
+        var view = new StreamHistoryPageView { DataContext = page };
+        Arrange(view, Wide);
+
+        var strip = (FrameworkElement)view.FindName("TrendStrip")!;
+        var overlay = (FrameworkElement)view.FindName("TrendOverlay")!;
+        var peakLabel = PeakOverlayLabel(view);
+        var selectedLabel = SelectedOverlayLabel(view);
+
+        Assert.That(selectedLabel.Visibility, Is.EqualTo(Visibility.Collapsed), "До выбора подпись выбранного скрыта");
+
+        page.TrySelectAt(0);
+        Pump(view);
+
+        var rightEdgeBounds = LabelBounds(overlay, selectedLabel);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(selectedLabel.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(selectedLabel.ActualWidth, Is.GreaterThan(0));
+            Assert.That(rightEdgeBounds.Right, Is.LessThanOrEqualTo(strip.ActualWidth + Tolerance));
+        });
+
+        page.TrySelectAt(LongTrend - 1 - (peakChronoIndex - 1));
+        Pump(view);
+
+        var peakBounds = LabelBounds(overlay, peakLabel);
+        var leftNeighborBounds = LabelBounds(overlay, selectedLabel);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(peakLabel.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(selectedLabel.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(selectedLabel.ActualWidth, Is.GreaterThan(0));
+            Assert.That(leftNeighborBounds.Left, Is.GreaterThanOrEqualTo(-Tolerance));
+            Assert.That(peakBounds.Left, Is.GreaterThanOrEqualTo(leftNeighborBounds.Right + 1),
+                $"Подпись соседа слева «{leftNeighborBounds.Text}» [{leftNeighborBounds.Left:F1}..{leftNeighborBounds.Right:F1}] перекрыла пик «{peakBounds.Text}» [{peakBounds.Left:F1}..{peakBounds.Right:F1}]");
+        });
+    }
+
+    [Test]
+    public void Совпадающие_пик_и_выбранный_столбик_показывают_одну_подпись()
+    {
+        var page = CreatePage(sessions: TrendBarCount, peak: FourDigitPeak);
+        var view = new StreamHistoryPageView { DataContext = page };
+
+        Arrange(view, Wide);
+
+        page.TrySelectAt(0);
+        Pump(view);
+
+        var peakLabel = PeakOverlayLabel(view);
+        var selectedLabel = SelectedOverlayLabel(view);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(peakLabel.Visibility, Is.EqualTo(Visibility.Collapsed));
+            Assert.That(selectedLabel.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(selectedLabel.Text, Is.EqualTo(StreamHistoryPageViewModel.FormatNumber(FourDigitPeak)));
+        }
+    }
+
+    [Test]
+    public void Раскладка_оверлея_зажимает_и_разводит_подписи_в_границах_полосы()
+    {
+        var (leftEdgePeak, leftEdgeSelected) = StreamHistoryPageView.PlaceTrendLabels(
+            800,
+            (CenterX: 5, Width: 60),
+            (CenterX: 15, Width: 40),
+            gap: 6);
+
+        var (rightEdgePeak, rightEdgeSelected) = StreamHistoryPageView.PlaceTrendLabels(
+            800,
+            (CenterX: 795, Width: 60),
+            (CenterX: 785, Width: 40),
+            gap: 6);
+
+        var (tooNarrowPeak, tooNarrowSelected) = StreamHistoryPageView.PlaceTrendLabels(
+            90,
+            (CenterX: 20, Width: 50),
+            (CenterX: 60, Width: 50),
+            gap: 6);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(leftEdgePeak, Is.EqualTo(0));
+            Assert.That(leftEdgeSelected, Is.EqualTo(66));
+            Assert.That(rightEdgePeak, Is.EqualTo(740));
+            Assert.That(rightEdgeSelected, Is.EqualTo(694));
+            Assert.That(tooNarrowPeak, Is.Null);
+            Assert.That(tooNarrowSelected, Is.EqualTo(35));
         }
     }
 
@@ -746,16 +979,6 @@ public class StreamHistoryTrendGeometryTests
             Assert.That(viewer.VerticalOffset, Is.EqualTo(settled).Within(0.5),
                 "Выбор строки, видимой целиком, список не двигает");
         }
-    }
-
-    private static TextBlock PeakLabel(StreamHistoryPageView view)
-    {
-        var strip = (ItemsControl)view.FindName("TrendStrip")!;
-        var bar = strip.Items.Cast<StreamTrendBarViewModel>().Single(item => item.IsPeak);
-        var presenter = (ContentPresenter)strip.ItemContainerGenerator.ContainerFromItem(bar)!;
-        var button = FindChild<Button>(presenter)!;
-
-        return (TextBlock)button.Template.FindName("Value", button)!;
     }
 
     private static (double Top, double Bottom) Bounds(ItemsControl list, ScrollViewer viewer, int index)
