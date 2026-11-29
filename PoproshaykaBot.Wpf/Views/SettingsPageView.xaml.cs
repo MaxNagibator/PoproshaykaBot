@@ -4,6 +4,7 @@ using PoproshaykaBot.Wpf.ViewModels.Settings;
 using PoproshaykaBot.Wpf.Views.Settings;
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
@@ -16,9 +17,11 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
     private const double BlockTopPadding = 12;
 
     private readonly List<(string Key, FrameworkElement Element)> _blocks = [];
+    private readonly HashSet<ItemContainerGenerator> _railGenerators = [];
 
     private SettingsSectionList? _sections;
     private string? _blocksSectionKey;
+    private bool _railAutomationRefreshPending;
 
     public SettingsPageView()
     {
@@ -53,22 +56,27 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         AttachSections();
+        ApplyRailAutomationIds();
+        ScheduleRailAutomationIds();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         DetachSections();
+        DetachRailAutomationIds();
         ClearBlocksCache();
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         DetachSections();
+        DetachRailAutomationIds();
         ClearBlocksCache();
 
         if (IsLoaded)
         {
             AttachSections();
+            ScheduleRailAutomationIds();
         }
     }
 
@@ -127,6 +135,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         {
             ClearBlocksCache();
             SectionScroll.ScrollToVerticalOffset(0);
+            ScheduleRailAutomationIds();
         }
     }
 
@@ -217,6 +226,92 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         if (e.OriginalSource is not TextBox)
         {
             e.Handled = true;
+        }
+    }
+
+    private void OnRailContainersStatusChanged(object? sender, EventArgs e)
+    {
+        if (sender is ItemContainerGenerator { Status: GeneratorStatus.ContainersGenerated })
+        {
+            ScheduleRailAutomationIds();
+        }
+    }
+
+    private void ScheduleRailAutomationIds()
+    {
+        if (_railAutomationRefreshPending)
+        {
+            return;
+        }
+
+        _railAutomationRefreshPending = true;
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            _railAutomationRefreshPending = false;
+            if (IsLoaded)
+            {
+                ApplyRailAutomationIds();
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void ApplyRailAutomationIds()
+    {
+        ApplyRailAutomationIdsRecursive(SectionRail, currentSectionKey: null);
+    }
+
+    private void ApplyRailAutomationIdsRecursive(DependencyObject root, string? currentSectionKey)
+    {
+        if (root is ItemsControl itemsControl && _railGenerators.Add(itemsControl.ItemContainerGenerator))
+        {
+            itemsControl.ItemContainerGenerator.StatusChanged += OnRailContainersStatusChanged;
+        }
+
+        if (root is FrameworkElement { DataContext: SettingsSection { Key.Length: > 0 } section })
+        {
+            currentSectionKey = section.Key;
+        }
+
+        if (root is TextBox searchBox
+            && string.IsNullOrEmpty(AutomationProperties.GetAutomationId(searchBox)))
+        {
+            AutomationProperties.SetAutomationId(searchBox, "SettingsSearchBox");
+        }
+        else if (root is Button button)
+        {
+            if (button.DataContext is SettingsSection { Key.Length: > 0 } itemSection)
+            {
+                SetAutomationIdIfDifferent(button, $"SettingsSection_{itemSection.Key}");
+            }
+            else if (button.DataContext is SettingsSubsection { Key.Length: > 0 } subsection
+                     && !string.IsNullOrEmpty(currentSectionKey))
+            {
+                SetAutomationIdIfDifferent(button, $"SettingsSubsection_{currentSectionKey}_{subsection.Key}");
+            }
+        }
+
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var index = 0; index < count; index++)
+        {
+            ApplyRailAutomationIdsRecursive(VisualTreeHelper.GetChild(root, index), currentSectionKey);
+        }
+    }
+
+    private void DetachRailAutomationIds()
+    {
+        foreach (var generator in _railGenerators)
+        {
+            generator.StatusChanged -= OnRailContainersStatusChanged;
+        }
+
+        _railGenerators.Clear();
+    }
+
+    private static void SetAutomationIdIfDifferent(DependencyObject element, string automationId)
+    {
+        if (!string.Equals(AutomationProperties.GetAutomationId(element), automationId, StringComparison.Ordinal))
+        {
+            AutomationProperties.SetAutomationId(element, automationId);
         }
     }
 }

@@ -61,7 +61,7 @@ public class MainWindowSmokeTests
     [Test]
     public void MainWindow_ShouldRenderShellNavigation()
     {
-        var navItem = WaitForDescendantByName("Обзор");
+        var navItem = WaitForDescendantByAutomationId("NavItem_overview");
 
         Assert.That(navItem, Is.Not.Null,
             "Навигация оболочки должна содержать раздел 'Обзор' после запуска");
@@ -70,8 +70,8 @@ public class MainWindowSmokeTests
     [Test]
     public void MainWindow_ShouldShowDashboard_WithTiles()
     {
-        var streamChannelsTile = WaitForDescendantByName("Эфир и каналы");
-        var profilesTile = WaitForDescendantByName("Профили эфира");
+        var streamChannelsTile = WaitForDescendantByAutomationId("DashboardTileTitle_stream-channels");
+        var profilesTile = WaitForDescendantByAutomationId("DashboardTileTitle_broadcast-profiles");
 
         using (Assert.EnterMultipleScope())
         {
@@ -90,25 +90,44 @@ public class MainWindowSmokeTests
         var enable = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEnableYouTube"));
         Assert.That(enable, Is.Not.Null, "Выключенный YouTube должен раскрывать Шаг 1 («Доступ площадки») с галкой «Включить YouTube».");
 
-        var platform = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEditorPlatform").And(cf.ByName("Каналы YouTube")));
+        var platform = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEditorPlatform"));
+        var connectButton = WaitForDescendant(cf => cf.ByAutomationId("TitleBarConnectButton"));
+        Assert.That(connectButton, Is.Not.Null, "В шапке должна быть кнопка подключения.");
+
+        var titleBarBottom = connectButton!.BoundingRectangle.Bottom + 5;
+        var titleBarButtons = _session!.MainWindow
+            .FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
+            .Where(button => button.BoundingRectangle.Bottom <= titleBarBottom)
+            .Select(button => button.AutomationId)
+            .ToArray();
+
         using (Assert.EnterMultipleScope())
         {
             Assert.That(platform, Is.Not.Null, "Шаг 3 («Каналы») для YouTube должен быть виден на том же экране без переключения вкладок.");
-            Assert.That(_session!.MainWindow.FindFirstDescendant(cf => cf.ByName("Управление подключением по площадкам")), Is.Null,
-                "Управление отдельными площадками больше не должно находиться в меню шапки.");
+            Assert.That(platform?.Name, Is.EqualTo("Каналы YouTube"),
+                "Шаг 3 («Каналы») должен открываться именно для YouTube.");
+            Assert.That(titleBarButtons, Is.EqualTo(new[]
+            {
+                "TitleBarConnectButton",
+                "RestartButton",
+                "TitleBarMinimize",
+                "TitleBarMaxRestore",
+                "TitleBarClose",
+            }), "Управление отдельными площадками больше не должно находиться в шапке.");
         }
     }
 
     [Test]
     public void NavigationRail_ShouldExposeChannelsAndProfilesWithoutSettingsStub()
     {
-        InvokeNamedButton("Настройки");
+        InvokeButtonByAutomationId("SettingsButton");
 
-        _ = WaitForDescendant(cf => cf.ByName("Поиск по разделам"));
-        Assert.That(_session!.MainWindow.FindFirstDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Площадки"))), Is.Null,
+        var searchBox = WaitForDescendantByAutomationId("SettingsSearchBox");
+        Assert.That(searchBox, Is.Not.Null, "Поле поиска по разделам настроек должно отображаться.");
+        Assert.That(_session!.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("SettingsSection_platforms")), Is.Null,
             "Пустая вкладка-заглушка «Площадки» должна быть удалена из «Настроек».");
 
-        InvokeNamedButton("Каналы и профили");
+        InvokeButtonByAutomationId("NavItem_multistream");
 
         var editor = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEditorPlatform"));
         Assert.That(editor, Is.Not.Null, "Раздел «Каналы и профили» должен открываться из левого меню.");
@@ -126,14 +145,15 @@ public class MainWindowSmokeTests
         }
     }
 
-    private void InvokeNamedButton(string name)
+    private void InvokeButtonByAutomationId(string automationId)
     {
-        var button = WaitForDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByName(name)));
-        Assert.That(button, Is.Not.Null, $"Кнопка «{name}» должна быть доступна.");
+        var button = WaitForDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByAutomationId(automationId)));
+        Assert.That(button, Is.Not.Null, $"Кнопка «{automationId}» должна быть доступна.");
         button!.AsButton().Invoke();
     }
 
-    private AutomationElement? WaitForDescendantByName(string name) => WaitForDescendant(cf => cf.ByName(name));
+    private AutomationElement? WaitForDescendantByAutomationId(string automationId) =>
+        WaitForDescendant(cf => cf.ByAutomationId(automationId));
 
     private AutomationElement? WaitForDescendant(Func<ConditionFactory, ConditionBase> condition)
     {

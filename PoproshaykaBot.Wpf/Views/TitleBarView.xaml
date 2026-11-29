@@ -100,6 +100,7 @@
                             MinHeight="26"
                             Padding="12,3"
                             Margin="0,0,6,0"
+                            AutomationProperties.AutomationId="TitleBarExitEditMode"
                             AutomationProperties.Name="Выйти из режима правки панели" />
 
                     <Button Content="Отменить"
@@ -118,6 +119,7 @@
                             MinHeight="26"
                             Padding="10,3"
                             Margin="0,0,6,0"
+                            AutomationProperties.AutomationId="TitleBarAddTile"
                             AutomationProperties.Name="Добавить плитку на панель">
                         <Button.ContextMenu>
                             <ContextMenu ItemsSource="{Binding Overview.HiddenTiles}">
@@ -150,6 +152,7 @@
                         VerticalAlignment="Center"
                         Margin="0,0,8,0"
                         ToolTip="{Binding Overview.ActivePresetShortLabel, StringFormat='Пресет панели: {0}'}"
+                        AutomationProperties.AutomationId="TitleBarPresetSwitcher"
                         AutomationProperties.Name="Пресет панели">
                     <Button.Style>
                         <Style TargetType="Button"
@@ -184,7 +187,8 @@
                                       IsCheckable="True"
                                       IsChecked="{Binding PlacementTarget.DataContext.Overview.IsWidePreset, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
                                       Command="{Binding PlacementTarget.DataContext.Overview.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                                      CommandParameter="{x:Static dash:DashboardLayoutPreset.Wide}" />
+                                      CommandParameter="{x:Static dash:DashboardLayoutPreset.Wide}"
+                                      AutomationProperties.AutomationId="TitleBarPresetWide" />
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
@@ -195,6 +199,7 @@
                         Padding="10,3"
                         Margin="0,0,8,0"
                         ToolTip="Настроить расположение плиток"
+                        AutomationProperties.AutomationId="TitleBarCustomizeDashboard"
                         AutomationProperties.Name="Настроить панель">
                     <Button.Style>
                         <Style TargetType="Button"
@@ -234,6 +239,7 @@
                         Command="{Binding ToggleConnectCommand}"
                         ToolTip="{Binding ConnectButtonTooltip}"
                         ToolTipService.ShowOnDisabled="True"
+                        AutomationProperties.AutomationId="TitleBarConnectButton"
                         AutomationProperties.Name="{Binding ConnectButtonAutomationName}"
                         VerticalAlignment="Center"
                         Margin="0,0,10,0"
@@ -303,16 +309,19 @@
                 <Button Style="{StaticResource Chrome.Button}"
                         keepshell:ChromeAction.Action="Minimize"
                         ToolTip="Свернуть"
+                        AutomationProperties.AutomationId="TitleBarMinimize"
                         AutomationProperties.Name="Свернуть">
                     <Path Style="{StaticResource Chrome.Glyph.Minimize}" />
                 </Button>
                 <Button Style="{StaticResource Chrome.Button.MaxRestore}"
-                        keepshell:ChromeAction.Action="MaxRestore">
+                        keepshell:ChromeAction.Action="MaxRestore"
+                        AutomationProperties.AutomationId="TitleBarMaxRestore">
                     <Path Style="{StaticResource Chrome.Glyph.MaxRestore}" />
                 </Button>
                 <Button Style="{StaticResource Chrome.Button.Close}"
                         keepshell:ChromeAction.Action="Close"
                         ToolTip="Закрыть"
+                        AutomationProperties.AutomationId="TitleBarClose"
                         AutomationProperties.Name="Закрыть">
                     <Path Style="{StaticResource Chrome.Glyph.Close}" />
                 </Button>

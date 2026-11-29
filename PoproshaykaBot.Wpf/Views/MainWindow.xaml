@@ -11,6 +11,7 @@
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance vm:ShellViewModel}"
         Title="PoproshaykaBot"
+        AutomationProperties.AutomationId="MainWindow"
         Height="800"
         Width="1440"
         MinHeight="640"

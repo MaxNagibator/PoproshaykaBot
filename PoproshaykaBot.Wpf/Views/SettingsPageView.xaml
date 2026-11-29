@@ -42,6 +42,12 @@
                                                             settings:SettingsBlock.Key="{Binding Key, Mode=OneTime}"
                                                             keepshell:Form.ResetCommand="{Binding ResetCommand, Mode=OneTime}"
                                                             keepshell:Form.ResetHint="{Binding ResetHint, Mode=OneTime}">
+                                        <HeaderedContentControl.HeaderTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}"
+                                                           AutomationProperties.AutomationId="{Binding DataContext.Key, RelativeSource={RelativeSource AncestorType=HeaderedContentControl}, Mode=OneTime, StringFormat='SettingsBlockHeader_{0}'}" />
+                                            </DataTemplate>
+                                        </HeaderedContentControl.HeaderTemplate>
                                         <StackPanel>
                                             <TextBlock Text="{Binding Hint, Mode=OneTime}"
                                                        Style="{StaticResource Setting.BlockHint}"
@@ -157,6 +163,7 @@
 
             <ScrollViewer x:Name="SectionScroll"
                           Grid.Column="1"
+                          AutomationProperties.AutomationId="SettingsSectionScroll"
                           AutomationProperties.Name="Разделы настроек"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"

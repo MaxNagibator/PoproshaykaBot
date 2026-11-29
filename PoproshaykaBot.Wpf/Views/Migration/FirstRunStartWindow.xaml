@@ -10,6 +10,7 @@
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance vm:FirstRunStartViewModel}"
         Title="{Binding Title}"
+        AutomationProperties.AutomationId="FirstRunStartWindow"
         Width="600"
         SizeToContent="Height"
         WindowStartupLocation="CenterScreen"

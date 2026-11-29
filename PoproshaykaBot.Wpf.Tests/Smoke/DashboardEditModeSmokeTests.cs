@@ -26,39 +26,39 @@ public class DashboardEditModeSmokeTests
     [Test]
     public void EditMode_OpensAndCloses_FromTheDashboard()
     {
-        var entry = WaitForDescendantByName("Настроить панель");
+        var entry = WaitForDescendantByAutomationId("TitleBarCustomizeDashboard");
         Assert.That(entry, Is.Not.Null, "Кнопка входа в режим правки должна быть на панели.");
         entry!.AsButton().Invoke();
 
-        var done = WaitForDescendantByName("Выйти из режима правки панели");
-        var horizontal = WaitForDescendantByName("Разделитель по горизонтали");
+        var done = WaitForDescendantByAutomationId("TitleBarExitEditMode");
+        var horizontal = WaitForDescendantByAutomationId("DashboardSplitterHorizontal");
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(done, Is.Not.Null, "В режиме правки над панелью появляется полоска с кнопкой выхода.");
             Assert.That(horizontal, Is.Not.Null, "Внутри компактной панели плитки делит разделитель по горизонтали.");
-            Assert.That(WaitForDescendantByName("Добавить плитку"), Is.Not.Null);
+            Assert.That(WaitForDescendantByAutomationId("TitleBarAddTile"), Is.Not.Null);
         }
 
         done!.AsButton().Invoke();
-        Assert.That(WaitForDescendantByName("Настроить панель"), Is.Not.Null,
+        Assert.That(WaitForDescendantByAutomationId("TitleBarCustomizeDashboard"), Is.Not.Null,
             "После выхода панель возвращается в обычный вид с кнопкой входа.");
 
-        var presetButton = WaitForDescendantByName("Пресет панели");
+        var presetButton = WaitForDescendantByAutomationId("TitleBarPresetSwitcher");
         Assert.That(presetButton, Is.Not.Null, "Переключатель пресетов должен быть доступен в шапке обзора.");
         presetButton!.AsButton().Invoke();
 
-        var wideItem = WaitForDesktopDescendantByName("Широкий");
+        var wideItem = WaitForDesktopDescendantByAutomationId("TitleBarPresetWide");
         Assert.That(wideItem, Is.Not.Null, "В меню пресетов должен быть пункт «Широкий».");
         wideItem!.AsMenuItem().Invoke();
 
-        var wideEntry = WaitForDescendantByName("Настроить панель");
+        var wideEntry = WaitForDescendantByAutomationId("TitleBarCustomizeDashboard");
         Assert.That(wideEntry, Is.Not.Null, "После переключения в широкий пресет кнопка правки должна остаться доступной.");
         wideEntry!.AsButton().Invoke();
 
-        var wideDone = WaitForDescendantByName("Выйти из режима правки панели");
-        var wideVertical = WaitForDescendantByName("Разделитель по вертикали");
-        var wideHorizontal = WaitForDescendantByName("Разделитель по горизонтали");
+        var wideDone = WaitForDescendantByAutomationId("TitleBarExitEditMode");
+        var wideVertical = WaitForDescendantByAutomationId("DashboardSplitterVertical");
+        var wideHorizontal = WaitForDescendantByAutomationId("DashboardSplitterHorizontal");
 
         using (Assert.EnterMultipleScope())
         {
@@ -69,18 +69,18 @@ public class DashboardEditModeSmokeTests
 
         wideDone!.AsButton().Invoke();
         Assert.That(
-            WaitForDescendantByName("Настроить панель"),
+            WaitForDescendantByAutomationId("TitleBarCustomizeDashboard"),
             Is.Not.Null,
             "После выхода панель возвращается в обычный вид с кнопкой входа.");
     }
 
-    private AutomationElement? WaitForDescendantByName(string name)
+    private AutomationElement? WaitForDescendantByAutomationId(string automationId)
     {
         var deadline = DateTime.UtcNow + ContentAppearTimeout;
 
         while (DateTime.UtcNow < deadline)
         {
-            var match = _session!.MainWindow.FindFirstDescendant(cf => cf.ByName(name));
+            var match = _session!.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
 
             if (match is not null)
             {
@@ -93,7 +93,7 @@ public class DashboardEditModeSmokeTests
         return null;
     }
 
-    private AutomationElement? WaitForDesktopDescendantByName(string name)
+    private AutomationElement? WaitForDesktopDescendantByAutomationId(string automationId)
     {
         var deadline = DateTime.UtcNow + ContentAppearTimeout;
         var processId = _session!.App.ProcessId;
@@ -101,7 +101,7 @@ public class DashboardEditModeSmokeTests
         while (DateTime.UtcNow < deadline)
         {
             var match = _session.Automation.GetDesktop().FindFirstDescendant(
-                cf => cf.ByProcessId(processId).And(cf.ByName(name)));
+                cf => cf.ByProcessId(processId).And(cf.ByAutomationId(automationId)));
 
             if (match is not null)
             {

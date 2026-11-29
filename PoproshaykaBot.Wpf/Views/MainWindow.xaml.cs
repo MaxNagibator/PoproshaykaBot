@@ -4,7 +4,12 @@ using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace PoproshaykaBot.Wpf.Views;
 
@@ -16,8 +21,10 @@ public partial class MainWindow : Window
 
     private readonly ShellViewModel _viewModel;
     private readonly ISettingsStore _settings;
+    private readonly HashSet<ItemContainerGenerator> _navGenerators = [];
     private bool _closeConfirmed;
     private bool _closingInProgress;
+    private bool _navAutomationRefreshPending;
 
     public MainWindow(ShellViewModel viewModel, ISettingsStore settings, DashboardLayoutStore layoutStore)
     {
@@ -28,6 +35,8 @@ public partial class MainWindow : Window
 
         WindowChromeTheming.Attach(this);
 
+        Loaded += OnMainWindowLoaded;
+        Unloaded += OnMainWindowUnloaded;
         Closing += OnClosing;
         PreviewKeyDown += OnPreviewKeyDown;
 
@@ -113,5 +122,104 @@ public partial class MainWindow : Window
             _viewModel.CancelDisconnectConfirmationCommand.Execute(null);
             e.Handled = true;
         }
+    }
+
+    private void OnMainWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        ApplyNavigationAutomationIds();
+    }
+
+    private void OnMainWindowUnloaded(object sender, RoutedEventArgs e)
+    {
+        DetachNavigationAutomationIds();
+    }
+
+    private void OnNavigationContainersStatusChanged(object? sender, EventArgs e)
+    {
+        if (sender is ItemContainerGenerator { Status: GeneratorStatus.ContainersGenerated })
+        {
+            ScheduleNavigationAutomationIds();
+        }
+    }
+
+    private void ScheduleNavigationAutomationIds()
+    {
+        if (_navAutomationRefreshPending)
+        {
+            return;
+        }
+
+        _navAutomationRefreshPending = true;
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            _navAutomationRefreshPending = false;
+            if (IsLoaded)
+            {
+                ApplyNavigationAutomationIds();
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void ApplyNavigationAutomationIds()
+    {
+        if (FindSectionsItemsControl(this) is not { } sectionsItems)
+        {
+            return;
+        }
+
+        ApplyNavigationAutomationIdsRecursive(sectionsItems);
+    }
+
+    private void ApplyNavigationAutomationIdsRecursive(DependencyObject root)
+    {
+        if (root is ItemsControl itemsControl && _navGenerators.Add(itemsControl.ItemContainerGenerator))
+        {
+            itemsControl.ItemContainerGenerator.StatusChanged += OnNavigationContainersStatusChanged;
+        }
+
+        if (root is Button button
+            && button.DataContext is NavigationItem { Key.Length: > 0 } item)
+        {
+            var expectedId = $"NavItem_{item.Key}";
+            if (!string.Equals(AutomationProperties.GetAutomationId(button), expectedId, StringComparison.Ordinal))
+            {
+                AutomationProperties.SetAutomationId(button, expectedId);
+            }
+        }
+
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var index = 0; index < count; index++)
+        {
+            ApplyNavigationAutomationIdsRecursive(VisualTreeHelper.GetChild(root, index));
+        }
+    }
+
+    private void DetachNavigationAutomationIds()
+    {
+        foreach (var generator in _navGenerators)
+        {
+            generator.StatusChanged -= OnNavigationContainersStatusChanged;
+        }
+
+        _navGenerators.Clear();
+    }
+
+    private static ItemsControl? FindSectionsItemsControl(DependencyObject root)
+    {
+        if (root is ItemsControl { Name: "SectionsItems" } itemsControl)
+        {
+            return itemsControl;
+        }
+
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var index = 0; index < count; index++)
+        {
+            if (FindSectionsItemsControl(VisualTreeHelper.GetChild(root, index)) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
     }
 }

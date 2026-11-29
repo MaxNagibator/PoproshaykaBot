@@ -78,6 +78,7 @@
                             Content="Выбрать другую папку"
                             Style="{StaticResource Button.Secondary}"
                             Command="{Binding PickFolderCommand}"
+                            AutomationProperties.AutomationId="PickOtherFolderChoiceButton"
                             AutomationProperties.Name="Выбрать другую папку"
                             HorizontalAlignment="Left"
                             Margin="0,0,0,12" />
@@ -97,6 +98,7 @@
                                          GroupName="FirstRunStorageLocation"
                                          IsChecked="{Binding IsPortableStorageSelected, Mode=TwoWay}"
                                          IsEnabled="{Binding CanMutate}"
+                                         AutomationProperties.AutomationId="PortableStorageRadioButton"
                                          AutomationProperties.Name="Рядом с программой (portable)"
                                          Margin="0,0,0,4">
                                 <TextBlock Text="Рядом с программой (portable)"
@@ -112,6 +114,7 @@
                                          GroupName="FirstRunStorageLocation"
                                          IsChecked="{Binding IsAppDataStorageSelected, Mode=TwoWay}"
                                          IsEnabled="{Binding CanMutate}"
+                                         AutomationProperties.AutomationId="AppDataStorageRadioButton"
                                          AutomationProperties.Name="В папке пользователя (%APPDATA%\PoproshaykaBot)"
                                          Margin="0,0,0,4">
                                 <TextBlock Text="В папке пользователя (%APPDATA%\PoproshaykaBot)"
@@ -333,6 +336,7 @@
                             Content="Начать с нуля"
                             Style="{StaticResource Button.Secondary}"
                             Command="{Binding StartFreshCommand}"
+                            AutomationProperties.AutomationId="StartFreshChoiceButton"
                             AutomationProperties.Name="Начать с нуля"
                             Margin="0,0,8,4"
                             MinWidth="130" />
@@ -340,6 +344,7 @@
                             Content="{Binding PrimaryImportButtonText}"
                             Style="{StaticResource Button.Primary}"
                             Command="{Binding ImportCommand}"
+                            AutomationProperties.AutomationId="ImportChoiceButton"
                             AutomationProperties.Name="Перенести данные из старой версии"
                             Margin="0,0,0,4"
                             MinWidth="220" />

@@ -7,8 +7,8 @@ namespace PoproshaykaBot.Wpf.Tests.Smoke;
 [NonParallelizable]
 public class FirstRunStartSmokeTests
 {
-    private const string StartWindowTitle = "Первый запуск";
-    private const string MainWindowTitle = "PoproshaykaBot";
+    private const string StartWindowAutomationId = "FirstRunStartWindow";
+    private const string MainWindowAutomationId = "MainWindow";
     private static readonly TimeSpan WindowAppearTimeout = TimeSpan.FromSeconds(15);
 
     private SmokeTestSession? _session;
@@ -30,23 +30,23 @@ public class FirstRunStartSmokeTests
     public void StartWindow_ShouldOpenOffScreen_InEmptyDirectory_AndOpenMainWindowOnStartFresh()
     {
         var startWindow = _session!.FindAppWindow(
-            w => string.Equals(w.Title, StartWindowTitle, StringComparison.Ordinal),
+            w => string.Equals(w.AutomationId, StartWindowAutomationId, StringComparison.Ordinal),
             WindowAppearTimeout);
 
         Assert.That(startWindow, Is.Not.Null,
-            $"Окно '{StartWindowTitle}' должно открыться при первом запуске в пустой папке");
+            $"Окно '{StartWindowAutomationId}' должно открыться при первом запуске в пустой папке");
 
         var bounds = startWindow!.BoundingRectangle;
         var importButton = startWindow.FindFirstDescendant(cf =>
-            cf.ByControlType(ControlType.Button).And(cf.ByName("Перенести данные из старой версии")));
+            cf.ByControlType(ControlType.Button).And(cf.ByAutomationId("ImportChoiceButton")));
         var pickFolderButton = startWindow.FindFirstDescendant(cf =>
-            cf.ByControlType(ControlType.Button).And(cf.ByName("Выбрать другую папку")));
+            cf.ByControlType(ControlType.Button).And(cf.ByAutomationId("PickOtherFolderChoiceButton")));
         var portableRadio = startWindow.FindFirstDescendant(cf =>
-            cf.ByControlType(ControlType.RadioButton).And(cf.ByName("Рядом с программой (portable)")));
+            cf.ByControlType(ControlType.RadioButton).And(cf.ByAutomationId("PortableStorageRadioButton")));
         var appDataRadio = startWindow.FindFirstDescendant(cf =>
-            cf.ByControlType(ControlType.RadioButton).And(cf.ByName("В папке пользователя (%APPDATA%\\PoproshaykaBot)")));
+            cf.ByControlType(ControlType.RadioButton).And(cf.ByAutomationId("AppDataStorageRadioButton")));
         var startFreshButton = startWindow.FindFirstDescendant(cf =>
-            cf.ByControlType(ControlType.Button).And(cf.ByName("Начать с нуля")));
+            cf.ByControlType(ControlType.Button).And(cf.ByAutomationId("StartFreshChoiceButton")));
 
         using (Assert.EnterMultipleScope())
         {
@@ -66,7 +66,7 @@ public class FirstRunStartSmokeTests
         startFreshButton!.AsButton().Invoke();
 
         var mainWindow = _session.FindAppWindow(
-            w => string.Equals(w.Title, MainWindowTitle, StringComparison.Ordinal),
+            w => string.Equals(w.AutomationId, MainWindowAutomationId, StringComparison.Ordinal),
             WindowAppearTimeout);
 
         Assert.That(mainWindow, Is.Not.Null,

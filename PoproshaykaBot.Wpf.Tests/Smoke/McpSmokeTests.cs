@@ -407,23 +407,23 @@ public sealed class McpSmokeTests
 
     private string ReadElevatedSessionTokenFromSettingsUi()
     {
-        InvokeNamedButton("Настройки");
-        InvokeNamedButton("Агентная отладка");
+        InvokeButtonByAutomationId("SettingsButton");
+        InvokeButtonByAutomationId("SettingsSection_mcp");
 
-        var tokenEdit = WaitForDescendant(cf => cf.ByControlType(ControlType.Edit).And(cf.ByName("Токен доступа MCP")));
+        var tokenEdit = WaitForDescendant(cf => cf.ByControlType(ControlType.Edit).And(cf.ByAutomationId("McpAccessToken")));
         Assert.That(tokenEdit, Is.Not.Null, "Поле «Токен доступа MCP» должно отображаться в разделе настроек «Агентная отладка».");
 
         var token = tokenEdit!.AsTextBox().Text.Trim();
 
-        InvokeNamedButton("Обзор");
+        InvokeButtonByAutomationId("NavItem_overview");
 
         return token;
     }
 
-    private void InvokeNamedButton(string name)
+    private void InvokeButtonByAutomationId(string automationId)
     {
-        var button = WaitForDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByName(name)));
-        Assert.That(button, Is.Not.Null, $"Кнопка «{name}» должна быть доступна.");
+        var button = WaitForDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByAutomationId(automationId)));
+        Assert.That(button, Is.Not.Null, $"Кнопка «{automationId}» должна быть доступна.");
         button!.AsButton().Invoke();
     }
 

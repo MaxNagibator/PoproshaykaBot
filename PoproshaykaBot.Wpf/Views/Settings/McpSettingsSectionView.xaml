@@ -93,6 +93,7 @@
                          keepshell:McpPrivacy.IsSensitive="True"
                          FontFamily="{DynamicResource Font.Mono}"
                          FontSize="{DynamicResource Font.Size.S}"
+                         AutomationProperties.AutomationId="McpAccessToken"
                          AutomationProperties.Name="Токен доступа MCP" />
 
                 <StackPanel Grid.Column="1"
