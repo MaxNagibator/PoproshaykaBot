@@ -26,6 +26,7 @@ public partial class DashboardView : UserControl, IView<DashboardViewModel>
     private DashboardViewModel? _viewModel;
     private FrameworkElement? _builtRoot;
     private PaneLayout? _builtPane;
+    private IReadOnlyList<TileBand>? _builtBands;
     private bool _subscribed;
     private bool _rebuildPending;
     private DashboardTileViewModel? _dragTile;
@@ -230,6 +231,7 @@ public partial class DashboardView : UserControl, IView<DashboardViewModel>
 
         _builtRoot = null;
         _builtPane = null;
+        _builtBands = null;
 
         DetachHosts();
         BandsGrid.Children.Clear();
@@ -262,8 +264,32 @@ public partial class DashboardView : UserControl, IView<DashboardViewModel>
         var bands = _viewModel.Bands;
         var surface = Surface();
 
+        ApplyBandGridTracks(bands);
+
+        for (var index = 0; index < bands.Count; index++)
+        {
+            var content = surface.BuildBandContent(bands[index]);
+
+            Grid.SetRow(content, _stacked ? index : 0);
+            Grid.SetColumn(content, _stacked ? 0 : index);
+
+            BandsGrid.Children.Add(content);
+        }
+
+        if (!_viewModel.IsEditing)
+        {
+            _builtBands = bands;
+        }
+
+        DropUnplacedHosts();
+        ApplyVerticalOverflow(height);
+    }
+
+    private void ApplyBandGridTracks(IReadOnlyList<TileBand> bands)
+    {
         if (_stacked)
         {
+            BandsGrid.ColumnDefinitions.Clear();
             DashboardPaneSurface.ApplyTracks(
                 BandsGrid.RowDefinitions,
                 bands.Count,
@@ -273,41 +299,23 @@ public partial class DashboardView : UserControl, IView<DashboardViewModel>
                     definition.Height = GridLength.Auto;
                     definition.MinHeight = bands[index].Width.Length.IsStar ? DashboardPaneSurface.ScaledStarBandMinHeight : 0;
                 });
-        }
-        else
-        {
-            DashboardPaneSurface.ApplyTracks(
-                BandsGrid.ColumnDefinitions,
-                bands.Count,
-                static () => new ColumnDefinition(),
-                (definition, index) =>
-                {
-                    var track = bands[index].Width;
 
-                    definition.Width = track.Length;
-                    definition.MaxWidth = track.Max;
-                    definition.MinWidth = track.Length.IsStar ? DashboardPaneSurface.ScaledStarBandMinWidth : 0;
-                });
+            return;
         }
 
-        for (var index = 0; index < bands.Count; index++)
-        {
-            var content = surface.BuildBandContent(bands[index]);
-
-            if (_stacked)
+        BandsGrid.RowDefinitions.Clear();
+        DashboardPaneSurface.ApplyTracks(
+            BandsGrid.ColumnDefinitions,
+            bands.Count,
+            static () => new ColumnDefinition(),
+            (definition, index) =>
             {
-                Grid.SetRow(content, index);
-            }
-            else
-            {
-                Grid.SetColumn(content, index);
-            }
+                var track = bands[index].Width;
 
-            BandsGrid.Children.Add(content);
-        }
-
-        DropUnplacedHosts();
-        ApplyVerticalOverflow(height);
+                definition.Width = track.Length;
+                definition.MaxWidth = track.Max;
+                definition.MinWidth = track.Length.IsStar ? DashboardPaneSurface.ScaledStarBandMinWidth : 0;
+            });
     }
 
     private double RequiredHeight()
@@ -334,14 +342,6 @@ public partial class DashboardView : UserControl, IView<DashboardViewModel>
     private void RebuildTree(PaneLayout pane)
     {
         var surface = Surface();
-
-        if (_stacked)
-        {
-            surface.Stack(BandsGrid, pane);
-
-            return;
-        }
-
         var root = surface.BuildRoot(pane);
 
         BandsGrid.Children.Add(root);
@@ -350,27 +350,74 @@ public partial class DashboardView : UserControl, IView<DashboardViewModel>
         {
             _builtRoot = root;
             _builtPane = pane;
+            _builtBands = null;
         }
     }
 
     private bool TryUpdateInPlace(double width, double height)
     {
-        if (_viewModel is not { IsEditing: false, Pane: { } pane }
-            || _builtRoot is null
-            || _builtPane is null
-            || ComputeStacked(width)
-            || !DashboardPaneSurface.SameShape(_builtPane, pane))
+        if (_viewModel is not { IsEditing: false } viewModel)
         {
             return false;
         }
+
+        if (viewModel.Pane is { } pane)
+        {
+            if (_builtRoot is null
+                || _builtPane is null
+                || !DashboardPaneSurface.SameShape(_builtPane, pane))
+            {
+                return false;
+            }
+
+            _stacked = ComputeStacked(width);
+            viewModel.SetStacked(_stacked);
+
+            _panePaths.Clear();
+            _splitGrids.Clear();
+            _preview = null;
+
+            Surface().Update(_builtRoot, pane);
+
+            _builtPane = pane;
+            _builtBands = null;
+
+            ApplyVerticalOverflow(height);
+
+            return true;
+        }
+
+        var bands = viewModel.Bands;
+
+        if (_builtBands is null
+            || bands.Count == 0
+            || BandsGrid.Children.Count != _builtBands.Count
+            || !DashboardPaneSurface.SameBandShape(_builtBands, bands))
+        {
+            return false;
+        }
+
+        _stacked = ComputeStacked(width);
+        viewModel.SetStacked(_stacked);
 
         _panePaths.Clear();
         _splitGrids.Clear();
         _preview = null;
 
-        Surface().Update(_builtRoot, pane);
+        ApplyBandGridTracks(bands);
 
-        _builtPane = pane;
+        var surface = Surface();
+
+        for (var index = 0; index < bands.Count; index++)
+        {
+            var content = (FrameworkElement)BandsGrid.Children[index];
+
+            Grid.SetRow(content, _stacked ? index : 0);
+            Grid.SetColumn(content, _stacked ? 0 : index);
+            surface.UpdateBandContent(content, bands[index]);
+        }
+
+        _builtBands = bands;
 
         ApplyVerticalOverflow(height);
 

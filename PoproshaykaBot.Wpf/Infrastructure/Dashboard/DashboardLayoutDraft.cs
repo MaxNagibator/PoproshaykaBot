@@ -447,13 +447,165 @@ public sealed class DashboardLayoutDraft
 
     private static List<string> Shrink(DashboardLayoutSettings layout, int columns, int rows)
     {
-        var hidden = Crop(layout, columns, rows);
+        var previousColumns = layout.ColumnCount;
+        var previousRows = layout.RowCount;
+        var previousRoot = layout.Root;
+        var previousRects = previousRoot is not null ? VisibleRects(layout) : [];
 
-        // TODO: убавление перестраивает дерево из Tiles – дыра уже половины трека и доли узла со сменившейся
-        //       ориентацией теряются; перевести на удаление листов из дерева, когда на это придёт жалоба или тест.
+        var (hidden, reflowed) = Crop(layout, columns, rows);
+
+        if (!reflowed
+            && previousRoot is not null
+            && DashboardPaneEditor.IsWellFormed(previousRoot)
+            && PruneForShrink(previousRoot, previousRects, previousColumns, previousRows, columns, rows, hidden) is { } pruned
+            && DashboardPaneEditor.IsWellFormed(pruned)
+            && Fits(pruned, columns, rows))
+        {
+            layout.Root = pruned;
+            layout.ColumnCount = columns;
+            layout.RowCount = rows;
+
+            if (DashboardLayoutReconciler.SyncTiles(layout)
+                && layout.ColumnCount == columns
+                && layout.RowCount == rows)
+            {
+                return hidden;
+            }
+        }
+
+        layout.Root = previousRoot;
         Rebuild(layout, columns, rows);
 
         return hidden;
+    }
+
+    private static bool Fits(DashboardPane root, int columns, int rows)
+    {
+        return DashboardLayoutTree.TryMeasure(root) is { } size
+            && size.Columns <= columns
+            && size.Rows <= rows;
+    }
+
+    private static List<TileRect> VisibleRects(DashboardLayoutSettings layout)
+    {
+        return layout.Tiles
+            .Where(tile => tile is { IsVisible: true } && !string.IsNullOrEmpty(tile.TypeId) && !DashboardLayoutTree.IsEmptySlot(tile.TypeId))
+            .Select(tile => new TileRect(tile.TypeId, tile.Row, tile.Column, tile.RowSpan, tile.ColumnSpan))
+            .ToList();
+    }
+
+    private static DashboardPane? PruneForShrink(
+        DashboardPane root,
+        IReadOnlyList<TileRect> previousRects,
+        int previousColumns,
+        int previousRows,
+        int columns,
+        int rows,
+        IReadOnlyList<string> hidden)
+    {
+        var hiddenSet = hidden.ToHashSet(StringComparer.Ordinal);
+        var weighted = DashboardLayoutTree.WithGridWeights(root, previousRects, previousColumns, previousRows);
+        var pruned = PruneNode(
+            root,
+            weighted,
+            0,
+            0,
+            previousRows,
+            previousColumns,
+            previousColumns,
+            previousRows,
+            columns,
+            rows,
+            hiddenSet,
+            0);
+
+        return pruned is null ? null : DashboardPaneEditor.Normalize(pruned);
+    }
+
+    private static DashboardPane? PruneNode(
+        DashboardPane original,
+        DashboardPane weighted,
+        int row,
+        int column,
+        int rowEnd,
+        int columnEnd,
+        int previousColumns,
+        int previousRows,
+        int columns,
+        int rows,
+        HashSet<string> hidden,
+        int depth)
+    {
+        if (depth > MaxDepth)
+        {
+            return null;
+        }
+
+        if (original is TilePane tile)
+        {
+            if (DashboardLayoutTree.IsEmptySlot(tile.TypeId))
+            {
+                if ((columns < previousColumns && column >= columns)
+                    || (rows < previousRows && row >= rows))
+                {
+                    return null;
+                }
+
+                return tile;
+            }
+
+            return hidden.Contains(tile.TypeId) ? null : tile;
+        }
+
+        if (original is not SplitPane origSplit
+            || weighted is not SplitPane weightSplit
+            || origSplit.Children.Count != weightSplit.Children.Count)
+        {
+            return null;
+        }
+
+        var alongColumns = origSplit.Orientation == SplitOrientation.Columns;
+        var total = alongColumns ? columnEnd - column : rowEnd - row;
+        var sizes = DashboardLayoutTree.Distribute(weightSplit.Children, origSplit.Orientation, total);
+
+        if (sizes is null)
+        {
+            return null;
+        }
+
+        var remaining = new List<PaneSlot>(origSplit.Children.Count);
+        var offset = alongColumns ? column : row;
+
+        for (var index = 0; index < origSplit.Children.Count; index++)
+        {
+            var next = offset + sizes[index];
+            var childRow = alongColumns ? row : offset;
+            var childColumn = alongColumns ? offset : column;
+            var childRowEnd = alongColumns ? rowEnd : next;
+            var childColumnEnd = alongColumns ? next : columnEnd;
+            var origSlot = origSplit.Children[index];
+
+            if (PruneNode(
+                    origSlot.Pane,
+                    weightSplit.Children[index].Pane,
+                    childRow,
+                    childColumn,
+                    childRowEnd,
+                    childColumnEnd,
+                    previousColumns,
+                    previousRows,
+                    columns,
+                    rows,
+                    hidden,
+                    depth + 1) is { } prunedChild)
+            {
+                remaining.Add(new(prunedChild, origSlot.Weight));
+            }
+
+            offset = next;
+        }
+
+        return remaining.Count == 0 ? null : DashboardPaneEditor.MergeSplit(origSplit.Orientation, remaining);
     }
 
     private static void Grow(DashboardLayoutSettings layout, int columns, int rows)
@@ -539,11 +691,12 @@ public sealed class DashboardLayoutDraft
         return new SplitPane(orientation, children);
     }
 
-    private static List<string> Crop(DashboardLayoutSettings layout, int columns, int rows)
+    private static (List<string> Hidden, bool Reflowed) Crop(DashboardLayoutSettings layout, int columns, int rows)
     {
         var occupied = new bool[rows, columns];
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var hidden = new List<string>();
+        var reflowed = false;
 
         var shown = layout.Tiles
             .Where(tile => tile.IsVisible && !string.IsNullOrEmpty(tile.TypeId) && !DashboardLayoutTree.IsEmptySlot(tile.TypeId))
@@ -568,9 +721,10 @@ public sealed class DashboardLayoutDraft
         if (hidden.Count > 0 && hidden.Count == seen.Count)
         {
             Reflow(shown.Where(tile => !tile.IsVisible).DistinctBy(tile => tile.TypeId, StringComparer.Ordinal), columns, rows, hidden);
+            reflowed = true;
         }
 
-        return hidden;
+        return (hidden, reflowed);
     }
 
     private static void Reflow(IEnumerable<DashboardTileSettings> tiles, int columns, int rows, List<string> hidden)

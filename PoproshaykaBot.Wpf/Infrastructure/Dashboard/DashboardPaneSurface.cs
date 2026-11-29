@@ -119,12 +119,40 @@ public sealed class DashboardPaneSurface
 
     public static FrameworkElement Wrap(FrameworkElement content)
     {
+        return Wrap(content, scrollable: true);
+    }
+
+    private static ScrollViewer Wrap(FrameworkElement content, bool scrollable)
+    {
+        content.MouseWheel += ForwardDisabledScrollWheel;
+
         return new ScrollViewer
         {
             Content = content,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = scrollable ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
+    }
+
+    private static void ForwardDisabledScrollWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sender is not FrameworkElement { Parent: ScrollViewer viewer }
+            || viewer.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled
+            || viewer.HorizontalScrollBarVisibility != ScrollBarVisibility.Disabled)
+        {
+            return;
+        }
+
+        e.Handled = true;
+
+        if (VisualTreeHelper.GetParent(viewer) is UIElement parent)
+        {
+            parent.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+            {
+                RoutedEvent = UIElement.MouseWheelEvent,
+                Source = viewer,
+            });
+        }
     }
 
     public static double[] Shares(Grid grid, bool alongColumns)
@@ -375,6 +403,9 @@ public sealed class DashboardPaneSurface
             System.Windows.Automation.AutomationProperties.SetName(
                 splitter,
                 alongColumns ? "Разделитель по вертикали" : "Разделитель по горизонтали");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(
+                splitter,
+                alongColumns ? "DashboardSplitterVertical" : "DashboardSplitterHorizontal");
 
             if (pair.Current - pair.Previous > 1)
             {
@@ -528,7 +559,7 @@ public sealed class DashboardPaneSurface
     {
         ArgumentNullException.ThrowIfNull(pane);
 
-        return pane is SplitPaneLayout && pane.Scrollable ? Wrap(element) : element;
+        return pane is SplitPaneLayout ? Wrap(element, pane.Scrollable) : element;
     }
 
     public static void ApplyRootConstraints(FrameworkElement content, PaneLayout pane)
@@ -542,6 +573,32 @@ public sealed class DashboardPaneSurface
         content.MinHeight = Math.Min(pane.Height.Min, pane.Height.Max);
         content.HorizontalAlignment = Stretches(pane.FillsWidth, pane.Width) ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         content.VerticalAlignment = Stretches(pane.FillsHeight, pane.Height) ? VerticalAlignment.Stretch : VerticalAlignment.Top;
+    }
+
+    private static void ApplyRootConstraints(FrameworkElement content, PaneLayout pane, bool stacked)
+    {
+        if (!stacked)
+        {
+            ApplyRootConstraints(content, pane);
+            return;
+        }
+
+        content.MaxWidth = double.PositiveInfinity;
+        content.MinWidth = 0;
+        content.HorizontalAlignment = HorizontalAlignment.Stretch;
+        content.VerticalAlignment = VerticalAlignment.Stretch;
+
+        if (pane is TilePaneLayout leaf)
+        {
+            var row = StackedRow(leaf);
+
+            content.MaxHeight = row.Max;
+            content.MinHeight = row.Min;
+            return;
+        }
+
+        content.MaxHeight = double.PositiveInfinity;
+        content.MinHeight = 0;
     }
 
     public static void ApplyCrossConstraints(FrameworkElement content, PaneLayout pane, bool alongColumns)
@@ -627,12 +684,17 @@ public sealed class DashboardPaneSurface
 
         var content = WrapScrollable(pane, Build(pane));
 
+        if (content is ScrollViewer viewer)
+        {
+            viewer.VerticalScrollBarVisibility = !Stacked && pane.Scrollable ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        }
+
         if (pane is TilePaneLayout)
         {
             content = new Border { Child = content };
         }
 
-        ApplyRootConstraints(content, pane);
+        ApplyRootConstraints(content, pane, Stacked);
 
         return content;
     }
@@ -648,11 +710,51 @@ public sealed class DashboardPaneSurface
             (TilePaneLayout before, TilePaneLayout after) => ReferenceEquals(before.Tile, after.Tile),
             (SplitPaneLayout before, SplitPaneLayout after) => before.Orientation == after.Orientation
                 && before.IsComplete == after.IsComplete
-                && before.Scrollable == after.Scrollable
                 && before.Children.Count == after.Children.Count
                 && before.Children.Zip(after.Children).All(pair => SameShape(pair.First.Pane, pair.Second.Pane)),
             _ => false,
         };
+    }
+
+    public static bool SameBandShape(IReadOnlyList<TileBand> previous, IReadOnlyList<TileBand> next)
+    {
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(next);
+
+        if (previous.Count != next.Count)
+        {
+            return false;
+        }
+
+        for (var bandIndex = 0; bandIndex < previous.Count; bandIndex++)
+        {
+            var before = previous[bandIndex];
+            var after = next[bandIndex];
+
+            if (before.Columns.Count != after.Columns.Count
+                || before.Rows.Count != after.Rows.Count
+                || before.Tiles.Count != after.Tiles.Count)
+            {
+                return false;
+            }
+
+            for (var tileIndex = 0; tileIndex < before.Tiles.Count; tileIndex++)
+            {
+                var beforeSlot = before.Tiles[tileIndex];
+                var afterSlot = after.Tiles[tileIndex];
+
+                if (!ReferenceEquals(beforeSlot.Tile, afterSlot.Tile)
+                    || beforeSlot.Row != afterSlot.Row
+                    || beforeSlot.Column != afterSlot.Column
+                    || beforeSlot.RowSpan != afterSlot.RowSpan
+                    || beforeSlot.ColumnSpan != afterSlot.ColumnSpan)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     public void Update(FrameworkElement root, PaneLayout pane)
@@ -660,7 +762,12 @@ public sealed class DashboardPaneSurface
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(pane);
 
-        ApplyRootConstraints(root, pane);
+        ApplyRootConstraints(root, pane, Stacked);
+
+        if (root is ScrollViewer viewer)
+        {
+            viewer.VerticalScrollBarVisibility = !Stacked && pane.Scrollable ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        }
 
         var content = pane is TilePaneLayout && root is Border { Child: FrameworkElement child } ? child : Unwrap(pane, root);
 
@@ -694,28 +801,18 @@ public sealed class DashboardPaneSurface
         var alongColumns = split.Orientation == SplitOrientation.Columns;
         var grid = new Grid();
 
-        ApplySplitTracks(grid, split, alongColumns);
+        ApplyTracksForLayout(grid, split, alongColumns);
 
         for (var index = 0; index < split.Children.Count; index++)
         {
             var childPane = split.Children[index].Pane;
             var content = WrapScrollable(childPane, Build(childPane));
 
-            ApplyCrossConstraints(content, childPane, alongColumns);
-
-            if (alongColumns)
-            {
-                Grid.SetColumn(content, index);
-            }
-            else
-            {
-                Grid.SetRow(content, index);
-            }
-
+            ApplyChildLayout(content, childPane, alongColumns, index);
             grid.Children.Add(content);
         }
 
-        if (split.IsComplete)
+        if (split.IsComplete && !Stacked)
         {
             Splitters?.Invoke(grid, split, alongColumns);
         }
@@ -764,16 +861,28 @@ public sealed class DashboardPaneSurface
 
         var grid = BuildBand(band);
 
-        if (Stacked)
-        {
-            return grid;
-        }
-
         return new Border
         {
-            MaxWidth = band.Width.Max,
-            Child = Scrollable(band) ? Wrap(grid) : grid,
+            MaxWidth = Stacked ? double.PositiveInfinity : band.Width.Max,
+            Child = Wrap(grid, !Stacked && Scrollable(band)),
         };
+    }
+
+    public void UpdateBandContent(FrameworkElement element, TileBand band)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(band);
+
+        if (element is not Border border
+            || border.Child is not ScrollViewer viewer
+            || viewer.Content is not Grid grid)
+        {
+            return;
+        }
+
+        border.MaxWidth = Stacked ? double.PositiveInfinity : band.Width.Max;
+        viewer.VerticalScrollBarVisibility = !Stacked && Scrollable(band) ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        ApplyBandTracks(grid, band);
     }
 
     private static bool Scrollable(TileBand band)
@@ -970,9 +1079,104 @@ public sealed class DashboardPaneSurface
 
     private static FrameworkElement Unwrap(PaneLayout pane, FrameworkElement element)
     {
-        return pane is SplitPaneLayout && pane.Scrollable && element is ScrollViewer { Content: FrameworkElement content }
+        return pane is SplitPaneLayout && element is ScrollViewer { Content: FrameworkElement content }
             ? content
             : element;
+    }
+
+    private void ApplyTracksForLayout(Grid grid, SplitPaneLayout split, bool alongColumns)
+    {
+        if (!Stacked)
+        {
+            if (alongColumns)
+            {
+                grid.RowDefinitions.Clear();
+            }
+            else
+            {
+                grid.ColumnDefinitions.Clear();
+            }
+
+            ApplySplitTracks(grid, split, alongColumns);
+            return;
+        }
+
+        grid.ColumnDefinitions.Clear();
+
+        ApplyTracks(
+            grid.RowDefinitions,
+            split.Children.Count,
+            static () => new RowDefinition(),
+            (definition, index) =>
+            {
+                var child = split.Children[index].Pane;
+
+                switch (child)
+                {
+                    case TilePaneLayout leaf:
+                    {
+                        var row = StackedRow(leaf);
+
+                        definition.Height = row.Length;
+                        definition.MaxHeight = row.Max;
+                        definition.MinHeight = row.Min;
+                        return;
+                    }
+
+                    case EmptyPaneLayout:
+                        definition.Height = new GridLength(0);
+                        definition.MaxHeight = 0;
+                        definition.MinHeight = 0;
+                        return;
+
+                    default:
+                        definition.Height = GridLength.Auto;
+                        definition.MaxHeight = double.PositiveInfinity;
+                        definition.MinHeight = 0;
+                        return;
+                }
+            });
+    }
+
+    private void ApplyChildLayout(FrameworkElement content, PaneLayout childPane, bool alongColumns, int index)
+    {
+        if (content is ScrollViewer viewer)
+        {
+            viewer.VerticalScrollBarVisibility = !Stacked && childPane.Scrollable ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        }
+
+        if (Stacked)
+        {
+            Grid.SetRow(content, index);
+            Grid.SetColumn(content, 0);
+            content.Visibility = childPane is EmptyPaneLayout ? Visibility.Collapsed : Visibility.Visible;
+            content.MaxWidth = double.PositiveInfinity;
+            content.MinWidth = 0;
+            content.HorizontalAlignment = HorizontalAlignment.Stretch;
+            content.MaxHeight = double.PositiveInfinity;
+            content.MinHeight = 0;
+            content.VerticalAlignment = VerticalAlignment.Stretch;
+            return;
+        }
+
+        Grid.SetColumn(content, alongColumns ? index : 0);
+        Grid.SetRow(content, alongColumns ? 0 : index);
+        content.Visibility = Visibility.Visible;
+
+        if (alongColumns)
+        {
+            content.MaxWidth = double.PositiveInfinity;
+            content.MinWidth = 0;
+            content.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
+        else
+        {
+            content.MaxHeight = double.PositiveInfinity;
+            content.MinHeight = 0;
+            content.VerticalAlignment = VerticalAlignment.Stretch;
+        }
+
+        ApplyCrossConstraints(content, childPane, alongColumns);
     }
 
     private void Refresh(FrameworkElement element, PaneLayout pane)
@@ -991,14 +1195,14 @@ public sealed class DashboardPaneSurface
 
         var alongColumns = split.Orientation == SplitOrientation.Columns;
 
-        ApplySplitTracks(grid, split, alongColumns);
+        ApplyTracksForLayout(grid, split, alongColumns);
 
         for (var index = 0; index < split.Children.Count; index++)
         {
             var childPane = split.Children[index].Pane;
             var content = (FrameworkElement)grid.Children[index];
 
-            ApplyCrossConstraints(content, childPane, alongColumns);
+            ApplyChildLayout(content, childPane, alongColumns, index);
             Refresh(Unwrap(childPane, content), childPane);
         }
 
@@ -1009,6 +1213,26 @@ public sealed class DashboardPaneSurface
     {
         var grid = new Grid();
 
+        ApplyBandTracks(grid, band);
+
+        foreach (var slot in band.Tiles)
+        {
+            var host = Tile(slot.Tile);
+
+            DashboardTileSlot.SetFills(host, false);
+            Grid.SetRow(host, slot.Row);
+            Grid.SetColumn(host, slot.Column);
+            Grid.SetRowSpan(host, slot.RowSpan);
+            Grid.SetColumnSpan(host, slot.ColumnSpan);
+
+            grid.Children.Add(host);
+        }
+
+        return grid;
+    }
+
+    private void ApplyBandTracks(Grid grid, TileBand band)
+    {
         ApplyTracks(
             grid.ColumnDefinitions,
             band.Columns.Count,
@@ -1029,21 +1253,6 @@ public sealed class DashboardPaneSurface
                 definition.MaxHeight = band.Rows[index].Max;
                 definition.MinHeight = Math.Min(band.Rows[index].Min, band.Rows[index].Max);
             });
-
-        foreach (var slot in band.Tiles)
-        {
-            var host = Tile(slot.Tile);
-
-            DashboardTileSlot.SetFills(host, false);
-            Grid.SetRow(host, slot.Row);
-            Grid.SetColumn(host, slot.Column);
-            Grid.SetRowSpan(host, slot.RowSpan);
-            Grid.SetColumnSpan(host, slot.ColumnSpan);
-
-            grid.Children.Add(host);
-        }
-
-        return grid;
     }
 
     private sealed class PaneProbe(Size content) : FrameworkElement

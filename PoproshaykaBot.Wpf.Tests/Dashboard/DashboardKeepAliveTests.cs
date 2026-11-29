@@ -149,6 +149,159 @@ public class DashboardKeepAliveTests
         });
     }
 
+    [Test]
+    public void Collapsing_a_tile_in_stacked_mode_moves_no_host()
+    {
+        var tiles = Tiles();
+        var store = new FakeLayoutStore(LayoutOf("stream-info", "broadcast-status", "twitch-chat"));
+
+        using var viewModel = new DashboardViewModel(tiles, new(store), TimeProvider.System);
+
+        var host = Arrange(viewModel, 600, 653);
+        var view = (DashboardView)host.Children[0];
+
+        Assert.That(viewModel.CanEdit, Is.False, "Ширина 600 обязана держать стопку.");
+
+        var parents = tiles.ToDictionary(tile => tile.TypeId, tile => VisualTreeHelper.GetParent(HostOf(view, tile.TypeId)!), StringComparer.Ordinal);
+
+        Collapse(tiles, "twitch-chat");
+        Update(host);
+
+        Assert.Multiple(() =>
+        {
+            foreach (var tile in tiles)
+            {
+                Assert.That(VisualTreeHelper.GetParent(HostOf(view, tile.TypeId)!), Is.SameAs(parents[tile.TypeId]),
+                    $"Свёртка в стопке не должна менять родителя хоста «{tile.TypeId}».");
+            }
+        });
+    }
+
+    [Test]
+    public void Collapsing_a_tile_on_the_band_path_moves_no_host()
+    {
+        DashboardTileViewModel[] tiles =
+        [
+            new FakeTile("stream-info"),
+            new FakeTile("broadcast-status"),
+            new FakeTile("twitch-chat", fills: true),
+            new FakeTile("obs-info"),
+            new FakeTile("broadcast-profiles"),
+        ];
+
+        var store = new FakeLayoutStore(PinwheelLayout());
+
+        using var viewModel = new DashboardViewModel(tiles, new(store), TimeProvider.System);
+
+        var host = Arrange(viewModel, 1600, 900);
+        var view = (DashboardView)host.Children[0];
+
+        Assert.That(viewModel.Pane, Is.Null, "Вертушка обязана идти полосным путём без дерева.");
+
+        var parents = tiles.ToDictionary(tile => tile.TypeId, tile => VisualTreeHelper.GetParent(HostOf(view, tile.TypeId)!), StringComparer.Ordinal);
+
+        Collapse(tiles, "twitch-chat");
+        Update(host);
+        Collapse(tiles, "stream-info");
+        Update(host);
+
+        Assert.Multiple(() =>
+        {
+            foreach (var tile in tiles)
+            {
+                Assert.That(VisualTreeHelper.GetParent(HostOf(view, tile.TypeId)!), Is.SameAs(parents[tile.TypeId]),
+                    $"Свёртка на полосном пути не должна менять родителя хоста «{tile.TypeId}».");
+            }
+        });
+    }
+
+    [Test]
+    public void Scrollable_node_switch_and_stack_threshold_transitions_move_no_host()
+    {
+        DashboardTileViewModel[] tiles =
+        [
+            new FakeTile("stream-info", sizesToContent: true),
+            new FakeTile("twitch-chat", fills: true),
+        ];
+
+        var layout = new DashboardLayoutSettings
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            Root = new SplitPane(SplitOrientation.Columns, [
+                new(new TilePane("stream-info"), 0.5),
+                new(new TilePane("twitch-chat"), 0.5),
+            ]),
+        };
+
+        layout.Tiles.Add(new() { Id = "stream-info", TypeId = "stream-info", Order = 0, Row = 0, Column = 0, RowSpan = 1, ColumnSpan = 1, IsVisible = true });
+        layout.Tiles.Add(new() { Id = "twitch-chat", TypeId = "twitch-chat", Order = 1, Row = 0, Column = 1, RowSpan = 1, ColumnSpan = 1, IsVisible = true });
+
+        var store = new FakeLayoutStore(layout);
+
+        using var viewModel = new DashboardViewModel(tiles, new(store), TimeProvider.System);
+
+        var host = Arrange(viewModel, 1200, 700);
+        var view = (DashboardView)host.Children[0];
+        var parents = tiles.ToDictionary(tile => tile.TypeId, tile => VisualTreeHelper.GetParent(HostOf(view, tile.TypeId)!), StringComparer.Ordinal);
+
+        Assert.That(viewModel.Pane?.Scrollable, Is.False);
+
+        Collapse(tiles, "twitch-chat");
+        Update(host);
+
+        Assert.That(viewModel.Pane?.Scrollable, Is.True, "Свёртка единственной звёздочной плитки переключает Scrollable на узле.");
+
+        Resize(host, 600, 700);
+        Assert.That(viewModel.CanEdit, Is.False, "Переход за порог 720 обязан перевести панель в стопку.");
+
+        Resize(host, 1200, 700);
+        Assert.That(viewModel.CanEdit, Is.True, "Возврат выше порога обязан вывести панель из стопки.");
+
+        Assert.Multiple(() =>
+        {
+            foreach (var tile in tiles)
+            {
+                Assert.That(VisualTreeHelper.GetParent(HostOf(view, tile.TypeId)!), Is.SameAs(parents[tile.TypeId]),
+                    $"Переключение Scrollable и пересечение порога стопки не должны менять родителя хоста «{tile.TypeId}».");
+            }
+        });
+    }
+
+    private static DashboardLayoutSettings PinwheelLayout()
+    {
+        var layout = new DashboardLayoutSettings { ColumnCount = 3, RowCount = 3 };
+
+        AddTile(layout, "stream-info", 0, 0, columnSpan: 2);
+        AddTile(layout, "broadcast-status", 0, 2, rowSpan: 2);
+        AddTile(layout, "twitch-chat", 1, 0, rowSpan: 2);
+        AddTile(layout, "obs-info", 2, 1, columnSpan: 2);
+        AddTile(layout, "broadcast-profiles", 1, 1);
+
+        return layout;
+    }
+
+    private static void AddTile(
+        DashboardLayoutSettings layout,
+        string typeId,
+        int row,
+        int column,
+        int rowSpan = 1,
+        int columnSpan = 1)
+    {
+        layout.Tiles.Add(new()
+        {
+            Id = typeId,
+            TypeId = typeId,
+            Order = layout.Tiles.Count,
+            Row = row,
+            Column = column,
+            RowSpan = rowSpan,
+            ColumnSpan = columnSpan,
+            IsVisible = true,
+        });
+    }
+
     private static void Collapse(IEnumerable<DashboardTileViewModel> tiles, string typeId)
     {
         tiles.Single(tile => string.Equals(tile.TypeId, typeId, StringComparison.Ordinal)).IsCollapsed = true;

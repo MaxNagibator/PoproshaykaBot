@@ -234,6 +234,7 @@
                         <TextBlock x:Name="TileTitle"
                                    Text="{Binding Title}"
                                    ToolTip="{Binding Title}"
+                                   AutomationProperties.AutomationId="{Binding TypeId, StringFormat='DashboardTileTitle_{0}'}"
                                    FontFamily="{DynamicResource Font.Sans}"
                                    FontSize="{DynamicResource Font.Size.M}"
                                    FontWeight="SemiBold"

@@ -597,8 +597,10 @@ public static class DashboardLayoutTree
             : known / (count - unknown);
     }
 
-    private static int[]? Distribute(IReadOnlyList<PaneSlot> children, SplitOrientation orientation, int total)
+    public static int[]? Distribute(IReadOnlyList<PaneSlot> children, SplitOrientation orientation, int total)
     {
+        ArgumentNullException.ThrowIfNull(children);
+
         var minimums = new int[children.Count];
         var required = 0;
 

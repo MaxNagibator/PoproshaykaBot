@@ -480,7 +480,7 @@ public static class DashboardPaneEditor
         var children = new List<PaneSlot>(split.Children);
         children[index] = split.Children[index] with { Pane = rebuilt };
 
-        return Build(split.Orientation, children);
+        return MergeSplit(split.Orientation, children);
     }
 
     private static DashboardPane? InsertAt(DashboardPane root, IReadOnlyList<int> path, SplitOrientation orientation, bool before, string typeId)
@@ -525,7 +525,7 @@ public static class DashboardPaneEditor
 
         children[index] = slot with { Pane = nested };
 
-        return Build(split.Orientation, children);
+        return MergeSplit(split.Orientation, children);
     }
 
     private static DashboardPane? RemoveAt(DashboardPane root, IReadOnlyList<int> path)
@@ -551,7 +551,7 @@ public static class DashboardPaneEditor
 
         remaining.RemoveAt(index);
 
-        return Build(split.Orientation, remaining);
+        return MergeSplit(split.Orientation, remaining);
     }
 
     private static List<PaneSlot> Pair(PaneSlot existing, PaneSlot inserted, bool before)
@@ -559,8 +559,15 @@ public static class DashboardPaneEditor
         return before ? [inserted, existing] : [existing, inserted];
     }
 
-    private static DashboardPane Build(SplitOrientation orientation, List<PaneSlot> slots)
+    public static DashboardPane MergeSplit(SplitOrientation orientation, IReadOnlyList<PaneSlot> slots)
     {
+        ArgumentNullException.ThrowIfNull(slots);
+
+        if (slots.Count == 0)
+        {
+            throw new ArgumentException("Split must contain at least one slot.", nameof(slots));
+        }
+
         var flat = new List<PaneSlot>(slots.Count);
 
         foreach (var slot in slots)

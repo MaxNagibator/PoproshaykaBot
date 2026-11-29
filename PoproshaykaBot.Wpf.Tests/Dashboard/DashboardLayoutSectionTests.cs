@@ -545,6 +545,139 @@ public class DashboardLayoutSectionTests
     }
 
     [Test]
+    public void Shrinking_a_row_after_resizing_a_hole_to_ten_percent_keeps_the_hole_in_the_tree()
+    {
+        var layout = new DashboardLayoutSettings
+        {
+            ColumnCount = 2,
+            RowCount = 2,
+            Root = new SplitPane(SplitOrientation.Rows, [
+                new(new SplitPane(SplitOrientation.Columns, [
+                    new(new TilePane("stream-info"), 0.5),
+                    new(new TilePane(DashboardLayoutTree.EmptySlotTypeId), 0.5),
+                ]), 0.5),
+                new(new TilePane("twitch-chat"), 0.5),
+            ]),
+        };
+
+        AddTile(layout, "stream-info", 0, 0);
+        AddTile(layout, "twitch-chat", 1, 0, columnSpan: 2);
+
+        var section = CreateSection();
+
+        section.LoadSettings(layout);
+        Assert.That(section.Resize(PathOf(section, "stream-info")[..^1], [0.9, 0.1]), Is.True);
+
+        section.RowCount = 1;
+
+        var root = section.BuildLayout().Root as SplitPane;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Holes(section.Pane), Is.EqualTo(1),
+                "Дыра шириной 10 % занимает 0 треков в Tiles, но при убавлении строки обязана остаться в дереве.");
+            Assert.That(root?.Orientation, Is.EqualTo(SplitOrientation.Columns));
+            Assert.That(root?.Children, Has.Count.EqualTo(2));
+            Assert.That(DashboardLayoutTree.IsEmptySlot(root?.Children[1].Pane), Is.True);
+            Assert.That(root?.Children[0].Weight, Is.EqualTo(0.9).Within(0.01));
+            Assert.That(root?.Children[1].Weight, Is.EqualTo(0.1).Within(0.01));
+        });
+    }
+
+    [Test]
+    public void Shrinking_a_row_keeps_an_inner_hole_compressed_to_ten_percent_along_the_same_row_axis()
+    {
+        var layout = new DashboardLayoutSettings
+        {
+            ColumnCount = 1,
+            RowCount = 4,
+            Root = new SplitPane(SplitOrientation.Rows, [
+                new(new TilePane("stream-info"), 0.25),
+                new(new TilePane(DashboardLayoutTree.EmptySlotTypeId), 0.10),
+                new(new TilePane("broadcast-status"), 0.40),
+                new(new TilePane("twitch-chat"), 0.25),
+            ]),
+        };
+
+        AddTile(layout, "stream-info", 0, 0);
+        AddTile(layout, "broadcast-status", 1, 0, rowSpan: 2);
+        AddTile(layout, "twitch-chat", 3, 0);
+
+        var section = CreateSection();
+
+        section.LoadSettings(layout);
+        section.RowCount = 3;
+
+        var root = section.BuildLayout().Root as SplitPane;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Holes(section.Pane), Is.EqualTo(1),
+                "Дыра во 2-й строке с диапазоном [1, 1) лежит строго внутри 3 оставшихся строк и должна сохраниться.");
+            Assert.That(root?.Orientation, Is.EqualTo(SplitOrientation.Rows));
+            Assert.That(root?.Children, Has.Count.EqualTo(3));
+            Assert.That(DashboardLayoutTree.IsEmptySlot(root?.Children[1].Pane), Is.True);
+            Assert.That(root?.Children[0].Weight, Is.EqualTo(0.25 / 0.75).Within(0.01));
+            Assert.That(root?.Children[1].Weight, Is.EqualTo(0.10 / 0.75).Within(0.01));
+            Assert.That(root?.Children[2].Weight, Is.EqualTo(0.40 / 0.75).Within(0.01));
+        });
+    }
+
+    [Test]
+    public void Custom_rows_root_tree_keeps_its_proportions_when_a_column_is_removed()
+    {
+        var layout = new DashboardLayoutSettings
+        {
+            ColumnCount = 3,
+            RowCount = 2,
+            Root = new SplitPane(SplitOrientation.Rows, [
+                new(new SplitPane(SplitOrientation.Columns, [
+                    new(new TilePane("stream-info"), 0.2),
+                    new(new TilePane("broadcast-status"), 0.3),
+                    new(new TilePane("obs-info"), 0.5),
+                ]), 0.7),
+                new(new SplitPane(SplitOrientation.Columns, [
+                    new(new TilePane("twitch-chat"), 0.2),
+                    new(new TilePane("broadcast-profiles"), 0.8),
+                ]), 0.3),
+            ]),
+        };
+
+        AddTile(layout, "stream-info", 0, 0);
+        AddTile(layout, "broadcast-status", 0, 1);
+        AddTile(layout, "obs-info", 0, 2);
+        AddTile(layout, "twitch-chat", 1, 0);
+        AddTile(layout, "broadcast-profiles", 1, 1, columnSpan: 2);
+
+        var section = new DashboardLayoutSectionViewModel([
+            new FakeTile("stream-info"),
+            new FakeTile("broadcast-status"),
+            new FakeTile("obs-info"),
+            new FakeTile("twitch-chat", fills: true),
+            new FakeTile("broadcast-profiles"),
+        ]);
+
+        section.LoadSettings(layout);
+        section.ColumnCount = 2;
+
+        var root = section.BuildLayout().Root as SplitPane;
+        var topRow = root?.Children[0].Pane as SplitPane;
+        var bottomRow = root?.Children[1].Pane as SplitPane;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(root?.Orientation, Is.EqualTo(SplitOrientation.Rows),
+                "Пользовательский корень-строки не должен перестраиваться в колонки после убавления колонки.");
+            Assert.That(root?.Children[0].Weight, Is.EqualTo(0.7).Within(0.01));
+            Assert.That(root?.Children[1].Weight, Is.EqualTo(0.3).Within(0.01));
+            Assert.That(topRow?.Children[0].Weight, Is.EqualTo(0.4).Within(0.01));
+            Assert.That(topRow?.Children[1].Weight, Is.EqualTo(0.6).Within(0.01));
+            Assert.That(bottomRow?.Children[0].Weight, Is.EqualTo(0.2).Within(0.01));
+            Assert.That(bottomRow?.Children[1].Weight, Is.EqualTo(0.8).Within(0.01));
+        });
+    }
+
+    [Test]
     public void One_slider_gesture_is_one_undo_step_and_passing_through_a_narrow_grid_loses_nothing()
     {
         var section = CreateSection();
