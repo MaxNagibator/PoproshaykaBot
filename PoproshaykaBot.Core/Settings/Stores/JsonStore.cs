@@ -131,6 +131,14 @@ internal sealed class JsonStore<T>
         return MutateCore(mutator, _ => true, out _);
     }
 
+    public (TResult Result, bool Written) MutateWithResult<TResult>(Func<T, TResult> mutator)
+    {
+        ArgumentNullException.ThrowIfNull(mutator);
+
+        var result = MutateCore(mutator, _ => true, out var written);
+        return (result, written);
+    }
+
     public bool MutateIf(Func<T, bool> mutator)
     {
         ArgumentNullException.ThrowIfNull(mutator);
@@ -144,6 +152,17 @@ internal sealed class JsonStore<T>
 
         var applied = MutateCore(mutator, static result => result, out var written);
         return (applied, written);
+    }
+
+    public (TResult Result, bool Written) MutateIfWithResult<TResult>(
+        Func<T, TResult> mutator,
+        Func<TResult, bool> shouldWrite)
+    {
+        ArgumentNullException.ThrowIfNull(mutator);
+        ArgumentNullException.ThrowIfNull(shouldWrite);
+
+        var result = MutateCore(mutator, shouldWrite, out var written);
+        return (result, written);
     }
 
     private TResult MutateCore<TResult>(Func<T, TResult> mutator, Func<TResult, bool> shouldWrite, out bool written)

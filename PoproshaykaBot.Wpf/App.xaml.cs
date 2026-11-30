@@ -448,7 +448,7 @@ public partial class App : Application
             stoppedCleanly = false;
             try
             {
-                stoppedCleanly = Task.Run(StopAllComponentsAsync).GetAwaiter().GetResult();
+                stoppedCleanly = Task.Run(StopAllComponentsAsync, CancellationToken.None).GetAwaiter().GetResult();
             }
             catch (Exception exception)
             {

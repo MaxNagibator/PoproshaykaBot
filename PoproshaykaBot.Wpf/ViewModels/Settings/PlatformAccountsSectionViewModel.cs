@@ -1195,7 +1195,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     {
         if (_eventBus is not null)
         {
-            _ = _eventBus.PublishAsync(new PlatformAuthorizationRefreshed(platform, role, AuthContextIds.Normalize(contextId)));
+            _ = _eventBus.PublishAsync(new PlatformAuthorizationRefreshed(platform, role, AuthContextIds.Normalize(contextId)), CancellationToken.None);
         }
     }
 

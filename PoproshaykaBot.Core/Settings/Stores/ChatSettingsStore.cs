@@ -67,13 +67,12 @@ public sealed class ChatSettingsStore : IChatHistorySettingsProvider
     {
         ArgumentNullException.ThrowIfNull(mutator);
 
-        ChatSettings? committed = null;
-        var written = _store.Mutate(state =>
+        var (committed, written) = _store.MutateWithResult(state =>
         {
             state.HistoryMaxItems = ResolveHistoryMaxItems(state);
             mutator(state);
             state.HistoryMaxItems = ChatSettings.ClampHistoryMaxItems(state.HistoryMaxItems);
-            committed = JsonStoreClone.DeepClone(state);
+            return JsonStoreClone.DeepClone(state);
         });
 
         lock (_overrideLock)
@@ -81,10 +80,7 @@ public sealed class ChatSettingsStore : IChatHistorySettingsProvider
             _hasExplicitValue = true;
         }
 
-        if (committed is not null)
-        {
-            Changed?.Invoke(committed);
-        }
+        Changed?.Invoke(committed);
 
         return written;
     }

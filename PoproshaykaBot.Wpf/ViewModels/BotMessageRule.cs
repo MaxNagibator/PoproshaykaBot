@@ -164,7 +164,7 @@ internal sealed record BotMessageRule(
             Action<T, int>? setInterval = null, int maximumInterval = int.MaxValue)
             => Build(key, group, title, trigger, targets, toggle, examples, () => select(settings.Current),
                 change => settings.Mutate(s => change(select(s))), enabled, setEnabled, text, setText,
-                value => string.IsNullOrWhiteSpace(value) && defaultForBlank is not null ? defaultForBlank : value.Trim(),
+                value => string.IsNullOrWhiteSpace(value) ? (defaultForBlank ?? string.Empty) : value.Trim(),
                 defaultForBlank, intervalLabel, getInterval, setInterval, maximum: maximumInterval);
 
         BotMessageRule Poll(

@@ -33,7 +33,7 @@ internal static class PlatformSettingsPages
         foreach (var (platform, name) in platformNames)
         {
             var key = platform.ToString().ToLowerInvariant();
-            AddGroup(key, name, [.. byBlock[ChannelCatalogKey], .. byPlatform[platform]]);
+            AddGroup(groups, key, name, [.. byBlock[ChannelCatalogKey], .. byPlatform[platform]]);
         }
 
         List<SettingsSectionBlockDescriptor> multistreamBlocks = [.. byBlock["stream/auto"], .. byBlock["stream/lifecycle"], .. byBlock["channels/groups"]];
@@ -46,7 +46,7 @@ internal static class PlatformSettingsPages
 
         if (multistreamBlocks.Count > 0)
         {
-            AddGroup(MultistreamKey, "Профили и автоматика", multistreamBlocks);
+            AddGroup(groups, MultistreamKey, "Профили и автоматика", multistreamBlocks);
         }
 
         if (groups.Count == 0)
@@ -81,13 +81,17 @@ internal static class PlatformSettingsPages
         IReadOnlyList<SettingsSectionPresentation> platformPresentations =
             [.. groups.Select(group => new SettingsSectionPresentation(section, group.Blocks, false, group.Tab))];
         return new(result, platformPresentations);
+    }
 
-        void AddGroup(string key, string title, IReadOnlyList<SettingsSectionBlockDescriptor> blocks)
+    private static void AddGroup(
+        List<(SettingsSubsection Tab, IReadOnlyList<SettingsSectionBlockDescriptor> Blocks)> target,
+        string key,
+        string title,
+        IReadOnlyList<SettingsSectionBlockDescriptor> blocks)
+    {
+        if (blocks.Count > 0)
         {
-            if (blocks.Count > 0)
-            {
-                groups.Add((new(key, title), blocks));
-            }
+            target.Add((new(key, title), blocks));
         }
     }
 

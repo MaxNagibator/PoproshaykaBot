@@ -211,6 +211,9 @@
                 waiting.forEach(function (span) {
                     applyAvatarImage(span, url);
                 });
+            })
+            .catch(function () {
+                // Игнорируем ошибку применения аватарки в демо-странице.
             });
     }
 

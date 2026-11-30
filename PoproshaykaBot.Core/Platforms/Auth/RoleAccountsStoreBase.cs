@@ -413,13 +413,12 @@ public abstract class RoleAccountsStoreBase<TFile, TAccount> : IPlatformAccountD
         }
 
         var normalized = contextId.Trim();
-        var removed = false;
-        var written = _store.Mutate(state =>
+        var (removed, written) = _store.MutateWithResult(state =>
         {
             var contexts = GetContexts(state);
             var count = contexts.RemoveAll(c => string.Equals(c.ContextId, normalized, StringComparison.Ordinal));
-            removed = count > 0;
             ClearContextsIfEmpty(state);
+            return count > 0;
         });
 
         return removed && written;
@@ -434,25 +433,24 @@ public abstract class RoleAccountsStoreBase<TFile, TAccount> : IPlatformAccountD
         ArgumentNullException.ThrowIfNull(clearDefault);
 
         var normalized = AuthContextIds.Normalize(contextId);
-        var changed = false;
-        var written = _store.Mutate(state =>
+        var (changed, written) = _store.MutateWithResult(state =>
         {
             if (AuthContextIds.IsDefault(normalized))
             {
                 var account = TakeAccount(state, role, null);
-                changed = !string.IsNullOrWhiteSpace(account.AccessToken)
+                var hadData = !string.IsNullOrWhiteSpace(account.AccessToken)
                     || !string.IsNullOrWhiteSpace(account.RefreshToken)
                     || !string.IsNullOrWhiteSpace(GetSubjectId(account))
                     || account.StoredScopes.Length > 0;
                 clearDefault(account);
-                return;
+                return hadData;
             }
 
             var contexts = GetContexts(state);
             var count = contexts.RemoveAll(c =>
                 c.Role == role && string.Equals(c.ContextId, normalized, StringComparison.Ordinal));
-            changed = count > 0;
             ClearContextsIfEmpty(state);
+            return count > 0;
         });
 
         if (changed)
@@ -471,16 +469,17 @@ public abstract class RoleAccountsStoreBase<TFile, TAccount> : IPlatformAccountD
         ArgumentNullException.ThrowIfNull(clearDefault);
 
         var targetId = subjectId.Trim();
-        var removed = new List<(PlatformAuthRole Role, string ContextId)>();
-        var written = _store.Mutate(state =>
+        var (removed, written) = _store.MutateWithResult(state =>
         {
+            var removedEntries = new List<(PlatformAuthRole Role, string ContextId)>();
+
             foreach (var role in new[] { PlatformAuthRole.Bot, PlatformAuthRole.Broadcaster })
             {
                 var account = GetAccount(state, role);
                 if (account is not null && string.Equals(GetSubjectId(account)?.Trim(), targetId, StringComparison.Ordinal))
                 {
                     clearDefault(account);
-                    removed.Add((role, AuthContextIds.Default));
+                    removedEntries.Add((role, AuthContextIds.Default));
                 }
             }
 
@@ -490,12 +489,13 @@ public abstract class RoleAccountsStoreBase<TFile, TAccount> : IPlatformAccountD
                 var item = contexts[i];
                 if (string.Equals(GetSubjectId(item.Account)?.Trim(), targetId, StringComparison.Ordinal))
                 {
-                    removed.Add((item.Role, AuthContextIds.Normalize(item.ContextId)));
+                    removedEntries.Add((item.Role, AuthContextIds.Normalize(item.ContextId)));
                     contexts.RemoveAt(i);
                 }
             }
 
             ClearContextsIfEmpty(state);
+            return removedEntries;
         });
 
         foreach (var role in removed.Select(static r => r.Role).Distinct())
@@ -516,14 +516,14 @@ public abstract class RoleAccountsStoreBase<TFile, TAccount> : IPlatformAccountD
         ArgumentNullException.ThrowIfNull(clearDefault);
 
         var targetId = subjectId.Trim();
-        var removed = new List<string>();
-        var written = _store.Mutate(state =>
+        var (removed, written) = _store.MutateWithResult(state =>
         {
+            var removedContextIds = new List<string>();
             var defaultAccount = GetAccount(state, role);
             if (defaultAccount is not null && string.Equals(GetSubjectId(defaultAccount)?.Trim(), targetId, StringComparison.Ordinal))
             {
                 clearDefault(defaultAccount);
-                removed.Add(AuthContextIds.Default);
+                removedContextIds.Add(AuthContextIds.Default);
             }
 
             var contexts = GetContexts(state);
@@ -532,12 +532,13 @@ public abstract class RoleAccountsStoreBase<TFile, TAccount> : IPlatformAccountD
                 var item = contexts[i];
                 if (item.Role == role && string.Equals(GetSubjectId(item.Account)?.Trim(), targetId, StringComparison.Ordinal))
                 {
-                    removed.Add(AuthContextIds.Normalize(item.ContextId));
+                    removedContextIds.Add(AuthContextIds.Normalize(item.ContextId));
                     contexts.RemoveAt(i);
                 }
             }
 
             ClearContextsIfEmpty(state);
+            return removedContextIds;
         });
 
         if (removed.Count > 0)
@@ -561,70 +562,74 @@ public abstract class RoleAccountsStoreBase<TFile, TAccount> : IPlatformAccountD
         ArgumentNullException.ThrowIfNull(updateSibling);
 
         var normalized = AuthContextIds.Normalize(primaryContextId);
-        var updatedSiblings = new List<(PlatformAuthRole Role, string ContextId)>();
-        var primaryUpdated = false;
 
-        var (applied, written) = _store.MutateIfWithResult(state =>
-        {
-            var primary = TryFindExistingAccount(state, primaryRole, normalized);
-            string? primarySubject = null;
-
-            if (primary is not null
-                && !string.IsNullOrWhiteSpace(previousRefreshToken)
-                && string.Equals(primary.RefreshToken, previousRefreshToken, StringComparison.Ordinal))
+        var ((primaryUpdated, updatedSiblings), written) = _store.MutateIfWithResult(
+            state =>
             {
-                primarySubject = GetSubjectId(primary)?.Trim();
-                updatePrimary(primary);
-                primaryUpdated = true;
-                var resolvedSubject = GetSubjectId(primary)?.Trim();
-                if (!string.IsNullOrWhiteSpace(resolvedSubject))
+                var primary = TryFindExistingAccount(state, primaryRole, normalized);
+                string? primarySubject = null;
+                var isPrimaryUpdated = false;
+                var siblings = new List<(PlatformAuthRole Role, string ContextId)>();
+
+                if (primary is not null
+                    && !string.IsNullOrWhiteSpace(previousRefreshToken)
+                    && string.Equals(primary.RefreshToken, previousRefreshToken, StringComparison.Ordinal))
                 {
-                    primarySubject = resolvedSubject;
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(expectedSubjectId))
-            {
-                primarySubject = expectedSubjectId.Trim();
-            }
-
-            if (!string.IsNullOrWhiteSpace(previousRefreshToken) && !string.IsNullOrWhiteSpace(primarySubject))
-            {
-                foreach (var role in new[] { PlatformAuthRole.Bot, PlatformAuthRole.Broadcaster })
-                {
-                    if (role == primaryRole && AuthContextIds.IsDefault(normalized))
+                    primarySubject = GetSubjectId(primary)?.Trim();
+                    updatePrimary(primary);
+                    isPrimaryUpdated = true;
+                    var resolvedSubject = GetSubjectId(primary)?.Trim();
+                    if (!string.IsNullOrWhiteSpace(resolvedSubject))
                     {
-                        continue;
-                    }
-
-                    var candidate = GetAccount(state, role);
-                    if (candidate is not null
-                        && string.Equals(GetSubjectId(candidate)?.Trim(), primarySubject, StringComparison.Ordinal)
-                        && string.Equals(candidate.RefreshToken, previousRefreshToken, StringComparison.Ordinal))
-                    {
-                        updateSibling(candidate);
-                        updatedSiblings.Add((role, AuthContextIds.Default));
+                        primarySubject = resolvedSubject;
                     }
                 }
-
-                foreach (var item in GetContexts(state))
+                else if (!string.IsNullOrWhiteSpace(expectedSubjectId))
                 {
-                    var itemContext = AuthContextIds.Normalize(item.ContextId);
-                    if (item.Role == primaryRole && string.Equals(itemContext, normalized, StringComparison.Ordinal))
+                    primarySubject = expectedSubjectId.Trim();
+                }
+
+                if (!string.IsNullOrWhiteSpace(previousRefreshToken) && !string.IsNullOrWhiteSpace(primarySubject))
+                {
+                    foreach (var role in new[] { PlatformAuthRole.Bot, PlatformAuthRole.Broadcaster })
                     {
-                        continue;
+                        if (role == primaryRole && AuthContextIds.IsDefault(normalized))
+                        {
+                            continue;
+                        }
+
+                        var candidate = GetAccount(state, role);
+                        if (candidate is not null
+                            && string.Equals(GetSubjectId(candidate)?.Trim(), primarySubject, StringComparison.Ordinal)
+                            && string.Equals(candidate.RefreshToken, previousRefreshToken, StringComparison.Ordinal))
+                        {
+                            updateSibling(candidate);
+                            siblings.Add((role, AuthContextIds.Default));
+                        }
                     }
 
-                    if (string.Equals(GetSubjectId(item.Account)?.Trim(), primarySubject, StringComparison.Ordinal)
-                        && string.Equals(item.Account.RefreshToken, previousRefreshToken, StringComparison.Ordinal))
+                    foreach (var item in GetContexts(state))
                     {
-                        updateSibling(item.Account);
-                        updatedSiblings.Add((item.Role, itemContext));
+                        var itemContext = AuthContextIds.Normalize(item.ContextId);
+                        if (item.Role == primaryRole && string.Equals(itemContext, normalized, StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+
+                        if (string.Equals(GetSubjectId(item.Account)?.Trim(), primarySubject, StringComparison.Ordinal)
+                            && string.Equals(item.Account.RefreshToken, previousRefreshToken, StringComparison.Ordinal))
+                        {
+                            updateSibling(item.Account);
+                            siblings.Add((item.Role, itemContext));
+                        }
                     }
                 }
-            }
 
-            return primaryUpdated || updatedSiblings.Count > 0;
-        });
+                return (PrimaryUpdated: isPrimaryUpdated, UpdatedSiblings: siblings);
+            },
+            static result => result.PrimaryUpdated || result.UpdatedSiblings.Count > 0);
+
+        var applied = primaryUpdated || updatedSiblings.Count > 0;
 
         if (primaryUpdated)
         {

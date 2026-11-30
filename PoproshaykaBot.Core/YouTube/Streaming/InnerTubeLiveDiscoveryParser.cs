@@ -163,29 +163,28 @@ internal static class InnerTubeLiveDiscoveryParser
         string normalizedExpectedChannelId,
         ref int remainingScanBudget)
     {
-        var matched = false;
         var budget = remainingScanBudget;
 
-        ScanScriptObjectAssignments(
+        var (matched, _) = ScanScriptObjectAssignments(
             html,
             scriptBlocks,
             InitialDataMarker,
             ref budget,
-            doc =>
+            normalizedExpectedChannelId,
+            static (doc, expectedChannelId) =>
             {
                 try
                 {
-                    if (IsChannelBrowseData(doc.RootElement, normalizedExpectedChannelId))
+                    if (IsChannelBrowseData(doc.RootElement, expectedChannelId))
                     {
-                        matched = true;
-                        return true;
+                        return (Stop: true, KeepOwnership: false);
                     }
                 }
                 catch (Exception ex) when (ex is JsonException or InvalidOperationException)
                 {
                 }
 
-                return false;
+                return (Stop: false, KeepOwnership: false);
             });
 
         remainingScanBudget = budget;
@@ -247,65 +246,71 @@ internal static class InnerTubeLiveDiscoveryParser
         return false;
     }
 
+    private sealed class PlayerResponseScanState(string expectedChannelId)
+    {
+        public string ExpectedChannelId { get; } = expectedChannelId;
+        public JsonDocument? MatchingDoc { get; set; }
+        public JsonDocument? FallbackDoc { get; set; }
+    }
+
     private static JsonDocument? TryExtractPlayerResponseDocument(
         string html,
         IReadOnlyList<(int Start, int Length)> scriptBlocks,
         string normalizedExpectedChannelId,
         ref int remainingScanBudget)
     {
-        JsonDocument? matchingDoc = null;
-        JsonDocument? fallbackDoc = null;
+        var state = new PlayerResponseScanState(normalizedExpectedChannelId);
         var budget = remainingScanBudget;
 
-        var sawMalformedCandidate = ScanScriptObjectAssignments(
+        var (_, sawMalformedCandidate) = ScanScriptObjectAssignments(
             html,
             scriptBlocks,
             PlayerResponseMarker,
             ref budget,
-            doc =>
+            state,
+            static (doc, scanState) =>
             {
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object
                     || (!root.TryGetProperty("videoDetails", out var videoDetails)
                         && !root.TryGetProperty("playabilityStatus", out _)))
                 {
-                    return false;
+                    return (Stop: false, KeepOwnership: false);
                 }
 
                 try
                 {
                     if (root.TryGetProperty("videoDetails", out videoDetails)
-                        && string.Equals(GetStringProperty(videoDetails, "channelId")?.Trim(), normalizedExpectedChannelId, StringComparison.Ordinal))
+                        && string.Equals(GetStringProperty(videoDetails, "channelId")?.Trim(), scanState.ExpectedChannelId, StringComparison.Ordinal))
                     {
-                        matchingDoc = doc;
-                        return true;
+                        scanState.MatchingDoc = doc;
+                        return (Stop: true, KeepOwnership: true);
                     }
                 }
                 catch (Exception ex) when (ex is JsonException or InvalidOperationException)
                 {
                 }
 
-                if (fallbackDoc is null)
+                if (scanState.FallbackDoc is null)
                 {
-                    fallbackDoc = doc;
-                    return false;
+                    scanState.FallbackDoc = doc;
+                    return (Stop: false, KeepOwnership: true);
                 }
 
-                return false;
-            },
-            takeOwnershipWhenKept: doc => ReferenceEquals(doc, matchingDoc) || ReferenceEquals(doc, fallbackDoc));
+                return (Stop: false, KeepOwnership: false);
+            });
 
         remainingScanBudget = budget;
 
-        if (matchingDoc is not null)
+        if (state.MatchingDoc is not null)
         {
-            fallbackDoc?.Dispose();
-            return matchingDoc;
+            state.FallbackDoc?.Dispose();
+            return state.MatchingDoc;
         }
 
-        if (fallbackDoc is not null)
+        if (state.FallbackDoc is not null)
         {
-            return fallbackDoc;
+            return state.FallbackDoc;
         }
 
         if (sawMalformedCandidate)
@@ -318,13 +323,13 @@ internal static class InnerTubeLiveDiscoveryParser
         return null;
     }
 
-    private static bool ScanScriptObjectAssignments(
+    private static (bool Stopped, bool SawMalformedCandidate) ScanScriptObjectAssignments<TState>(
         string html,
         IReadOnlyList<(int Start, int Length)> scriptBlocks,
         string marker,
         ref int remainingScanBudget,
-        Func<JsonDocument, bool> onParsedObject,
-        Func<JsonDocument, bool>? takeOwnershipWhenKept = null)
+        TState state,
+        Func<JsonDocument, TState, (bool Stop, bool KeepOwnership)> onParsedObject)
     {
         var sawMalformedCandidate = false;
 
@@ -412,11 +417,10 @@ internal static class InnerTubeLiveDiscoveryParser
                 try
                 {
                     doc = JsonDocument.Parse(extracted!);
-                    var stop = onParsedObject(doc);
-                    keepOwnership = takeOwnershipWhenKept?.Invoke(doc) == true;
+                    (var stop, keepOwnership) = onParsedObject(doc, state);
                     if (stop)
                     {
-                        return sawMalformedCandidate;
+                        return (true, sawMalformedCandidate);
                     }
                 }
                 catch (JsonException)
@@ -435,7 +439,7 @@ internal static class InnerTubeLiveDiscoveryParser
             }
         }
 
-        return sawMalformedCandidate;
+        return (false, sawMalformedCandidate);
     }
 
     private static List<(int Start, int Length)> EnumerateScriptBlocks(string html)

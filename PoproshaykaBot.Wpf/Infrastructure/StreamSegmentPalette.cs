@@ -37,7 +37,7 @@ public static class StreamSegmentPalette
             return false;
         }
 
-        var position = NeutralSlot > 1 ? paletteIndex / (double)(NeutralSlot - 1) : 0d;
+        var position = paletteIndex / (double)(NeutralSlot - 1);
         return TrySampleDataScale(position, out color);
     }
 

@@ -933,31 +933,12 @@ public sealed class UserStatisticsRepository(
     {
         var builders = new Dictionary<string, (ViewerAccountRecord? Account, ulong Messages, ulong Bonus, ulong Penalty, DateTime FirstSeen, DateTime LastSeen)>(StringComparer.Ordinal);
 
-        void Merge(string userId, ulong messages, ulong bonus, ulong penalty, DateTime firstSeen, DateTime lastSeen)
-        {
-            var key = new PlatformUserKey(platform, userId);
-            _accounts.TryGetValue(key, out var account);
-
-            if (!builders.TryGetValue(userId, out var current))
-            {
-                builders[userId] = (account, messages, bonus, penalty, firstSeen, lastSeen);
-                return;
-            }
-
-            builders[userId] = (
-                current.Account ?? account,
-                current.Messages + messages,
-                current.Bonus + bonus,
-                current.Penalty + penalty,
-                MinDate(current.FirstSeen, firstSeen),
-                MaxDate(current.LastSeen, lastSeen));
-        }
-
         foreach (var counter in _channelCounters.Values)
         {
             if (counter.Platform == platform)
             {
-                Merge(counter.UserId, counter.MessageCount, counter.BonusPoints, counter.PenaltyPoints, counter.FirstSeen, counter.LastSeen);
+                MergePlatformUser(builders, _accounts, platform, counter.UserId,
+                    (counter.MessageCount, counter.BonusPoints, counter.PenaltyPoints, counter.FirstSeen, counter.LastSeen));
             }
         }
 
@@ -965,7 +946,8 @@ public sealed class UserStatisticsRepository(
         {
             if (counter.Platform == platform)
             {
-                Merge(counter.UserId, counter.MessageCount, counter.BonusPoints, counter.PenaltyPoints, counter.FirstSeen, counter.LastSeen);
+                MergePlatformUser(builders, _accounts, platform, counter.UserId,
+                    (counter.MessageCount, counter.BonusPoints, counter.PenaltyPoints, counter.FirstSeen, counter.LastSeen));
             }
         }
 
@@ -986,6 +968,31 @@ public sealed class UserStatisticsRepository(
         }
 
         return result;
+    }
+
+    private static void MergePlatformUser(
+        Dictionary<string, (ViewerAccountRecord? Account, ulong Messages, ulong Bonus, ulong Penalty, DateTime FirstSeen, DateTime LastSeen)> builders,
+        Dictionary<PlatformUserKey, ViewerAccountRecord> accounts,
+        StreamingPlatform platform,
+        string userId,
+        (ulong Messages, ulong Bonus, ulong Penalty, DateTime FirstSeen, DateTime LastSeen) entry)
+    {
+        var key = new PlatformUserKey(platform, userId);
+        accounts.TryGetValue(key, out var account);
+
+        if (!builders.TryGetValue(userId, out var current))
+        {
+            builders[userId] = (account, entry.Messages, entry.Bonus, entry.Penalty, entry.FirstSeen, entry.LastSeen);
+            return;
+        }
+
+        builders[userId] = (
+            current.Account ?? account,
+            current.Messages + entry.Messages,
+            current.Bonus + entry.Bonus,
+            current.Penalty + entry.Penalty,
+            MinDate(current.FirstSeen, entry.FirstSeen),
+            MaxDate(current.LastSeen, entry.LastSeen));
     }
 
     private ViewerAggregateStatistics? FindChannelViewerLocked(

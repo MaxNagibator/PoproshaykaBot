@@ -634,5 +634,5 @@
         }
     });
 
-    bootstrap();
+    void bootstrap();
 }());
