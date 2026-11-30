@@ -1,16 +1,20 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
+using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Wpf.Infrastructure;
+using PoproshaykaBot.Wpf.ViewModels.Settings;
 
 namespace PoproshaykaBot.Wpf.ViewModels;
 
 public sealed partial class StreamMonitoringViewModel : ObservableObject, IDisposable
 {
     private readonly IChatPlatformRegistry _platformRegistry;
+    private readonly IYouTubeMonitorDiagnostics? _youtubeMonitorDiagnostics;
+    private readonly IYouTubeChatDiagnostics? _youtubeChatDiagnostics;
     private readonly Dictionary<StreamingPlatform, PlatformMonitoringGroupViewModel> _groupsByPlatform;
     private readonly IDisposable _subscription;
     private readonly IDisposable _channelSubscription;
@@ -23,11 +27,15 @@ public sealed partial class StreamMonitoringViewModel : ObservableObject, IDispo
 
     public StreamMonitoringViewModel(
         IEventBus eventBus,
-        IChatPlatformRegistry platformRegistry)
+        IChatPlatformRegistry platformRegistry,
+        IYouTubeMonitorDiagnostics? youtubeMonitorDiagnostics = null,
+        IYouTubeChatDiagnostics? youtubeChatDiagnostics = null)
     {
         ArgumentNullException.ThrowIfNull(eventBus);
 
         _platformRegistry = platformRegistry;
+        _youtubeMonitorDiagnostics = youtubeMonitorDiagnostics;
+        _youtubeChatDiagnostics = youtubeChatDiagnostics;
 
         var groups = platformRegistry.All
             .Select(static platform => new PlatformMonitoringGroupViewModel(
@@ -60,7 +68,10 @@ public sealed partial class StreamMonitoringViewModel : ObservableObject, IDispo
         var resetOnDisconnect = statusEvent.Status == StreamMonitoringStatus.Disconnected
             && _platformRegistry.Find(statusEvent.Platform) is { IsEnabled: false };
 
-        group.Apply(statusEvent.Role, statusEvent.Status, statusEvent.Detail, resetOnDisconnect);
+        var pollingSuffix = statusEvent.Platform == StreamingPlatform.YouTube
+            ? BuildYouTubePollingTooltipSuffix()
+            : null;
+        group.Apply(statusEvent.Role, statusEvent.Status, statusEvent.Detail, resetOnDisconnect, pollingSuffix);
         RefreshVisibility();
     }
 
@@ -71,8 +82,32 @@ public sealed partial class StreamMonitoringViewModel : ObservableObject, IDispo
             return;
         }
 
-        group.ApplyChannelSnapshot(evt.Snapshot);
+        var pollingSuffix = evt.Platform == StreamingPlatform.YouTube
+            ? BuildYouTubePollingTooltipSuffix()
+            : null;
+        group.ApplyChannelSnapshot(evt.Snapshot, pollingSuffix);
         RefreshVisibility();
+    }
+
+    private string? BuildYouTubePollingTooltipSuffix()
+    {
+        var monitorStatus = _youtubeMonitorDiagnostics?.CaptureDiagnostics();
+        var chatStatus = _youtubeChatDiagnostics?.CaptureDiagnostics();
+
+        var parts = new List<string>(2);
+        if (monitorStatus is { Enabled: true, Transport: not YouTubeMonitoringTransport.None }
+            && YouTubeQuotaStatusViewModel.FormatPollingInterval(monitorStatus.PollingInterval) is { } monitorPolling)
+        {
+            parts.Add(monitorPolling);
+        }
+
+        if (chatStatus is { Transport: not YouTubeChatTransport.None }
+            && YouTubeQuotaStatusViewModel.FormatPollingInterval(chatStatus.PollingInterval) is { } chatPolling)
+        {
+            parts.Add($"чат: {char.ToLowerInvariant(chatPolling[0])}{chatPolling[1..]}");
+        }
+
+        return parts.Count > 0 ? string.Join(", ", parts) : null;
     }
 
     private void RefreshVisibility()
@@ -133,7 +168,8 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
         PlatformAuthRole role,
         StreamMonitoringStatus status,
         string? detail,
-        bool resetWhenDisconnected = false)
+        bool resetWhenDisconnected = false,
+        string? tooltipSuffix = null)
     {
         var indicator = role switch
         {
@@ -153,7 +189,7 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
         }
         else
         {
-            indicator.Apply(status, detail);
+            indicator.Apply(status, detail, tooltipSuffix);
             if (_singleActiveRole && status != StreamMonitoringStatus.Disconnected)
             {
                 other.Reset();
@@ -163,7 +199,7 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
         IsVisible = Bot.IsReported || Broadcaster.IsReported || Channels.IsReported;
     }
 
-    public void ApplyChannelSnapshot(ChannelMonitoringSnapshot snapshot)
+    public void ApplyChannelSnapshot(ChannelMonitoringSnapshot snapshot, string? tooltipSuffix = null)
     {
         if (snapshot.Availability == ChannelMonitoringAvailability.Disabled)
         {
@@ -191,17 +227,17 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
         if (unavailable.Length > 0)
         {
             var details = string.Join("; ", unavailable.Select(FormatSnapshotIssue));
-            Channels.ApplyCustom($"Каналы: недоступно ({unavailable.Length})", StatusSeverity.Error, details);
+            Channels.ApplyCustom($"Каналы: недоступно ({unavailable.Length})", StatusSeverity.Error, AppendSuffix(details, tooltipSuffix));
         }
         else if (degraded.Length > 0)
         {
             var details = string.Join("; ", degraded.Select(FormatSnapshotIssue));
-            Channels.ApplyCustom($"Каналы: ограничено ({degraded.Length})", StatusSeverity.Warning, details);
+            Channels.ApplyCustom($"Каналы: ограничено ({degraded.Length})", StatusSeverity.Warning, AppendSuffix(details, tooltipSuffix));
         }
         else if (_channelSnapshots.Count > 1)
         {
             var names = string.Join(", ", _channelSnapshots.Values.Select(static s => s.ChannelDisplayName));
-            Channels.ApplyCustom($"Каналы: {_channelSnapshots.Count}", StatusSeverity.Success, $"Фоновый мониторинг: {names}");
+            Channels.ApplyCustom($"Каналы: {_channelSnapshots.Count}", StatusSeverity.Success, AppendSuffix($"Фоновый мониторинг: {names}", tooltipSuffix));
         }
         else
         {
@@ -210,6 +246,9 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
 
         IsVisible = Bot.IsReported || Broadcaster.IsReported || Channels.IsReported;
     }
+
+    private static string AppendSuffix(string text, string? suffix) =>
+        string.IsNullOrWhiteSpace(suffix) ? text : $"{text} – {suffix}";
 
     private static string FormatSnapshotIssue(ChannelMonitoringSnapshot snapshot)
     {
@@ -241,7 +280,7 @@ public sealed partial class StreamMonitoringIndicatorViewModel : ObservableObjec
 
     public string Role { get; }
 
-    public void Apply(StreamMonitoringStatus status, string? detail)
+    public void Apply(StreamMonitoringStatus status, string? detail, string? tooltipSuffix = null)
     {
         IsReported = true;
 
@@ -256,9 +295,12 @@ public sealed partial class StreamMonitoringIndicatorViewModel : ObservableObjec
 
         Text = $"{Role}: {label}";
         Severity = severity;
-        Tooltip = string.IsNullOrWhiteSpace(detail)
+        var baseTooltip = string.IsNullOrWhiteSpace(detail)
             ? $"Мониторинг стрима, {Role.ToLowerInvariant()}: {label}"
             : $"Мониторинг стрима, {Role.ToLowerInvariant()}: {label} ({detail})";
+        Tooltip = string.IsNullOrWhiteSpace(tooltipSuffix)
+            ? baseTooltip
+            : $"{baseTooltip} – {tooltipSuffix}";
     }
 
     public void ApplyCustom(string text, StatusSeverity severity, string tooltip)

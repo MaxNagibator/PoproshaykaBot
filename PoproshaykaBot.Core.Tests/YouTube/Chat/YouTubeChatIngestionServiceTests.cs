@@ -1406,6 +1406,32 @@ public class YouTubeChatIngestionServiceTests
     }
 
     [Test]
+    public async Task CaptureDiagnostics_Reports_PollingInterval_After_First_Batch_And_Null_Before()
+    {
+        var broadcast = new YouTubeBroadcastSummary("vid-poll", ChannelId, "YTBroadcaster", "chat-poll", "Broadcast Poll", _clock.UtcNow);
+        var source = new MutableBroadcastSource { CurrentBroadcast = broadcast };
+
+        var streamClient = new FakeStreamClient(_ =>
+            throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "no grpc", "UNIMPLEMENTED"));
+        var pollingClient = new FakePollingClient((_, _) =>
+            Task.FromResult(new YouTubeLiveChatBatch([], null, TimeSpan.FromSeconds(12), null)));
+
+        using var ingestion = CreateIngestion(streamClient, pollingClient, source);
+
+        Assert.That(ingestion.CaptureDiagnostics().PollingInterval, Is.Null);
+
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+
+        var diag = ingestion.CaptureDiagnostics();
+        Assert.Multiple(() =>
+        {
+            Assert.That(diag.Transport, Is.EqualTo(YouTubeChatTransport.RestPolling));
+            Assert.That(diag.PollingInterval, Is.EqualTo(TimeSpan.FromSeconds(12)));
+        });
+    }
+
+    [Test]
     public async Task Direct_Broadcast_Switch_With_Connected_YouTube_Bot_Delivers_Start_Notification_Without_Leaking_Stop_To_Next_Chat()
     {
         var selectionStore = new InMemoryYouTubeBroadcastSelectionStore();

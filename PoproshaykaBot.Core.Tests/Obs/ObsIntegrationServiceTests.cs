@@ -474,9 +474,28 @@ public sealed class ObsIntegrationServiceTests
         Assert.That(_service.LastEventAt, Is.EqualTo(eventTime));
     }
 
+    [Test]
+    public async Task TryRefreshBrowserSourceAsyncRefreshesWhenConnectedAndReturnsFalseWhenDisconnectedOrFailingAsync()
+    {
+        var disconnectedResult = await _service.TryRefreshBrowserSourceAsync("Chat Overlay", CancellationToken.None);
+        Assert.That(disconnectedResult, Is.False);
+        Assert.That(_client.ConnectCount, Is.Zero);
+
+        await _service.ConnectAsync(new() { Enabled = true }, CancellationToken.None);
+        var connectedResult = await _service.TryRefreshBrowserSourceAsync("Chat Overlay", CancellationToken.None);
+        Assert.That(connectedResult, Is.True);
+        Assert.That(_client.Requests.Count(r => r.RequestType == "PressInputPropertiesButton"), Is.EqualTo(1));
+
+        _client.FailNextRequest = new InvalidOperationException("raw obs protocol error");
+        var failedResult = await _service.TryRefreshBrowserSourceAsync("Chat Overlay", CancellationToken.None);
+        Assert.That(failedResult, Is.False);
+    }
+
     private sealed class FakeObsWebSocketClient : IObsWebSocketClient
     {
         private readonly Dictionary<string, Queue<JsonElement?>> _responses = new(StringComparer.Ordinal);
+
+        public Exception? FailNextRequest { get; set; }
 
         public event EventHandler<ObsWebSocketEventArgs>? EventReceived
         {
@@ -515,6 +534,12 @@ public sealed class ObsIntegrationServiceTests
         public Task<JsonElement?> SendRequestAsync(string requestType, object? requestData, CancellationToken cancellationToken)
         {
             Requests.Add(new(requestType, requestData is null ? null : JsonSerializer.SerializeToElement(requestData)));
+
+            if (FailNextRequest is { } failure)
+            {
+                FailNextRequest = null;
+                return Task.FromException<JsonElement?>(failure);
+            }
 
             if (_responses.TryGetValue(requestType, out var queue) && queue.Count > 0)
             {

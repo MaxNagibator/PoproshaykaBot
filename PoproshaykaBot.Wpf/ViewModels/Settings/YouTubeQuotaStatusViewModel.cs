@@ -202,7 +202,7 @@ public sealed partial class YouTubeQuotaStatusViewModel : ObservableObject, IDis
             return "данные недоступны";
         }
 
-        return status.Transport switch
+        var text = status.Transport switch
         {
             YouTubeChatTransport.InnerTube => "InnerTube (без расхода квоты)",
             YouTubeChatTransport.GrpcStream => $"YouTube Data API (gRPC, ~{YouTubeQuotaCosts.ChatReadUnits} ед./запрос)",
@@ -217,6 +217,14 @@ public sealed partial class YouTubeQuotaStatusViewModel : ObservableObject, IDis
                 _ => "не подключён",
             },
         };
+
+        if (status.Transport != YouTubeChatTransport.None
+            && FormatPollingInterval(status.PollingInterval) is { } pollingText)
+        {
+            return $"{text} – {pollingText}";
+        }
+
+        return text;
     }
 
     internal static string FormatMonitoringTransport(YouTubeMonitoringStatus? status)
@@ -231,7 +239,7 @@ public sealed partial class YouTubeQuotaStatusViewModel : ObservableObject, IDis
             return "не запущен (YouTube отключён)";
         }
 
-        return status.Transport switch
+        var text = status.Transport switch
         {
             YouTubeMonitoringTransport.InnerTubeDiscovery => "InnerTube (0 ед. квоты)",
             YouTubeMonitoringTransport.HybridInnerTubeAndDataApi => $"InnerTube (0 ед.) + Data API для метаданных ({YouTubeQuotaCosts.MonitoringPollUnits} ед./мин)",
@@ -246,6 +254,25 @@ public sealed partial class YouTubeQuotaStatusViewModel : ObservableObject, IDis
                 _ => "не запущен",
             },
         };
+
+        if (status.Transport != YouTubeMonitoringTransport.None
+            && FormatPollingInterval(status.PollingInterval) is { } pollingText)
+        {
+            return $"{text} – {pollingText}";
+        }
+
+        return text;
+    }
+
+    internal static string? FormatPollingInterval(TimeSpan? pollingInterval)
+    {
+        if (pollingInterval is not { TotalSeconds: > 0 } interval)
+        {
+            return null;
+        }
+
+        var seconds = Math.Max(1, (int)Math.Round(interval.TotalSeconds));
+        return $"Опрос каждые ~{seconds} с";
     }
 
     private static IReadOnlyList<YouTubeQuotaCategoryItem> BuildCategoryItems(

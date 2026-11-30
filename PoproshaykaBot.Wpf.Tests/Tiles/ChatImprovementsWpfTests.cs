@@ -255,6 +255,24 @@ internal sealed class ChatImprovementsWpfTests
     }
 
     [Test]
+    public void EmbeddedPlatformChatLoginDialogViewModel_ExposesTopHint_AndHidesOnError()
+    {
+        var vm = new ViewModels.Dialogs.EmbeddedPlatformChatLoginDialogViewModel(
+            new StubShellLauncher(),
+            NullLogger<ViewModels.Dialogs.EmbeddedPlatformChatLoginDialogViewModel>.Instance);
+        vm.Configure(new(PlatformWebChatDescriptors.Twitch, "acc1", "TestAccount"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(vm.HasTopHint, Is.True);
+            Assert.That(vm.TopHint, Is.EqualTo("Войдите в существующий аккаунт (не создавайте новый)"));
+        });
+
+        vm.ShowRuntimeMissing();
+        Assert.That(vm.HasTopHint, Is.False);
+    }
+
+    [Test]
     public async Task MultiplatformChatTile_PreservesTopDividerAtCap_ScopesModeration_AndLoadsPastBroadcastEvents()
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);

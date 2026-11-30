@@ -168,6 +168,10 @@ public sealed partial class ObsChatSettingsSectionViewModel : ObservableValidato
     [ObservableProperty]
     private string _firstTimeUserMessageAnimation = Defaults.FirstTimeUserMessageAnimation;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCacheRefreshHint))]
+    private string _cacheRefreshHint = string.Empty;
+
     public ObsChatSettingsSectionViewModel(ObsChatStore store, SettingsManager settings, IDialogService dialogService, IShellLauncher shellLauncher)
     {
         _store = store;
@@ -205,6 +209,18 @@ public sealed partial class ObsChatSettingsSectionViewModel : ObservableValidato
     public IReadOnlyList<AnimationOption> ExitAnimationOptions { get; }
 
     public bool IsFlowTheme => string.Equals(OverlayTheme, ObsOverlayTheme.Flow, StringComparison.Ordinal);
+
+    public bool HasCacheRefreshHint => !string.IsNullOrEmpty(CacheRefreshHint);
+
+    public void SetCacheRefreshHint(string hint)
+    {
+        CacheRefreshHint = hint ?? string.Empty;
+    }
+
+    public void ClearCacheRefreshHint()
+    {
+        CacheRefreshHint = string.Empty;
+    }
 
     public void LoadFrom(ObsChatSettings settings)
     {

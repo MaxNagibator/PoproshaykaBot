@@ -1865,6 +1865,24 @@ public class YouTubeStreamMonitorTests
         _settingsStore.Mutate(s => s.Enabled = false);
         await botMonitor.RefreshLiveSnapshotAsync();
         Assert.That(botMonitor.CaptureDiagnostics().Transport, Is.EqualTo(YouTubeMonitoringTransport.None));
+        Assert.That(botMonitor.CaptureDiagnostics().PollingInterval, Is.Null);
+    }
+
+    [Test]
+    public async Task CaptureDiagnostics_Reports_PollingInterval_After_Poll_And_Null_Before_First_Poll()
+    {
+        Assert.That(_monitor.CaptureDiagnostics().PollingInterval, Is.Null);
+
+        _broadcastClient.ListActiveBroadcastsAsync(Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<YouTubeBroadcastSummary>());
+        await _monitor.RefreshLiveSnapshotAsync();
+        Assert.That(_monitor.CaptureDiagnostics().PollingInterval, Is.EqualTo(TimeSpan.FromSeconds(90)));
+
+        _broadcastClient.ListActiveBroadcastsAsync(Arg.Any<CancellationToken>())
+            .Returns([BuildBroadcast("vid-poll", "chat-poll", "Live")]);
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(2);
+        await _monitor.RefreshLiveSnapshotAsync();
+        Assert.That(_monitor.CaptureDiagnostics().PollingInterval, Is.EqualTo(TimeSpan.FromSeconds(60)));
     }
 
     private YouTubeBroadcastSummary BuildBroadcast(string videoId, string liveChatId, string title)

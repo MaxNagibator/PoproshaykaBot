@@ -27,7 +27,12 @@ public sealed partial class EmbeddedPlatformChatLoginDialogViewModel(
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ConfirmCommand))]
+    [NotifyPropertyChangedFor(nameof(HasTopHint))]
     private bool _hasError;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTopHint))]
+    private string _topHint = "Войдите в существующий аккаунт (не создавайте новый)";
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ConfirmCommand))]
@@ -47,6 +52,8 @@ public sealed partial class EmbeddedPlatformChatLoginDialogViewModel(
 
     [ObservableProperty]
     private string _errorDescription = string.Empty;
+
+    public bool HasTopHint => !HasError && !string.IsNullOrEmpty(TopHint);
 
     public ILogger Logger { get; } = logger;
 

@@ -467,6 +467,156 @@ public class DiagnosticsCardTests
         Assert.That(keys.IndexOf("Следующее автосохранение"), Is.LessThan(keys.IndexOf("Следующая рассылка")));
     }
 
+    [Test]
+    public void Карточка_чата_показывает_интервал_опроса_YouTube_и_скрывает_его_до_первого_опроса()
+    {
+        var withPolling = DiagnosticsSnapshots.Full() with
+        {
+            YouTubeChat = new(
+                ConnectionState.Connected,
+                YouTubeChatTransport.InnerTube,
+                ChatReadIssue.None,
+                "YTChannel",
+                "chat-1",
+                DiagnosticsSnapshots.CapturedAt.AddMinutes(-5),
+                DiagnosticsSnapshots.CapturedAt.AddSeconds(-4),
+                DiagnosticsSnapshots.CapturedAt.AddSeconds(-4),
+                10,
+                0,
+                0,
+                TimeSpan.FromSeconds(7)),
+            YouTubeMonitoring = new(
+                true,
+                StreamStatus.Online,
+                YouTubeMonitorIssue.None,
+                "UC1",
+                "vid-1",
+                "chat-1",
+                1,
+                DiagnosticsSnapshots.CapturedAt.AddSeconds(-20),
+                0,
+                YouTubeMonitoringTransport.InnerTubeDiscovery,
+                TimeSpan.FromSeconds(60)),
+        };
+
+        var cardWithPolling = Activate(publisher => new ChatDiagnosticsCardViewModel(publisher), withPolling);
+        var chatRow = cardWithPolling.Rows.Single(static row => row.Key == "Транспорт чата YouTube");
+        var monitorRow = cardWithPolling.Rows.Single(static row => row.Key == "Мониторинг YouTube");
+
+        var withoutPolling = withPolling with
+        {
+            YouTubeChat = withPolling.YouTubeChat! with { PollingInterval = null },
+            YouTubeMonitoring = withPolling.YouTubeMonitoring! with { PollingInterval = null },
+        };
+        var cardWithoutPolling = Activate(publisher => new ChatDiagnosticsCardViewModel(publisher), withoutPolling);
+        var chatRowNoPoll = cardWithoutPolling.Rows.Single(static row => row.Key == "Транспорт чата YouTube");
+        var monitorRowNoPoll = cardWithoutPolling.Rows.Single(static row => row.Key == "Мониторинг YouTube");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(chatRow.Value, Does.Contain("опрос каждые ~7 с").IgnoreCase);
+            Assert.That(chatRow.Hint, Does.Contain("Опрос каждые ~7 с"));
+            Assert.That(monitorRow.Value, Does.Contain("опрос каждые ~60 с").IgnoreCase);
+            Assert.That(monitorRow.Hint, Does.Contain("Опрос каждые ~60 с"));
+            Assert.That(chatRowNoPoll.Value, Does.Not.Contain("опрос каждые").IgnoreCase);
+            Assert.That(monitorRowNoPoll.Value, Does.Not.Contain("опрос каждые").IgnoreCase);
+        }
+    }
+
+    [Test]
+    public async Task Индикатор_мониторинга_YouTube_показывает_интервал_опроса_в_ToolTip_без_таймера()
+    {
+        var bus = new PoproshaykaBot.Core.Infrastructure.Events.InMemoryEventBus(NullLogger<PoproshaykaBot.Core.Infrastructure.Events.InMemoryEventBus>.Instance);
+        var ytMonitor = new StubYouTubeMonitorDiagnostics(new(
+            true,
+            PoproshaykaBot.Core.Streaming.StreamStatus.Online,
+            YouTubeMonitorIssue.None,
+            "UC1",
+            "vid-1",
+            "chat-1",
+            1,
+            DateTimeOffset.UtcNow,
+            0,
+            YouTubeMonitoringTransport.InnerTubeDiscovery,
+            TimeSpan.FromSeconds(60)));
+        var ytChat = new StubYouTubeChatDiagnostics(new(
+            ConnectionState.Connected,
+            YouTubeChatTransport.InnerTube,
+            ChatReadIssue.None,
+            "YT",
+            "chat-1",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            1,
+            0,
+            0,
+            TimeSpan.FromSeconds(5)));
+
+        var registry = new StubPlatformRegistry(new StubYouTubePlatform());
+
+        using var vm = new PoproshaykaBot.Wpf.ViewModels.StreamMonitoringViewModel(
+            bus,
+            registry,
+            ytMonitor,
+            ytChat);
+
+        await bus.PublishAsync(new PoproshaykaBot.Core.Infrastructure.Events.Streaming.StreamMonitoringStatusChanged(
+            PoproshaykaBot.Core.Platforms.StreamingPlatform.YouTube,
+            PoproshaykaBot.Core.Platforms.Auth.PlatformAuthRole.Broadcaster,
+            PoproshaykaBot.Core.Streaming.StreamMonitoringStatus.Connected,
+            null));
+
+        var ytGroup = vm.Groups.Single(static g => g.Platform == PoproshaykaBot.Core.Platforms.StreamingPlatform.YouTube);
+        Assert.That(ytGroup.Broadcaster.Tooltip, Does.Contain("Опрос каждые ~60 с").And.Contains("опрос каждые ~5 с"));
+    }
+
+    private sealed class StubYouTubeMonitorDiagnostics(YouTubeMonitoringStatus status) : IYouTubeMonitorDiagnostics
+    {
+        public YouTubeMonitoringStatus CaptureDiagnostics() => status;
+    }
+
+    private sealed class StubYouTubeChatDiagnostics(YouTubeChatStatus status) : IYouTubeChatDiagnostics
+    {
+        public YouTubeChatStatus CaptureDiagnostics() => status;
+    }
+
+    private sealed class StubPlatformRegistry(params PoproshaykaBot.Core.Platforms.IChatPlatform[] platforms)
+        : PoproshaykaBot.Core.Platforms.IChatPlatformRegistry
+    {
+        public IReadOnlyList<PoproshaykaBot.Core.Platforms.IChatPlatform> All => platforms;
+
+        public PoproshaykaBot.Core.Platforms.IChatPlatform? Find(PoproshaykaBot.Core.Platforms.StreamingPlatform platform) =>
+            platforms.FirstOrDefault(p => p.Id == platform);
+
+        public bool TryGet(
+            PoproshaykaBot.Core.Platforms.StreamingPlatform platform,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out PoproshaykaBot.Core.Platforms.IChatPlatform? chatPlatform)
+        {
+            chatPlatform = Find(platform);
+            return chatPlatform is not null;
+        }
+
+        public PoproshaykaBot.Core.Platforms.IChatPlatform GetRequired(PoproshaykaBot.Core.Platforms.StreamingPlatform platform) =>
+            Find(platform) ?? throw new InvalidOperationException();
+
+        public IReadOnlyList<PoproshaykaBot.Core.Platforms.IChatPlatform> GetEnabled() => platforms;
+
+        public IReadOnlyList<PoproshaykaBot.Core.Platforms.IChatPlatform> GetConnected() => [];
+    }
+
+    private sealed class StubYouTubePlatform : PoproshaykaBot.Core.Platforms.IChatPlatform
+    {
+        public PoproshaykaBot.Core.Platforms.StreamingPlatform Id => PoproshaykaBot.Core.Platforms.StreamingPlatform.YouTube;
+        public string DisplayName => "YouTube";
+        public PoproshaykaBot.Core.Platforms.PlatformCapabilities Capabilities => PoproshaykaBot.Core.Platforms.PlatformCapabilities.None;
+        public bool IsEnabled => true;
+        public bool IsConnected => false;
+        public bool UsesSingleMonitoringRole => true;
+        public IStreamStatus StreamStatus => null!;
+        public PoproshaykaBot.Core.Chat.IPlatformMessenger Messenger => null!;
+    }
+
     private static DiagnosticsSnapshot Bus(int types)
     {
         var byType = Enumerable.Range(0, types)

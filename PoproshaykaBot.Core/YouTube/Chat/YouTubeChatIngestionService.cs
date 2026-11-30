@@ -94,6 +94,7 @@ internal sealed class YouTubeChatIngestionService(
     private long _receivedMessages;
     private int _gapCount;
     private int _reconnectAttempt;
+    private TimeSpan? _pollingInterval;
 
     private int _consecutiveRapidCloses;
     private int _consecutiveTransientFailures;
@@ -201,6 +202,7 @@ internal sealed class YouTubeChatIngestionService(
             _transport = YouTubeChatTransport.None;
             _issue = ChatReadIssue.None;
             _connectedSince = null;
+            _pollingInterval = null;
             _loggedChatDisabledVideoId = null;
         }
 
@@ -249,7 +251,8 @@ internal sealed class YouTubeChatIngestionService(
                 _lastMessageAt,
                 _receivedMessages,
                 _gapCount,
-                _reconnectAttempt);
+                _reconnectAttempt,
+                _transport == YouTubeChatTransport.None ? null : _pollingInterval);
         }
     }
 
@@ -699,6 +702,7 @@ internal sealed class YouTubeChatIngestionService(
             _transport = mappedTransport;
             _issue = ChatReadIssue.None;
             _connectedSince ??= openedAt;
+            _pollingInterval = null;
         }
 
         var maxBatches = selectedTransport == YouTubeChatTransportKind.OfficialGrpc
@@ -742,6 +746,7 @@ internal sealed class YouTubeChatIngestionService(
             {
                 _consecutiveTransientFailures = 0;
                 _reconnectAttempt = 0;
+                _pollingInterval = batch.PollingInterval > TimeSpan.Zero ? batch.PollingInterval : null;
             }
 
             var batchOutcome = await ProcessBatchAsync(broadcast, cursor, batch, channelLabel, origin, loopCt).ConfigureAwait(false);
@@ -1426,6 +1431,7 @@ internal sealed class YouTubeChatIngestionService(
             _state = ConnectionState.Disconnected;
             _transport = YouTubeChatTransport.None;
             _connectedSince = null;
+            _pollingInterval = null;
         }
     }
 
