@@ -104,7 +104,14 @@ jobs:
         with:
           dotnet-version: '10.0.x'
           cache: true
-          cache-dependency-path: "**/packages.lock.json"
+          cache-dependency-path: |
+            **/packages.lock.json
+            **/*.csproj
+            packages/**/*.nupkg
+
+      - name: Verify lock files
+        working-directory: .
+        run: dotnet restore PoproshaykaBot.sln --locked-mode
 
       - name: Publish framework-dependent
         run: >
@@ -117,6 +124,11 @@ jobs:
           -p:UpdatableBuild=true
           -p:Version=${{ needs.prepare.outputs.version }}
           --no-self-contained
+
+      - name: Clean intermediate outputs before portable publish
+        working-directory: .
+        shell: pwsh
+        run: Remove-Item -Recurse -Force PoproshaykaBot.Core/obj, PoproshaykaBot.Wpf/obj -ErrorAction SilentlyContinue
 
       - name: Publish portable
         run: >

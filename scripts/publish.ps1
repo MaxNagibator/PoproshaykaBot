@@ -65,9 +65,39 @@ Write-Output "Выходная папка: $OutputDir"
 
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 
-$publishRoot = Join-Path $projectDir 'publish'
+$slot = $env:POPROSHAYKA_BUILD_SLOT
+$publishRoot = if (-not [string]::IsNullOrWhiteSpace($slot)) {
+    Join-Path $projectDir "publish-$slot"
+}
+else {
+    Join-Path $projectDir 'publish'
+}
 if (Test-Path -LiteralPath $publishRoot) {
     Remove-Item -LiteralPath $publishRoot -Recurse -Force
+}
+
+function Clear-IntermediateOutputs {
+    $currentSlot = $env:POPROSHAYKA_BUILD_SLOT
+    foreach ($projectName in @('PoproshaykaBot.Core', 'PoproshaykaBot.Wpf')) {
+        $objRoot = Join-Path $repoRoot $projectName 'obj'
+        if (-not (Test-Path -LiteralPath $objRoot)) {
+            continue
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($currentSlot)) {
+            $slotObjDir = Join-Path $objRoot $currentSlot
+            if (Test-Path -LiteralPath $slotObjDir) {
+                Remove-Item -LiteralPath $slotObjDir -Recurse -Force
+            }
+        }
+        else {
+            Get-ChildItem -LiteralPath $objRoot -File | Remove-Item -Force
+            $releaseDir = Join-Path $objRoot 'Release'
+            if (Test-Path -LiteralPath $releaseDir) {
+                Remove-Item -LiteralPath $releaseDir -Recurse -Force
+            }
+        }
+    }
 }
 
 function Invoke-DotnetPublish {
@@ -75,6 +105,8 @@ function Invoke-DotnetPublish {
         [string]$Arch,
         [string]$Variant
     )
+
+    Clear-IntermediateOutputs
 
     $variantDir = Join-Path $publishRoot $Variant
     $publishArgs = @(
@@ -166,16 +198,19 @@ function Write-ReleaseMetadata {
     Write-Output "  -> RUNTIME-$Arch.txt"
 }
 
-foreach ($a in $Arch) {
-    foreach ($v in $Variant) {
-        Invoke-DotnetPublish -Arch $a -Variant $v
+try {
+    foreach ($a in $Arch) {
+        foreach ($v in $Variant) {
+            Invoke-DotnetPublish -Arch $a -Variant $v
+        }
+
+        Write-ReleaseMetadata -Arch $a
     }
-
-    Write-ReleaseMetadata -Arch $a
 }
-
-if (Test-Path -LiteralPath $publishRoot) {
-    Remove-Item -LiteralPath $publishRoot -Recurse -Force
+finally {
+    if (Test-Path -LiteralPath $publishRoot) {
+        Remove-Item -LiteralPath $publishRoot -Recurse -Force
+    }
 }
 
 Write-Output ""
