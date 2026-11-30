@@ -134,6 +134,19 @@
             </p>
 
             <details open>
+                <summary>Тема</summary>
+                <div class="demo-config-section">
+                    <div class="demo-field">
+                        <label class="demo-field-label" for="cfg-overlayTheme">Тема оверлея</label>
+                        <select id="cfg-overlayTheme">
+                            <option value="classic">Классический</option>
+                            <option value="flow">Обтекаемый (Flow)</option>
+                        </select>
+                    </div>
+                </div>
+            </details>
+
+            <details open>
                 <summary>Цвета</summary>
                 <div class="demo-config-section"
                      id="config-colors"></div>
@@ -211,6 +224,14 @@
                                for="cfg-showTimestamp">Показывать время</label>
                     </div>
                     <div class="demo-field">
+                        <label class="demo-field-label" for="cfg-platformBadgeMode">Значок площадки</label>
+                        <select id="cfg-platformBadgeMode">
+                            <option value="auto">Авто (при мультистриме)</option>
+                            <option value="always">Всегда показывать</option>
+                            <option value="hidden">Скрыть</option>
+                        </select>
+                    </div>
+                    <div class="demo-field">
                         <label class="demo-field-label" for="cfg-emoteSizePixels">Размер эмоутов</label>
                         <input id="cfg-emoteSizePixels"
                                type="range">
@@ -245,6 +266,44 @@
                         <span class="demo-field-value"
                               data-suffix="px"
                               id="cfg-userAvatarSizePixels-value"></span>
+                    </div>
+                </div>
+            </details>
+
+            <details>
+                <summary>Картинки в сообщениях</summary>
+                <div class="demo-config-section">
+                    <div class="demo-field demo-field-checkbox">
+                        <input id="cfg-showMessageImages"
+                               type="checkbox">
+                        <label class="demo-field-label"
+                               for="cfg-showMessageImages">Показывать картинку по ссылке</label>
+                    </div>
+                    <div class="demo-field">
+                        <label class="demo-field-label" for="cfg-messageImageRoles">Чьи ссылки показывать</label>
+                        <select id="cfg-messageImageRoles"
+                                multiple
+                                size="5">
+                            <option value="Broadcaster">Стример</option>
+                            <option value="Moderator">Модераторы</option>
+                            <option value="Vip">VIP</option>
+                            <option value="Subscriber">Подписчики</option>
+                            <option value="Everyone">Все зрители</option>
+                        </select>
+                    </div>
+                    <div class="demo-field demo-field-text">
+                        <label class="demo-field-label" for="cfg-messageImageAllowedHosts">Разрешённые хосты</label>
+                        <textarea id="cfg-messageImageAllowedHosts"
+                                  rows="5"
+                                  spellcheck="false"></textarea>
+                    </div>
+                    <div class="demo-field">
+                        <label class="demo-field-label" for="cfg-messageImageMaxHeightPixels">Высота картинки</label>
+                        <input id="cfg-messageImageMaxHeightPixels"
+                               type="range">
+                        <span class="demo-field-value"
+                              data-suffix="px"
+                              id="cfg-messageImageMaxHeightPixels-value"></span>
                     </div>
                 </div>
             </details>

@@ -1,0 +1,551 @@
+﻿<UserControl x:Class="PoproshaykaBot.Wpf.Views.Settings.ObsChatSettingsSectionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:keepshell="https://schemas.keepshell.dev/wpf"
+             xmlns:vm="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Settings"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance vm:ObsChatSettingsSectionViewModel}"
+             d:DesignWidth="720">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/PoproshaykaBot.Wpf;component/Views/Settings/SettingsResources.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <Style x:Key="RowCombo"
+                   TargetType="ComboBox"
+                   BasedOn="{StaticResource ComboBox.Form}">
+                <Setter Property="Width"
+                        Value="{DynamicResource Setting.ShortFieldWidth}" />
+                <Setter Property="HorizontalAlignment"
+                        Value="Left" />
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <StackPanel>
+
+        <keepshell:SettingRowPanel Margin="0,0,0,8">
+            <TextBlock Text="Тема оверлея"
+                       Style="{StaticResource Form.Label}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,12,0" />
+            <ComboBox Style="{StaticResource RowCombo}"
+                      ItemsSource="{Binding OverlayThemeOptions}"
+                      DisplayMemberPath="DisplayName"
+                      SelectedValuePath="Value"
+                      AutomationProperties.Name="Тема оверлея"
+                      SelectedValue="{Binding OverlayTheme, Mode=TwoWay}" />
+        </keepshell:SettingRowPanel>
+
+        <TextBlock Text="В теме «Обтекаемый (Flow)» силуэт сообщения, отступы, скругление и вид анимаций задаются обтекаемым макетом и рангом зрителя – цвета, шрифт, аватары, рамки ролей и длительность анимаций продолжают действовать."
+                   Style="{StaticResource Setting.BlockHint}" />
+
+        <TextBlock Text="Цвета"
+                   Style="{StaticResource Setting.GroupHeading}"
+                   Margin="0,6,0,10" />
+
+        <keepshell:SettingRowPanel Margin="0,0,0,8">
+            <TextBlock Text="Фон"
+                       Style="{StaticResource Form.Label}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,12,0" />
+            <Border Width="280"
+                    Height="28"
+                    CornerRadius="{DynamicResource Radius.M}"
+                    BorderBrush="{DynamicResource Border.Default}"
+                    BorderThickness="1"
+                    Background="{Binding BackgroundColor, Converter={StaticResource DrawingColorToBrush}}"
+                    Margin="0,0,12,0" />
+            <Button Content="Изменить"
+                    Style="{StaticResource Button.Secondary}"
+                    Command="{Binding PickColorCommand}"
+                    CommandParameter="Background" />
+            <Button Content="Сброс"
+                    Style="{StaticResource Button.Ghost}"
+                    Command="{Binding ResetColorCommand}"
+                    CommandParameter="Background"
+                    Margin="8,0,0,0" />
+        </keepshell:SettingRowPanel>
+
+        <keepshell:SettingRowPanel Margin="0,0,0,8">
+            <TextBlock Text="Текст"
+                       Style="{StaticResource Form.Label}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,12,0" />
+            <Border Width="280"
+                    Height="28"
+                    CornerRadius="{DynamicResource Radius.M}"
+                    BorderBrush="{DynamicResource Border.Default}"
+                    BorderThickness="1"
+                    Background="{Binding TextColor, Converter={StaticResource DrawingColorToBrush}}"
+                    Margin="0,0,12,0" />
+            <Button Content="Изменить"
+                    Style="{StaticResource Button.Secondary}"
+                    Command="{Binding PickColorCommand}"
+                    CommandParameter="Text" />
+            <Button Content="Сброс"
+                    Style="{StaticResource Button.Ghost}"
+                    Command="{Binding ResetColorCommand}"
+                    CommandParameter="Text"
+                    Margin="8,0,0,0" />
+        </keepshell:SettingRowPanel>
+
+        <keepshell:SettingRowPanel Margin="0,0,0,8">
+            <TextBlock Text="Имя пользователя"
+                       Style="{StaticResource Form.Label}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,12,0" />
+            <Border Width="280"
+                    Height="28"
+                    CornerRadius="{DynamicResource Radius.M}"
+                    BorderBrush="{DynamicResource Border.Default}"
+                    BorderThickness="1"
+                    Background="{Binding UsernameColor, Converter={StaticResource DrawingColorToBrush}}"
+                    Margin="0,0,12,0" />
+            <Button Content="Изменить"
+                    Style="{StaticResource Button.Secondary}"
+                    Command="{Binding PickColorCommand}"
+                    CommandParameter="Username" />
+            <Button Content="Сброс"
+                    Style="{StaticResource Button.Ghost}"
+                    Command="{Binding ResetColorCommand}"
+                    CommandParameter="Username"
+                    Margin="8,0,0,0" />
+        </keepshell:SettingRowPanel>
+
+        <keepshell:SettingRowPanel Margin="0,0,0,8">
+            <TextBlock Text="Системные сообщения"
+                       Style="{StaticResource Form.Label}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,12,0" />
+            <Border Width="280"
+                    Height="28"
+                    CornerRadius="{DynamicResource Radius.M}"
+                    BorderBrush="{DynamicResource Border.Default}"
+                    BorderThickness="1"
+                    Background="{Binding SystemMessageColor, Converter={StaticResource DrawingColorToBrush}}"
+                    Margin="0,0,12,0" />
+            <Button Content="Изменить"
+                    Style="{StaticResource Button.Secondary}"
+                    Command="{Binding PickColorCommand}"
+                    CommandParameter="System" />
+            <Button Content="Сброс"
+                    Style="{StaticResource Button.Ghost}"
+                    Command="{Binding ResetColorCommand}"
+                    CommandParameter="System"
+                    Margin="8,0,0,0" />
+        </keepshell:SettingRowPanel>
+
+        <keepshell:SettingRowPanel Margin="0,0,0,8">
+            <TextBlock Text="Время"
+                       Style="{StaticResource Form.Label}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,12,0" />
+            <Border Width="280"
+                    Height="28"
+                    CornerRadius="{DynamicResource Radius.M}"
+                    BorderBrush="{DynamicResource Border.Default}"
+                    BorderThickness="1"
+                    Background="{Binding TimestampColor, Converter={StaticResource DrawingColorToBrush}}"
+                    Margin="0,0,12,0" />
+            <Button Content="Изменить"
+                    Style="{StaticResource Button.Secondary}"
+                    Command="{Binding PickColorCommand}"
+                    CommandParameter="Timestamp" />
+            <Button Content="Сброс"
+                    Style="{StaticResource Button.Ghost}"
+                    Command="{Binding ResetColorCommand}"
+                    CommandParameter="Timestamp"
+                    Margin="8,0,0,0" />
+        </keepshell:SettingRowPanel>
+
+        <TextBlock Text="Шрифт"
+                   Style="{StaticResource Setting.GroupHeading}" />
+
+        <keepshell:SettingRowPanel Margin="0,0,0,8">
+            <TextBlock Text="Семейство шрифтов"
+                       Style="{StaticResource Form.Label}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,12,0" />
+            <TextBox Style="{StaticResource TextBox.Form}"
+                     Width="460"
+                     keepshell:PlaceholderBehavior.Placeholder="Например: Inter, Arial, sans-serif"
+                     AutomationProperties.Name="Семейство шрифтов"
+                     Text="{Binding FontFamily, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        </keepshell:SettingRowPanel>
+
+        <keepshell:UniformRowPanel>
+            <keepshell:NumericSettingField Margin="0,0,12,8"
+                                           Label="Размер шрифта"
+                                           Value="{Binding FontSize, Mode=TwoWay}"
+                                           IncreaseCommand="{Binding IncreaseFontSizeCommand}"
+                                           DecreaseCommand="{Binding DecreaseFontSizeCommand}"
+                                           IncreaseAutomationName="Увеличить размер шрифта"
+                                           DecreaseAutomationName="Уменьшить размер шрифта" />
+
+            <CheckBox Style="{StaticResource CheckBox.Default}"
+                      Content="Жирный шрифт"
+                      IsChecked="{Binding FontBold, Mode=TwoWay}"
+                      VerticalAlignment="Center"
+                      Margin="0,0,12,8" />
+        </keepshell:UniformRowPanel>
+
+        <keepshell:UniformRowPanel>
+            <StackPanel Margin="0,0,12,8">
+                <TextBlock Text="Геометрия"
+                           Style="{StaticResource Setting.GroupHeading}" />
+
+                <keepshell:NumericSettingField Label="Внутренний отступ"
+                                               Value="{Binding Padding, Mode=TwoWay}"
+                                               IncreaseCommand="{Binding IncreasePaddingCommand}"
+                                               DecreaseCommand="{Binding DecreasePaddingCommand}"
+                                               IncreaseAutomationName="Увеличить внутренний отступ"
+                                               DecreaseAutomationName="Уменьшить внутренний отступ"
+                                               Margin="0,0,0,8" />
+
+                <keepshell:NumericSettingField Label="Внешний отступ"
+                                               Value="{Binding Margin, Mode=TwoWay}"
+                                               IncreaseCommand="{Binding IncreaseMarginCommand}"
+                                               DecreaseCommand="{Binding DecreaseMarginCommand}"
+                                               IncreaseAutomationName="Увеличить внешний отступ"
+                                               DecreaseAutomationName="Уменьшить внешний отступ"
+                                               Margin="0,0,0,8" />
+
+                <keepshell:NumericSettingField Label="Скругление углов"
+                                               Value="{Binding BorderRadius, Mode=TwoWay}"
+                                               IncreaseCommand="{Binding IncreaseBorderRadiusCommand}"
+                                               DecreaseCommand="{Binding DecreaseBorderRadiusCommand}"
+                                               IncreaseAutomationName="Увеличить скругление углов"
+                                               DecreaseAutomationName="Уменьшить скругление углов" />
+            </StackPanel>
+
+            <StackPanel Margin="0,0,12,8">
+                <TextBlock Text="Сообщения"
+                           Style="{StaticResource Setting.GroupHeading}" />
+
+                <keepshell:NumericSettingField Label="Максимум сообщений"
+                                               Value="{Binding MaxMessages, Mode=TwoWay}"
+                                               IncreaseCommand="{Binding IncreaseMaxMessagesCommand}"
+                                               DecreaseCommand="{Binding DecreaseMaxMessagesCommand}"
+                                               IncreaseAutomationName="Увеличить максимум сообщений"
+                                               DecreaseAutomationName="Уменьшить максимум сообщений"
+                                               Margin="0,0,0,8" />
+
+                <keepshell:NumericSettingField Label="Размер эмодзи, px"
+                                               Value="{Binding EmoteSizePixels, Mode=TwoWay}"
+                                               IncreaseCommand="{Binding IncreaseEmoteSizeCommand}"
+                                               DecreaseCommand="{Binding DecreaseEmoteSizeCommand}"
+                                               IncreaseAutomationName="Увеличить размер эмодзи"
+                                               DecreaseAutomationName="Уменьшить размер эмодзи"
+                                               Margin="0,0,0,8" />
+
+                <keepshell:NumericSettingField Label="Размер значков, px"
+                                               Value="{Binding BadgeSizePixels, Mode=TwoWay}"
+                                               IncreaseCommand="{Binding IncreaseBadgeSizeCommand}"
+                                               DecreaseCommand="{Binding DecreaseBadgeSizeCommand}"
+                                               IncreaseAutomationName="Увеличить размер значков"
+                                               DecreaseAutomationName="Уменьшить размер значков"
+                                               Margin="0,0,0,8" />
+
+                <CheckBox Style="{StaticResource CheckBox.Default}"
+                          Content="Показывать время"
+                          IsChecked="{Binding ShowTimestamp, Mode=TwoWay}"
+                          Margin="0,0,0,8" />
+
+                <TextBlock Text="Значок площадки"
+                           Style="{StaticResource Form.Label}"
+                           Margin="0,4,0,4" />
+
+                <ComboBox Style="{StaticResource ComboBox.Form}"
+                          ItemsSource="{Binding PlatformBadgeModeOptions}"
+                          DisplayMemberPath="Label"
+                          SelectedValuePath="Value"
+                          AutomationProperties.Name="Значок площадки"
+                          SelectedValue="{Binding PlatformBadgeMode, Mode=TwoWay}" />
+            </StackPanel>
+        </keepshell:UniformRowPanel>
+
+        <DockPanel>
+            <Button DockPanel.Dock="Right"
+                    Content="Открыть демо анимаций"
+                    Style="{StaticResource Button.Secondary}"
+                    VerticalAlignment="Bottom"
+                    Command="{Binding OpenAnimationsDemoCommand}"
+                    Margin="12,0,0,6" />
+            <TextBlock Text="Анимация"
+                       Style="{StaticResource Setting.GroupHeading}" />
+        </DockPanel>
+
+        <CheckBox Style="{StaticResource CheckBox.Default}"
+                  Content="Анимировать появление сообщений"
+                  IsChecked="{Binding EnableAnimations, Mode=TwoWay}"
+                  Margin="0,0,0,8" />
+
+        <StackPanel Style="{StaticResource Setting.DependentBlock}"
+                    IsEnabled="{Binding EnableAnimations}">
+            <keepshell:NumericSettingField Label="Длительность появления, мс"
+                                           Value="{Binding AnimationDuration, Mode=TwoWay}"
+                                           IncreaseCommand="{Binding IncreaseAnimationDurationCommand}"
+                                           DecreaseCommand="{Binding DecreaseAnimationDurationCommand}"
+                                           IncreaseAutomationName="Увеличить длительность появления"
+                                           DecreaseAutomationName="Уменьшить длительность появления"
+                                           Margin="0,0,0,8" />
+
+            <keepshell:SettingRowPanel Margin="0,0,0,8">
+                <TextBlock Text="Сообщения пользователей"
+                           Style="{StaticResource Form.Label}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,12,0" />
+                <ComboBox Style="{StaticResource RowCombo}"
+                          ItemsSource="{Binding EntryAnimationOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedValuePath="Value"
+                          AutomationProperties.Name="Анимация появления сообщений пользователей"
+                          SelectedValue="{Binding UserMessageAnimation, Mode=TwoWay}" />
+            </keepshell:SettingRowPanel>
+
+            <keepshell:SettingRowPanel Margin="0,0,0,8">
+                <TextBlock Text="Сообщения бота"
+                           Style="{StaticResource Form.Label}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,12,0" />
+                <ComboBox Style="{StaticResource RowCombo}"
+                          ItemsSource="{Binding EntryAnimationOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedValuePath="Value"
+                          AutomationProperties.Name="Анимация появления сообщений бота"
+                          SelectedValue="{Binding BotMessageAnimation, Mode=TwoWay}" />
+            </keepshell:SettingRowPanel>
+
+            <keepshell:SettingRowPanel Margin="0,0,0,8">
+                <TextBlock Text="Системные сообщения"
+                           Style="{StaticResource Form.Label}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,12,0" />
+                <ComboBox Style="{StaticResource RowCombo}"
+                          ItemsSource="{Binding EntryAnimationOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedValuePath="Value"
+                          AutomationProperties.Name="Анимация появления системных сообщений"
+                          SelectedValue="{Binding SystemMessageAnimation, Mode=TwoWay}" />
+            </keepshell:SettingRowPanel>
+
+            <keepshell:SettingRowPanel Margin="0,0,0,8">
+                <TextBlock Text="Сообщения стримера"
+                           Style="{StaticResource Form.Label}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,12,0" />
+                <ComboBox Style="{StaticResource RowCombo}"
+                          ItemsSource="{Binding EntryAnimationOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedValuePath="Value"
+                          AutomationProperties.Name="Анимация появления сообщений стримера"
+                          SelectedValue="{Binding BroadcasterMessageAnimation, Mode=TwoWay}" />
+            </keepshell:SettingRowPanel>
+
+            <keepshell:SettingRowPanel Margin="0,0,0,8">
+                <TextBlock Text="Первое сообщение зрителя"
+                           Style="{StaticResource Form.Label}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,12,0" />
+                <ComboBox Style="{StaticResource RowCombo}"
+                          ItemsSource="{Binding EntryAnimationOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedValuePath="Value"
+                          AutomationProperties.Name="Анимация появления первого сообщения зрителя"
+                          SelectedValue="{Binding FirstTimeUserMessageAnimation, Mode=TwoWay}" />
+            </keepshell:SettingRowPanel>
+        </StackPanel>
+
+        <CheckBox Style="{StaticResource CheckBox.Default}"
+                  Content="Скрывать старые сообщения"
+                  IsChecked="{Binding EnableMessageFadeOut, Mode=TwoWay}"
+                  Margin="0,12,0,8" />
+
+        <StackPanel Style="{StaticResource Setting.DependentBlock}"
+                    IsEnabled="{Binding EnableMessageFadeOut}">
+            <keepshell:NumericSettingField Label="Время жизни, с"
+                                           Value="{Binding MessageLifetimeSeconds, Mode=TwoWay}"
+                                           IncreaseCommand="{Binding IncreaseMessageLifetimeCommand}"
+                                           DecreaseCommand="{Binding DecreaseMessageLifetimeCommand}"
+                                           IncreaseAutomationName="Увеличить время жизни"
+                                           DecreaseAutomationName="Уменьшить время жизни"
+                                           Margin="0,0,0,8" />
+
+            <keepshell:SettingRowPanel Margin="0,0,0,8">
+                <TextBlock Text="Анимация исчезновения"
+                           Style="{StaticResource Form.Label}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,12,0" />
+                <ComboBox Style="{StaticResource RowCombo}"
+                          ItemsSource="{Binding ExitAnimationOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedValuePath="Value"
+                          AutomationProperties.Name="Анимация исчезновения сообщений"
+                          SelectedValue="{Binding FadeOutAnimationType, Mode=TwoWay}" />
+            </keepshell:SettingRowPanel>
+
+            <keepshell:NumericSettingField Label="Длительность исчезновения, мс"
+                                           Value="{Binding FadeOutAnimationDurationMs, Mode=TwoWay}"
+                                           IncreaseCommand="{Binding IncreaseFadeOutAnimationDurationCommand}"
+                                           DecreaseCommand="{Binding DecreaseFadeOutAnimationDurationCommand}"
+                                           IncreaseAutomationName="Увеличить длительность исчезновения"
+                                           DecreaseAutomationName="Уменьшить длительность исчезновения"
+                                           Margin="0,0,0,8" />
+        </StackPanel>
+
+        <TextBlock Text="Подсветка и эффекты"
+                   Style="{StaticResource Setting.GroupHeading}" />
+
+        <WrapPanel>
+            <CheckBox Style="{StaticResource Setting.CheckCell}"
+                      Content="Рамки по типу пользователя"
+                      IsChecked="{Binding ShowUserTypeBorders, Mode=TwoWay}" />
+            <CheckBox Style="{StaticResource Setting.CheckCell}"
+                      Content="Выделять новых зрителей"
+                      IsChecked="{Binding HighlightFirstTimeUsers, Mode=TwoWay}" />
+            <CheckBox Style="{StaticResource Setting.CheckCell}"
+                      Content="Выделять упоминания"
+                      IsChecked="{Binding HighlightMentions, Mode=TwoWay}" />
+            <CheckBox Style="{StaticResource Setting.CheckCell}"
+                      Content="Тени сообщений"
+                      IsChecked="{Binding EnableMessageShadows, Mode=TwoWay}" />
+            <CheckBox Style="{StaticResource Setting.CheckCell}"
+                      Content="Специальные эффекты"
+                      IsChecked="{Binding EnableSpecialEffects, Mode=TwoWay}" />
+        </WrapPanel>
+
+        <keepshell:UniformRowPanel>
+            <StackPanel Margin="0,0,12,8">
+                <TextBlock Text="Прокрутка"
+                           Style="{StaticResource Setting.GroupHeading}" />
+
+                <CheckBox Style="{StaticResource CheckBox.Default}"
+                          Content="Автопрокрутка"
+                          IsChecked="{Binding AutoScrollEnabled, Mode=TwoWay}"
+                          Margin="0,0,0,8" />
+
+                <CheckBox Style="{StaticResource CheckBox.Default}"
+                          Content="Плавная прокрутка"
+                          IsChecked="{Binding EnableSmoothScroll, Mode=TwoWay}"
+                          Margin="0,0,0,8" />
+
+                <keepshell:NumericSettingField Label="Длительность прокрутки, мс"
+                                               Value="{Binding ScrollAnimationDuration, Mode=TwoWay}"
+                                               IncreaseCommand="{Binding IncreaseScrollAnimationDurationCommand}"
+                                               DecreaseCommand="{Binding DecreaseScrollAnimationDurationCommand}"
+                                               IncreaseAutomationName="Увеличить длительность прокрутки"
+                                               DecreaseAutomationName="Уменьшить длительность прокрутки" />
+            </StackPanel>
+
+            <StackPanel Margin="0,0,12,8">
+                <TextBlock Text="Аватары"
+                           Style="{StaticResource Setting.GroupHeading}" />
+
+                <CheckBox Style="{StaticResource CheckBox.Default}"
+                          Content="Показывать аватары пользователей"
+                          IsChecked="{Binding ShowUserAvatars, Mode=TwoWay}"
+                          Margin="0,0,0,8" />
+
+                <StackPanel Style="{StaticResource Setting.DependentBlock}"
+                            IsEnabled="{Binding ShowUserAvatars}">
+                    <keepshell:NumericSettingField Label="Размер аватара, px"
+                                                   Value="{Binding UserAvatarSizePixels, Mode=TwoWay}"
+                                                   IncreaseCommand="{Binding IncreaseUserAvatarSizeCommand}"
+                                                   DecreaseCommand="{Binding DecreaseUserAvatarSizeCommand}"
+                                                   IncreaseAutomationName="Увеличить размер аватара"
+                                                   DecreaseAutomationName="Уменьшить размер аватара" />
+                </StackPanel>
+            </StackPanel>
+        </keepshell:UniformRowPanel>
+
+        <TextBlock Text="Картинки в сообщениях"
+                   Style="{StaticResource Setting.GroupHeading}" />
+
+        <CheckBox Style="{StaticResource CheckBox.Default}"
+                  Content="Показывать картинку по ссылке из сообщения"
+                  IsChecked="{Binding ShowMessageImages, Mode=TwoWay}"
+                  Margin="0,0,0,8" />
+
+        <StackPanel Style="{StaticResource Setting.DependentBlock}"
+                    IsEnabled="{Binding ShowMessageImages}">
+            <keepshell:SettingRowPanel Margin="0,0,0,8">
+                <TextBlock Text="Чьи ссылки показывать"
+                           Style="{StaticResource Form.Label}"
+                           TextWrapping="Wrap"
+                           Margin="0,0,12,0" />
+                <WrapPanel MaxWidth="460"
+                           VerticalAlignment="Center">
+                    <CheckBox Style="{StaticResource CheckBox.Default}"
+                              Content="Стример"
+                              IsChecked="{Binding MessageImagesFromBroadcaster, Mode=TwoWay}"
+                              Margin="0,2,16,2" />
+                    <CheckBox Style="{StaticResource CheckBox.Default}"
+                              Content="Модераторы"
+                              IsChecked="{Binding MessageImagesFromModerators, Mode=TwoWay}"
+                              Margin="0,2,16,2" />
+                    <CheckBox Style="{StaticResource CheckBox.Default}"
+                              Content="VIP"
+                              IsChecked="{Binding MessageImagesFromVips, Mode=TwoWay}"
+                              Margin="0,2,16,2" />
+                    <CheckBox Style="{StaticResource CheckBox.Default}"
+                              Content="Подписчики"
+                              IsChecked="{Binding MessageImagesFromSubscribers, Mode=TwoWay}"
+                              Margin="0,2,16,2" />
+                    <CheckBox Style="{StaticResource CheckBox.Default}"
+                              Content="Бот"
+                              IsChecked="{Binding MessageImagesFromBot, Mode=TwoWay}"
+                              Margin="0,2,16,2" />
+                    <CheckBox Style="{StaticResource CheckBox.Default}"
+                              Content="Все зрители"
+                              IsChecked="{Binding MessageImagesFromEveryone, Mode=TwoWay}"
+                              Margin="0,2,0,2" />
+                </WrapPanel>
+            </keepshell:SettingRowPanel>
+
+            <keepshell:SettingRowPanel Margin="0,0,0,8">
+                <TextBlock Text="Разрешённые хосты"
+                           Style="{StaticResource Form.Label}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Top"
+                           Margin="0,9,12,0" />
+                <TextBox Style="{StaticResource TextBox.Form}"
+                         Width="460"
+                         AcceptsReturn="True"
+                         MinHeight="96"
+                         VerticalScrollBarVisibility="Auto"
+                         TextWrapping="NoWrap"
+                         AutomationProperties.Name="Разрешённые хосты для картинок, по одному в строке"
+                         keepshell:PlaceholderBehavior.Placeholder="По одному хосту в строке, например i.imgur.com"
+                         Text="{Binding MessageImageAllowedHostsText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            </keepshell:SettingRowPanel>
+
+            <keepshell:UniformRowPanel>
+                <keepshell:NumericSettingField Margin="0,0,12,8"
+                                               Label="Высота картинки, px"
+                                               Value="{Binding MessageImageMaxHeightPixels, Mode=TwoWay}"
+                                               IncreaseCommand="{Binding IncreaseMessageImageMaxHeightCommand}"
+                                               DecreaseCommand="{Binding DecreaseMessageImageMaxHeightCommand}"
+                                               IncreaseAutomationName="Увеличить высоту картинки"
+                                               DecreaseAutomationName="Уменьшить высоту картинки" />
+
+                <Button Style="{StaticResource Button.Secondary}"
+                        Content="Вернуть хосты по умолчанию"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Command="{Binding ResetMessageImageHostsCommand}"
+                        Margin="0,0,0,8" />
+            </keepshell:UniformRowPanel>
+        </StackPanel>
+
+        <Button Content="Сбросить все настройки чата"
+                Style="{StaticResource Button.Ghost}"
+                HorizontalAlignment="Left"
+                Command="{Binding ResetAllCommand}"
+                Margin="0,16,0,8" />
+
+    </StackPanel>
+</UserControl>

@@ -10,7 +10,7 @@ namespace PoproshaykaBot.Core.Chat;
 /// </summary>
 public sealed class ChatDecorationsProvider(
     [FromKeyedServices(TwitchEndpoints.HelixBotClient)]
-    ITwitchHelixClient helix)
+    ITwitchHelixClient helix) : IChatDecorations
 {
     private readonly SemaphoreSlim _loadLock = new(1, 1);
 
@@ -103,7 +103,7 @@ public sealed class ChatDecorationsProvider(
     /// <param name="badgeSizePixels">Желаемый размер бэйджа (в пикселях)</param>
     public Dictionary<string, string> ExtractBadgeUrls(IReadOnlyList<(string SetId, string BadgeId)> badges, int badgeSizePixels)
     {
-        var badgeUrls = new Dictionary<string, string>();
+        var badgeUrls = new Dictionary<string, string>(StringComparer.Ordinal);
 
         if (!_isLoaded)
         {

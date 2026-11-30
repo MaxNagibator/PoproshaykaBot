@@ -2,7 +2,6 @@
 using PoproshaykaBot.Core.Infrastructure;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Settings;
-using PoproshaykaBot.Core.Infrastructure.Persistence;
 using PoproshaykaBot.Core.Settings.Obs;
 using System.Text.Json;
 
@@ -10,69 +9,102 @@ namespace PoproshaykaBot.Core.Settings.Stores;
 
 public sealed class ObsChatStore
 {
-    private readonly IEventBus _eventBus;
-    private readonly ILogger<ObsChatStore>? _logger;
-    private readonly string _filePath;
-    private readonly object _syncLock = new();
+    private static readonly JsonDocumentOptions ParseDocumentOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
 
-    private ObsChatSettings _state;
+    private readonly IEventBus _eventBus;
+    private readonly JsonStore<ObsChatSettings> _store;
 
     public ObsChatStore(IEventBus eventBus, ILogger<ObsChatStore>? logger = null, string? filePath = null)
     {
-        _eventBus = eventBus;
-        _logger = logger;
-        _filePath = filePath ?? AppPaths.SettingsFile("obs-chat.json");
-        _state = ReadFile();
+        ArgumentNullException.ThrowIfNull(eventBus);
 
-        _logger?.LogDebug("ObsChatStore инициализирован из {FilePath}", _filePath);
+        var path = filePath ?? AppPaths.SettingsFile(SettingsFileNames.ObsChatFileName);
+
+        _eventBus = eventBus;
+        _store = new(path, logger, parser: ParseFile, describe: Describe);
+
+        logger?.LogDebug("ObsChatStore инициализирован из {FilePath}", path);
+    }
+
+    public static string Describe(ObsChatSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        return $"сообщений на экране {settings.MaxMessages}, время {SettingsDescriber.OnOff(settings.ShowTimestamp)}, "
+            + $"аватары {SettingsDescriber.OnOff(settings.ShowUserAvatars)}, анимации {SettingsDescriber.OnOff(settings.EnableAnimations)}, "
+            + $"затухание {SettingsDescriber.OnOff(settings.EnableMessageFadeOut)} через {settings.MessageLifetimeSeconds} с, "
+            + $"кегль {settings.FontSize}, автопрокрутка {SettingsDescriber.OnOff(settings.AutoScrollEnabled)}, "
+            + $"картинки из сообщений {SettingsDescriber.OnOff(settings.ShowMessageImages)} (роли {settings.MessageImageRoles}, "
+            + $"хостов {settings.MessageImageAllowedHosts?.Count ?? 0}, высота {settings.MessageImageMaxHeightPixels} px)";
     }
 
     public ObsChatSettings Load()
     {
-        lock (_syncLock)
-        {
-            return JsonStoreClone.DeepClone(_state);
-        }
+        return _store.Load();
     }
 
     public void Save(ObsChatSettings value)
     {
-        ArgumentNullException.ThrowIfNull(value);
+        var committed = JsonStoreClone.DeepClone(value);
+        _store.Save(committed);
 
-        ObsChatSettings broadcastCopy;
-
-        lock (_syncLock)
-        {
-            _state = JsonStoreClone.DeepClone(value);
-            var json = JsonSerializer.Serialize(_state, JsonStoreOptions.Default);
-            AtomicFile.Save(_filePath, json, _logger);
-
-            broadcastCopy = JsonStoreClone.DeepClone(_state);
-
-            _logger?.LogInformation("ObsChatStore: настройки чата сохранены в {FilePath}", _filePath);
-        }
-
-        _ = _eventBus.PublishAsync(new ChatSettingsChangedEvent(broadcastCopy));
+        _ = _eventBus.PublishAsync(new ChatSettingsChangedEvent(committed));
     }
 
-    private ObsChatSettings ReadFile()
+    private static ObsChatSettings? ParseFile(string json)
     {
-        if (!File.Exists(_filePath))
+        var parsed = JsonSerializer.Deserialize<ObsChatSettings>(json, JsonStoreOptions.Default);
+
+        if (parsed == null)
         {
-            _logger?.LogDebug("ObsChatStore: файл {FilePath} не найден, используются дефолты", _filePath);
-            return new();
+            return null;
         }
 
-        try
+        using var document = JsonDocument.Parse(json, ParseDocumentOptions);
+
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
         {
-            var json = File.ReadAllText(_filePath);
-            return JsonSerializer.Deserialize<ObsChatSettings>(json, JsonStoreOptions.Default) ?? new();
+            parsed.PlatformBadgeMode = ObsPlatformBadgeMode.Normalize(parsed.PlatformBadgeMode);
+            return parsed;
         }
-        catch (Exception exception)
+
+        var hasMode = TryGetPropertyIgnoreCase(document.RootElement, "platformBadgeMode", out var modeElement)
+            && modeElement.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(modeElement.GetString());
+
+        if (hasMode)
         {
-            _logger?.LogError(exception, "Ошибка чтения {FilePath}, применяются дефолты", _filePath);
-            JsonStoreBackup.CreateBackup(_filePath, "invalid", _logger);
-            return new();
+            parsed.PlatformBadgeMode = ObsPlatformBadgeMode.Normalize(parsed.PlatformBadgeMode);
         }
+        else if (TryGetPropertyIgnoreCase(document.RootElement, "showPlatformBadge", out var legacyElement)
+            && legacyElement.ValueKind == JsonValueKind.True)
+        {
+            parsed.PlatformBadgeMode = ObsPlatformBadgeMode.Always;
+        }
+        else
+        {
+            parsed.PlatformBadgeMode = ObsPlatformBadgeMode.Auto;
+        }
+
+        return parsed;
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement root, string name, out JsonElement value)
+    {
+        foreach (var property in root.EnumerateObject())
+        {
+            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
     }
 }

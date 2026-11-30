@@ -1,7 +1,10 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Server.Endpoints;
+using PoproshaykaBot.Core.Server.Images;
 using PoproshaykaBot.Core.Settings;
+using PoproshaykaBot.Core.Statistics;
+using PoproshaykaBot.Core.Users;
 
 namespace PoproshaykaBot.Core.Server;
 
@@ -18,12 +21,27 @@ public static class ServerServiceCollectionExtensions
                 infrastructure.SseDropNotifyThreshold);
         });
 
+        services.AddHttpClient(MessageImageFetcher.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                UseProxy = false,
+                Credentials = null,
+                ConnectTimeout = MessageImageFetcher.RequestTimeout,
+                ConnectCallback = PublicAddressConnector.ConnectAsync,
+            });
+
+        services.AddSingleton<MessageImageFetcher>();
+
+        services.AddSingleton(sp => new OverlayUserRankResolver(
+            sp.GetService<IUserStatisticsRepository>(),
+            sp.GetService<UserRankService>()));
         services.AddSingleton<SseDropMetrics>();
         services.AddSingleton<SseClientRegistry>();
         services.AddSingleton<SseService>();
         services.AddSingleton<KestrelHttpServer>();
-        services.AddSingleton<AppLifetime>();
-        services.AddSingleton<IAppLifetimeComponent, KestrelHttpServerLifetimeAdapter>();
+        services.AddSingleton<IHttpServerStatus>(sp => sp.GetRequiredService<KestrelHttpServer>());
 
         services.AddSingleton<IEndpointMapper, OAuthCallbackEndpoint>();
         services.AddSingleton<IEndpointMapper, SseEndpoint>();
@@ -31,6 +49,7 @@ public static class ServerServiceCollectionExtensions
         services.AddSingleton<IEndpointMapper, ChatSettingsEndpoint>();
         services.AddSingleton<IEndpointMapper, AnimationsEndpoint>();
         services.AddSingleton<IEndpointMapper, AvatarEndpoint>();
+        services.AddSingleton<IEndpointMapper, ImageProxyEndpoint>();
         services.AddSingleton<IEndpointMapper, StaticAssetsEndpoint>();
 
         return services;

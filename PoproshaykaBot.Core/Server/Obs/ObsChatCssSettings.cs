@@ -20,12 +20,17 @@ public sealed class ObsChatCssSettings
     public bool EnableAnimations { get; set; } = true;
     public int MaxMessages { get; set; } = 50;
     public bool ShowTimestamp { get; set; } = true;
+    public string PlatformBadgeMode { get; set; } = ObsPlatformBadgeMode.Auto;
+    public bool ShowPlatformBadge { get; set; }
 
     public string EmoteSize { get; set; } = "28px";
     public string BadgeSize { get; set; } = "18px";
 
     public bool ShowUserAvatars { get; set; }
     public string UserAvatarSize { get; set; } = "32px";
+
+    public bool ShowMessageImages { get; set; }
+    public string MessageImageMaxHeight { get; set; } = "160px";
 
     public bool ShowUserTypeBorders { get; set; } = true;
     public bool HighlightFirstTimeUsers { get; set; } = true;
@@ -49,10 +54,12 @@ public sealed class ObsChatCssSettings
     public int MessageLifetimeSeconds { get; set; } = 30;
     public string FadeOutAnimationType { get; set; } = MessageAnimationType.FadeOut;
     public int FadeOutAnimationDurationMs { get; set; } = 1000;
+    public string OverlayTheme { get; set; } = ObsOverlayTheme.Classic;
 
-    public static ObsChatCssSettings FromObsChatSettings(ObsChatSettings? settings)
+    public static ObsChatCssSettings FromObsChatSettings(ObsChatSettings? settings, int enabledPlatformCount = 1)
     {
         var safeSettings = settings ?? new ObsChatSettings();
+        var normalizedMode = ObsPlatformBadgeMode.Normalize(safeSettings.PlatformBadgeMode);
 
         return new()
         {
@@ -71,12 +78,17 @@ public sealed class ObsChatCssSettings
             EnableAnimations = safeSettings.EnableAnimations,
             MaxMessages = ObsChatRanges.Clamp(safeSettings.MaxMessages, ObsChatRanges.MaxMessagesMin, ObsChatRanges.MaxMessagesMax),
             ShowTimestamp = safeSettings.ShowTimestamp,
+            PlatformBadgeMode = normalizedMode,
+            ShowPlatformBadge = ObsPlatformBadgeMode.ResolveShowBadge(normalizedMode, enabledPlatformCount),
 
             EmoteSize = $"{ObsChatRanges.Clamp(safeSettings.EmoteSizePixels, ObsChatRanges.EmoteSizeMin, ObsChatRanges.EmoteSizeMax)}px",
             BadgeSize = $"{ObsChatRanges.Clamp(safeSettings.BadgeSizePixels, ObsChatRanges.BadgeSizeMin, ObsChatRanges.BadgeSizeMax)}px",
 
             ShowUserAvatars = safeSettings.ShowUserAvatars,
             UserAvatarSize = $"{ObsChatRanges.Clamp(safeSettings.UserAvatarSizePixels, ObsChatRanges.UserAvatarSizeMin, ObsChatRanges.UserAvatarSizeMax)}px",
+
+            ShowMessageImages = safeSettings.ShowMessageImages,
+            MessageImageMaxHeight = $"{ObsChatRanges.Clamp(safeSettings.MessageImageMaxHeightPixels, ObsChatRanges.MessageImageMaxHeightMin, ObsChatRanges.MessageImageMaxHeightMax)}px",
 
             ShowUserTypeBorders = safeSettings.ShowUserTypeBorders,
             HighlightFirstTimeUsers = safeSettings.HighlightFirstTimeUsers,
@@ -100,6 +112,7 @@ public sealed class ObsChatCssSettings
             MessageLifetimeSeconds = ObsChatRanges.Clamp(safeSettings.MessageLifetimeSeconds, ObsChatRanges.MessageLifetimeMin, ObsChatRanges.MessageLifetimeMax),
             FadeOutAnimationType = safeSettings.FadeOutAnimationType,
             FadeOutAnimationDurationMs = ObsChatRanges.Clamp(safeSettings.FadeOutAnimationDurationMs, ObsChatRanges.FadeOutAnimationDurationMin, ObsChatRanges.FadeOutAnimationDurationMax),
+            OverlayTheme = ObsOverlayTheme.Normalize(safeSettings.OverlayTheme),
         };
     }
 

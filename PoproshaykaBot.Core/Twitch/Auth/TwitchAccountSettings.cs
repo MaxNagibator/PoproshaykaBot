@@ -1,6 +1,10 @@
-﻿namespace PoproshaykaBot.Core.Twitch.Auth;
+﻿using PoproshaykaBot.Core.Platforms.Auth;
 
-public sealed class TwitchAccountSettings
+using System.Text.Json.Serialization;
+
+namespace PoproshaykaBot.Core.Twitch.Auth;
+
+public sealed class TwitchAccountSettings : IRoleAccountSettings
 {
     public string AccessToken { get; set; } = string.Empty;
 
@@ -15,4 +19,7 @@ public sealed class TwitchAccountSettings
     public string[] StoredScopes { get; set; } = [];
 
     public DateTimeOffset? AccessTokenExpiresAt { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BrowserProfileName { get; set; }
 }

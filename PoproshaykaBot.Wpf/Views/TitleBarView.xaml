@@ -1,0 +1,331 @@
+﻿<UserControl x:Class="PoproshaykaBot.Wpf.Views.TitleBarView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+             xmlns:keepshell="https://schemas.keepshell.dev/wpf"
+             xmlns:vm="clr-namespace:PoproshaykaBot.Wpf.ViewModels"
+             xmlns:dash="clr-namespace:PoproshaykaBot.Wpf.Infrastructure.Dashboard"
+             xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance vm:ShellViewModel}"
+             d:DesignHeight="36"
+             d:DesignWidth="1100">
+
+    <Border Background="{DynamicResource Bg.Surface}"
+            BorderBrush="{DynamicResource Border.Subtle}"
+            BorderThickness="0,0,0,1"
+            ClipToBounds="True"
+            keepshell:TitleBarBehavior.IsWindowChrome="True">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <keepshell:ThemeChromeHost Part="TitleBarBackdrop"
+                                       Grid.ColumnSpan="2" />
+
+            <keepshell:ThemeChromeHost Part="TitleBarOrnament"
+                                       Grid.Column="0"
+                                       Margin="0,0,18,0"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Top" />
+
+            <Grid Grid.Column="0"
+                  Margin="14,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0"
+                            Orientation="Horizontal">
+                    <Image Width="18"
+                           Height="18"
+                           VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality">
+                        <Image.Source>
+                            <BitmapImage UriSource="pack://application:,,,/PoproshaykaBot.Wpf;component/Assets/icon.ico"
+                                         DecodePixelWidth="48" />
+                        </Image.Source>
+                    </Image>
+                    <TextBlock Text="PoproshaykaBot"
+                               Margin="10,0,0,0"
+                               VerticalAlignment="Center"
+                               FontWeight="SemiBold" />
+                </StackPanel>
+
+                <TextBlock Grid.Column="1"
+                           Text="{Binding BuildLabel}"
+                           Style="{StaticResource TextBlock.Subtle}"
+                           HorizontalAlignment="Left"
+                           VerticalAlignment="Center"
+                           Margin="10,1,10,0"
+                           TextWrapping="NoWrap"
+                           TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding BuildTooltip}"
+                           AutomationProperties.Name="Версия сборки"
+                           shell:WindowChrome.IsHitTestVisibleInChrome="True" />
+            </Grid>
+
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True">
+
+                <StackPanel Orientation="Horizontal"
+                            VerticalAlignment="Center">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Visibility"
+                                    Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsOverviewSelected}"
+                                                   Value="True" />
+                                        <Condition Binding="{Binding Overview.IsEditing}"
+                                                   Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility"
+                                            Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+
+                    <Button Content="Готово"
+                            Command="{Binding Overview.ToggleEditCommand}"
+                            MinHeight="26"
+                            Padding="12,3"
+                            Margin="0,0,6,0"
+                            AutomationProperties.AutomationId="TitleBarExitEditMode"
+                            AutomationProperties.Name="Выйти из режима правки панели" />
+
+                    <Button Content="Отменить"
+                            Style="{StaticResource Button.Ghost}"
+                            Command="{Binding Overview.UndoCommand}"
+                            IsEnabled="{Binding Overview.CanUndo}"
+                            MinHeight="26"
+                            Padding="10,3"
+                            Margin="0,0,6,0"
+                            AutomationProperties.Name="Отменить последнюю правку раскладки" />
+
+                    <Button x:Name="AddTileButton"
+                            Content="Добавить плитку"
+                            Style="{StaticResource Button.Ghost}"
+                            Click="OnMenuButtonClick"
+                            MinHeight="26"
+                            Padding="10,3"
+                            Margin="0,0,6,0"
+                            AutomationProperties.AutomationId="TitleBarAddTile"
+                            AutomationProperties.Name="Добавить плитку на панель">
+                        <Button.ContextMenu>
+                            <ContextMenu ItemsSource="{Binding Overview.HiddenTiles}">
+                                <ContextMenu.ItemContainerStyle>
+                                    <Style TargetType="MenuItem">
+                                        <Setter Property="Header"
+                                                Value="{Binding Title}" />
+                                        <Setter Property="Command"
+                                                Value="{Binding PlacementTarget.DataContext.Overview.AddTileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                        <Setter Property="CommandParameter"
+                                                Value="{Binding TypeId}" />
+                                    </Style>
+                                </ContextMenu.ItemContainerStyle>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+
+                    <Button Content="Сбросить"
+                            Style="{StaticResource Button.Ghost}"
+                            Command="{Binding Overview.ResetLayoutCommand}"
+                            MinHeight="26"
+                            Padding="10,3"
+                            Margin="0,0,10,0"
+                            AutomationProperties.Name="Сбросить раскладку панели к умолчаниям" />
+                </StackPanel>
+
+                <Button x:Name="PresetSwitcherButton"
+                        Click="OnMenuButtonClick"
+                        Width="36"
+                        VerticalAlignment="Center"
+                        Margin="0,0,8,0"
+                        ToolTip="{Binding Overview.ActivePresetShortLabel, StringFormat='Пресет панели: {0}'}"
+                        AutomationProperties.AutomationId="TitleBarPresetSwitcher"
+                        AutomationProperties.Name="Пресет панели">
+                    <Button.Style>
+                        <Style TargetType="Button"
+                               BasedOn="{StaticResource Theme.SegmentButton}">
+                            <Setter Property="Visibility"
+                                    Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsOverviewSelected}"
+                                                   Value="True" />
+                                        <Condition Binding="{Binding Overview.IsEditing}"
+                                                   Value="False" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility"
+                                            Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.LayoutGrid}"
+                                              Width="16"
+                                              Height="16" />
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Компактный (~970×1050)"
+                                      IsCheckable="True"
+                                      IsChecked="{Binding PlacementTarget.DataContext.Overview.IsCompactPreset, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                                      Command="{Binding PlacementTarget.DataContext.Overview.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{x:Static dash:DashboardLayoutPreset.Compact}" />
+                            <MenuItem Header="Широкий"
+                                      IsCheckable="True"
+                                      IsChecked="{Binding PlacementTarget.DataContext.Overview.IsWidePreset, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
+                                      Command="{Binding PlacementTarget.DataContext.Overview.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{x:Static dash:DashboardLayoutPreset.Wide}"
+                                      AutomationProperties.AutomationId="TitleBarPresetWide" />
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+
+                <Button Command="{Binding Overview.ToggleEditCommand}"
+                        VerticalAlignment="Center"
+                        MinHeight="26"
+                        Padding="10,3"
+                        Margin="0,0,8,0"
+                        ToolTip="Настроить расположение плиток"
+                        AutomationProperties.AutomationId="TitleBarCustomizeDashboard"
+                        AutomationProperties.Name="Настроить панель">
+                    <Button.Style>
+                        <Style TargetType="Button"
+                               BasedOn="{StaticResource Button.Ghost}">
+                            <Setter Property="Visibility"
+                                    Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsOverviewSelected}"
+                                                   Value="True" />
+                                        <Condition Binding="{Binding Overview.CanEdit}"
+                                                   Value="True" />
+                                        <Condition Binding="{Binding Overview.IsEditing}"
+                                                   Value="False" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility"
+                                            Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+
+                    <StackPanel Orientation="Horizontal">
+                        <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.Settings}"
+                                                  Width="14"
+                                                  Height="14"
+                                                  VerticalAlignment="Center"
+                                                  Margin="0,0,6,0" />
+
+                        <TextBlock Text="Настроить панель"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Button Content="{Binding ConnectButtonText}"
+                        Command="{Binding ToggleConnectCommand}"
+                        ToolTip="{Binding ConnectButtonTooltip}"
+                        ToolTipService.ShowOnDisabled="True"
+                        AutomationProperties.AutomationId="TitleBarConnectButton"
+                        AutomationProperties.Name="{Binding ConnectButtonAutomationName}"
+                        VerticalAlignment="Center"
+                        Margin="0,0,10,0"
+                        MinHeight="26"
+                        Padding="14,3">
+                    <Button.Style>
+                        <Style TargetType="Button"
+                               BasedOn="{StaticResource Button.Primary}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDisconnectConfirmationArmed}"
+                                             Value="True">
+                                    <Setter Property="Background"
+                                            Value="{DynamicResource State.ErrorStrong}" />
+                                    <Setter Property="Foreground"
+                                            Value="{DynamicResource Fg.OnError}" />
+                                    <Setter Property="BorderBrush"
+                                            Value="{DynamicResource State.ErrorStrong}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsConnectBlockedBySetup}"
+                                             Value="True">
+                                    <Setter Property="Background"
+                                            Value="{DynamicResource Bg.Surface}" />
+                                    <Setter Property="Foreground"
+                                            Value="{DynamicResource Fg.Muted}" />
+                                    <Setter Property="BorderBrush"
+                                            Value="{DynamicResource Border.Default}" />
+                                    <Setter Property="BorderThickness"
+                                            Value="1" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+
+                <Button x:Name="RestartButton"
+                        Style="{StaticResource Theme.SegmentButton}"
+                        Click="OnMenuButtonClick"
+                        Width="36"
+                        VerticalAlignment="Center"
+                        Margin="0,0,8,0"
+                        ToolTip="Перезапустить"
+                        AutomationProperties.Name="Перезапустить приложение"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.RotateCw}"
+                                              Width="16"
+                                              Height="16" />
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Перезапустить"
+                                      Command="{Binding PlacementTarget.DataContext.RestartCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      ToolTip="Закрыть как обычно – с вопросом о несохранённом и прощанием в чате – и запустить заново" />
+                            <MenuItem Header="Перезапустить принудительно"
+                                      Command="{Binding PlacementTarget.DataContext.RestartForcedCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      ToolTip="Без штатной остановки бота – если приложение зависло или не закрывается" />
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+
+                <keepshell:ThemeSwitcher DataContext="{Binding Theme}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+
+                <Border Width="1"
+                        Background="{DynamicResource Border.Subtle}"
+                        Margin="0,8" />
+
+                <Button Style="{StaticResource Chrome.Button}"
+                        keepshell:ChromeAction.Action="Minimize"
+                        ToolTip="Свернуть"
+                        AutomationProperties.AutomationId="TitleBarMinimize"
+                        AutomationProperties.Name="Свернуть">
+                    <Path Style="{StaticResource Chrome.Glyph.Minimize}" />
+                </Button>
+                <Button Style="{StaticResource Chrome.Button.MaxRestore}"
+                        keepshell:ChromeAction.Action="MaxRestore"
+                        AutomationProperties.AutomationId="TitleBarMaxRestore">
+                    <Path Style="{StaticResource Chrome.Glyph.MaxRestore}" />
+                </Button>
+                <Button Style="{StaticResource Chrome.Button.Close}"
+                        keepshell:ChromeAction.Action="Close"
+                        ToolTip="Закрыть"
+                        AutomationProperties.AutomationId="TitleBarClose"
+                        AutomationProperties.Name="Закрыть">
+                    <Path Style="{StaticResource Chrome.Glyph.Close}" />
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

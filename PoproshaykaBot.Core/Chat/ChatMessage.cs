@@ -1,6 +1,9 @@
-﻿namespace PoproshaykaBot.Core.Chat;
+﻿using PoproshaykaBot.Core.Platforms;
+
+namespace PoproshaykaBot.Core.Chat;
 
 public sealed record ChatMessage(
+    StreamingPlatform Platform,
     string Channel,
     string Id,
     string UserId,
@@ -14,6 +17,9 @@ public sealed record ChatMessage(
     bool IsVip,
     bool IsSubscriber,
     bool IsBot = false,
-    string Color = "");
+    string Color = "",
+    string ChannelId = "",
+    string? ChatSessionId = null,
+    ChatOrigin? Origin = null);
 
 public sealed record EmoteOccurrence(string EmoteId, string Name, int StartIndex, int EndIndex);

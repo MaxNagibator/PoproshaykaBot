@@ -1,13 +1,15 @@
 ﻿using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Streaming;
-using PoproshaykaBot.Core.Twitch.Auth;
 
 namespace PoproshaykaBot.Core.Settings;
 
 public sealed class TwitchSettings
 {
-    public string Channel { get; set; } = "bobito217";
+    public bool Enabled { get; set; } = true;
+
+    public string Channel { get; set; } = string.Empty;
 
     public int MessagesAllowedInPeriod { get; set; } = 750;
 
@@ -21,7 +23,9 @@ public sealed class TwitchSettings
 
     public int HttpServerPort { get; set; } = 8080;
 
-    public TwitchOAuthRole ChatDisplayAccount { get; set; } = TwitchOAuthRole.Bot;
+    public PlatformAuthRole ChatDisplayAccount { get; set; } = PlatformAuthRole.Bot;
+
+    public bool FetchRecentMessages { get; set; }
 
     public MessageSettings Messages { get; set; } = new();
 

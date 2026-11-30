@@ -2,77 +2,52 @@
 using PoproshaykaBot.Core.Infrastructure;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Settings;
-using PoproshaykaBot.Core.Infrastructure.Persistence;
 using PoproshaykaBot.Core.Settings.Obs;
-using System.Text.Json;
 
 namespace PoproshaykaBot.Core.Settings.Stores;
 
 public sealed class ObsIntegrationStore
 {
     private readonly IEventBus _eventBus;
-    private readonly ILogger<ObsIntegrationStore>? _logger;
-    private readonly string _filePath;
-    private readonly object _syncLock = new();
-
-    private ObsIntegrationSettings _state;
+    private readonly JsonStore<ObsIntegrationSettings> _store;
 
     public ObsIntegrationStore(IEventBus eventBus, ILogger<ObsIntegrationStore>? logger = null, string? filePath = null)
     {
-        _eventBus = eventBus;
-        _logger = logger;
-        _filePath = filePath ?? AppPaths.SettingsFile("obs-integration.json");
-        _state = ReadFile();
+        ArgumentNullException.ThrowIfNull(eventBus);
 
-        _logger?.LogDebug("ObsIntegrationStore инициализирован из {FilePath}", _filePath);
+        var path = filePath ?? AppPaths.SettingsFile(SettingsFileNames.ObsIntegrationFileName);
+
+        _eventBus = eventBus;
+        _store = new(path, logger, backupRedactor: AccountsTokenRedactor.RedactObsIntegration, describe: Describe);
+
+        logger?.LogDebug("ObsIntegrationStore инициализирован из {FilePath}", path);
+    }
+
+    public static string Describe(ObsIntegrationSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        return $"интеграция {SettingsDescriber.OnOff(settings.Enabled)}, автоподключение {SettingsDescriber.OnOff(settings.AutoConnect)}, "
+            + $"{SettingsDescriber.Value(settings.Host)}:{settings.Port}, пароль {SettingsDescriber.Present(settings.Password)}, "
+            + $"сцена {SettingsDescriber.Value(settings.SceneName)}, источник {SettingsDescriber.Value(settings.SourceName)} {settings.Width}x{settings.Height}, "
+            + $"автосоздание источника {SettingsDescriber.OnOff(settings.AutoProvisionBrowserSource)}, "
+            + $"сцена по профилю {SettingsDescriber.OnOff(settings.ApplySceneOnProfile)}, профиль по сцене {SettingsDescriber.OnOff(settings.ApplyProfileOnScene)}, "
+            + $"источников дашборда {settings.DashboardSourceNames.Count}, микрофон {SettingsDescriber.Present(settings.DashboardMicrophoneName)}, "
+            + $"задержка индикатора {settings.DashboardVolumeMeterDelayMs} мс, "
+            + $"источников чата для обновления {settings.ChatRefreshSources.Count}, "
+            + $"обновление на старте стрима {SettingsDescriber.OnOff(settings.RefreshChatSourcesOnStreamStart)}";
     }
 
     public ObsIntegrationSettings Load()
     {
-        lock (_syncLock)
-        {
-            return JsonStoreClone.DeepClone(_state);
-        }
+        return _store.Load();
     }
 
     public void Save(ObsIntegrationSettings value)
     {
-        ArgumentNullException.ThrowIfNull(value);
+        var committed = JsonStoreClone.DeepClone(value);
+        _store.Save(committed);
 
-        ObsIntegrationSettings broadcastCopy;
-
-        lock (_syncLock)
-        {
-            _state = JsonStoreClone.DeepClone(value);
-            var json = JsonSerializer.Serialize(_state, JsonStoreOptions.Default);
-            AtomicFile.Save(_filePath, json, _logger);
-
-            broadcastCopy = JsonStoreClone.DeepClone(_state);
-
-            _logger?.LogInformation("ObsIntegrationStore: настройки OBS-интеграции сохранены в {FilePath}", _filePath);
-        }
-
-        _ = _eventBus.PublishAsync(new ObsIntegrationSettingsChangedEvent(broadcastCopy));
-    }
-
-    private ObsIntegrationSettings ReadFile()
-    {
-        if (!File.Exists(_filePath))
-        {
-            _logger?.LogDebug("ObsIntegrationStore: файл {FilePath} не найден, используются дефолты", _filePath);
-            return new();
-        }
-
-        try
-        {
-            var json = File.ReadAllText(_filePath);
-            return JsonSerializer.Deserialize<ObsIntegrationSettings>(json, JsonStoreOptions.Default) ?? new();
-        }
-        catch (Exception exception)
-        {
-            _logger?.LogError(exception, "Ошибка чтения {FilePath}, применяются дефолты", _filePath);
-            JsonStoreBackup.CreateBackup(_filePath, "invalid", _logger);
-            return new();
-        }
+        _ = _eventBus.PublishAsync(new ObsIntegrationSettingsChangedEvent(committed));
     }
 }

@@ -1,4 +1,5 @@
-﻿using PoproshaykaBot.Core.Broadcast.Profiles;
+﻿using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Broadcast.Profiles;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Infrastructure.Events;
@@ -19,7 +20,10 @@ public class ProfileCommandTests
             Substitute.For<IChannelInformationApplier>(),
             Substitute.For<IEventBus>(),
             TimeProvider.System,
-            NullLogger<BroadcastProfilesManager>.Instance);
+            NullLogger<BroadcastProfilesManager>.Instance,
+            null,
+            null,
+            null);
 
         _command = new(_manager, NullLogger<ProfileCommand>.Instance);
     }
@@ -41,9 +45,9 @@ public class ProfileCommandTests
     private ProfileCommand _command = null!;
 
     [Test]
-    public void Canonical_IsProfile()
+    public void Canonical_IsPreset()
     {
-        Assert.That(_command.Canonical, Is.EqualTo("profile"));
+        Assert.That(_command.Canonical, Is.EqualTo("пресет"));
     }
 
     [Test]
@@ -51,6 +55,7 @@ public class ProfileCommandTests
     {
         var ctx = new CommandContext
         {
+            Platform = StreamingPlatform.Twitch,
             IsBroadcaster = false,
             IsModerator = false,
         };
@@ -63,6 +68,7 @@ public class ProfileCommandTests
     {
         var ctx = new CommandContext
         {
+            Platform = StreamingPlatform.Twitch,
             IsBroadcaster = true,
         };
 
@@ -74,6 +80,7 @@ public class ProfileCommandTests
     {
         var ctx = new CommandContext
         {
+            Platform = StreamingPlatform.Twitch,
             IsBroadcaster = true,
             Arguments = [],
         };
@@ -81,7 +88,7 @@ public class ProfileCommandTests
         var response = await _command.ExecuteAsync(ctx, CancellationToken.None);
 
         Assert.That(response, Is.Not.Null);
-        Assert.That(response!.Text, Does.Contain("!profile"));
+        Assert.That(response!.Text, Does.Contain("!пресет"));
     }
 
     [Test]
@@ -90,6 +97,7 @@ public class ProfileCommandTests
         _manager.FindByName("unknown").Returns((BroadcastProfile?)null);
         var ctx = new CommandContext
         {
+            Platform = StreamingPlatform.Twitch,
             IsBroadcaster = true,
             MessageId = "m1",
             Arguments = ["unknown"],
@@ -119,6 +127,7 @@ public class ProfileCommandTests
 
         var ctx = new CommandContext
         {
+            Platform = StreamingPlatform.Twitch,
             IsBroadcaster = true,
             MessageId = "m1",
             Arguments = ["Dota"],

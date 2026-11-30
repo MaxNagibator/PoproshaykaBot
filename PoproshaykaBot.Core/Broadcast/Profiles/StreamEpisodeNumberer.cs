@@ -2,6 +2,7 @@
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings.Stores;
 
 namespace PoproshaykaBot.Core.Broadcast.Profiles;
@@ -20,7 +21,7 @@ public sealed class StreamEpisodeNumberer :
     private readonly IChannelInformationApplier _applier;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<StreamEpisodeNumberer> _logger;
-    private readonly object _sync = new();
+    private readonly Lock _sync = new();
     private readonly List<IDisposable> _subscriptions;
     private DateTimeOffset? _lastOfflineAt;
 
@@ -39,8 +40,8 @@ public sealed class StreamEpisodeNumberer :
         _logger = logger;
         _subscriptions =
         [
-            eventBus.Subscribe<StreamWentOnline>(this),
-            eventBus.Subscribe<StreamWentOffline>(this),
+            eventBus.SubscribePlatform<StreamWentOnline>(StreamingPlatform.Twitch, this),
+            eventBus.SubscribePlatform<StreamWentOffline>(StreamingPlatform.Twitch, this),
         ];
     }
 
@@ -48,7 +49,7 @@ public sealed class StreamEpisodeNumberer :
     {
         if (@event.IsCatchUp)
         {
-            _logger.LogDebug("StreamEpisodeNumberer: пропуск — catch-up Online");
+            _logger.LogDebug("StreamEpisodeNumberer: пропуск – catch-up Online");
             return;
         }
 
@@ -72,7 +73,7 @@ public sealed class StreamEpisodeNumberer :
 
         if (profile.LastApplyAt is null)
         {
-            _logger.LogDebug("StreamEpisodeNumberer: пропуск — профиль ни разу не применялся вручную");
+            _logger.LogDebug("StreamEpisodeNumberer: пропуск – профиль ни разу не применялся вручную");
             return;
         }
 
@@ -80,7 +81,7 @@ public sealed class StreamEpisodeNumberer :
 
         if (now - profile.LastApplyAt.Value < RecentApplyWindow)
         {
-            _logger.LogDebug("StreamEpisodeNumberer: пропуск — недавний Apply ({Span})", now - profile.LastApplyAt.Value);
+            _logger.LogDebug("StreamEpisodeNumberer: пропуск – недавний Apply ({Span})", now - profile.LastApplyAt.Value);
             return;
         }
 
@@ -92,7 +93,7 @@ public sealed class StreamEpisodeNumberer :
 
         if (lastOffline is { } off && now - off < FlapCooldown)
         {
-            _logger.LogDebug("StreamEpisodeNumberer: пропуск — флап стрима ({Span})", now - off);
+            _logger.LogDebug("StreamEpisodeNumberer: пропуск – флап стрима ({Span})", now - off);
             return;
         }
 

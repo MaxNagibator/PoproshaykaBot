@@ -1,12 +1,15 @@
-﻿using Microsoft.AspNetCore.Http;
+﻿using PoproshaykaBot.Core.Platforms;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Server;
+using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Settings;
+using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Tests.Server;
 using System.Text;
 
-namespace PoproshaykaBot.WinForms.Tests.Server;
+namespace PoproshaykaBot.Core.Tests.Server;
 
 [TestFixture]
 public sealed class SseServiceTests
@@ -15,12 +18,16 @@ public sealed class SseServiceTests
     public void SetUp()
     {
         _settings = new();
-        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance);
+        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance, null);
 
         _settingsManager.Current.Returns(_settings);
         _logger = new();
         _registry = new();
-        _service = new(_settingsManager, _logger, new(), _registry, new());
+        _obsChatStore = new(new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance),
+            NullLogger<ObsChatStore>.Instance,
+            Path.Combine(Path.GetTempPath(), "poproshayka-sse-" + Guid.NewGuid().ToString("N"), "obs-chat.json"));
+
+        _service = new(_settingsManager, _obsChatStore, _logger, new(), _registry, new());
     }
 
     [TearDown]
@@ -34,6 +41,7 @@ public sealed class SseServiceTests
     private RecordingLogger<SseService> _logger = null!;
     private SseService _service = null!;
     private SseClientRegistry _registry = null!;
+    private ObsChatStore _obsChatStore = null!;
 
     [Test]
     public void DroppedMessageCount_FreshService_IsZero()
@@ -130,6 +138,14 @@ public sealed class SseServiceTests
         }
 
         Assert.That(_service.DroppedMessageCount, Is.Zero);
+    }
+
+    [Test]
+    public void AddChatMessage_HappyPath_DoesNotEmitDebugOrHigherLogs()
+    {
+        _service.AddChatMessage(SampleMessage());
+
+        Assert.That(_logger.Entries.Where(static entry => entry.Level >= LogLevel.Debug), Is.Empty);
     }
 
     [Test]
@@ -240,7 +256,7 @@ public sealed class SseServiceTests
         public override async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
             await _gate.Task.WaitAsync(cancellationToken);
-            await base.WriteAsync(buffer, offset, count, cancellationToken);
+            await base.WriteAsync(buffer.AsMemory(offset, count), cancellationToken);
         }
 
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
@@ -272,6 +288,7 @@ public sealed class SseServiceTests
     {
         return new()
         {
+            Platform = StreamingPlatform.Twitch,
             Timestamp = DateTime.UtcNow,
             DisplayName = "tester",
             Message = "hello",

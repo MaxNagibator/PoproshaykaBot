@@ -29,12 +29,18 @@ public static class ObsChatSettingsValidator
 
             MaxMessages = ObsChatRanges.Clamp(source.MaxMessages, ObsChatRanges.MaxMessagesMin, ObsChatRanges.MaxMessagesMax),
             ShowTimestamp = source.ShowTimestamp,
+            PlatformBadgeMode = ObsPlatformBadgeMode.Normalize(source.PlatformBadgeMode),
 
             EmoteSizePixels = ObsChatRanges.Clamp(source.EmoteSizePixels, ObsChatRanges.EmoteSizeMin, ObsChatRanges.EmoteSizeMax),
             BadgeSizePixels = ObsChatRanges.Clamp(source.BadgeSizePixels, ObsChatRanges.BadgeSizeMin, ObsChatRanges.BadgeSizeMax),
 
             ShowUserAvatars = source.ShowUserAvatars,
             UserAvatarSizePixels = ObsChatRanges.Clamp(source.UserAvatarSizePixels, ObsChatRanges.UserAvatarSizeMin, ObsChatRanges.UserAvatarSizeMax),
+
+            ShowMessageImages = source.ShowMessageImages,
+            MessageImageRoles = NormalizeRoles(source.MessageImageRoles),
+            MessageImageAllowedHosts = MessageImageHosts.Normalize(source.MessageImageAllowedHosts),
+            MessageImageMaxHeightPixels = ObsChatRanges.Clamp(source.MessageImageMaxHeightPixels, ObsChatRanges.MessageImageMaxHeightMin, ObsChatRanges.MessageImageMaxHeightMax),
 
             ShowUserTypeBorders = source.ShowUserTypeBorders,
             HighlightFirstTimeUsers = source.HighlightFirstTimeUsers,
@@ -58,7 +64,20 @@ public static class ObsChatSettingsValidator
             MessageLifetimeSeconds = ObsChatRanges.Clamp(source.MessageLifetimeSeconds, ObsChatRanges.MessageLifetimeMin, ObsChatRanges.MessageLifetimeMax),
             FadeOutAnimationType = NormalizeAnimation(source.FadeOutAnimationType, MessageAnimationType.ExitValues, MessageAnimationType.FadeOut),
             FadeOutAnimationDurationMs = ObsChatRanges.Clamp(source.FadeOutAnimationDurationMs, ObsChatRanges.FadeOutAnimationDurationMin, ObsChatRanges.FadeOutAnimationDurationMax),
+            OverlayTheme = ObsOverlayTheme.Normalize(source.OverlayTheme),
         };
+    }
+
+    private static MessageImageSenderRoles NormalizeRoles(MessageImageSenderRoles source)
+    {
+        const MessageImageSenderRoles Known = MessageImageSenderRoles.Broadcaster
+            | MessageImageSenderRoles.Moderator
+            | MessageImageSenderRoles.Vip
+            | MessageImageSenderRoles.Subscriber
+            | MessageImageSenderRoles.Everyone
+            | MessageImageSenderRoles.Bot;
+
+        return source & Known;
     }
 
     private static string NormalizeAnimation(string? incoming, IReadOnlyList<string> allowed, string fallback)

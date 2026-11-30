@@ -1,0 +1,175 @@
+﻿using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Conditions;
+using FlaUI.Core.Definitions;
+
+namespace PoproshaykaBot.Wpf.Tests.Smoke;
+
+[TestFixture]
+[NonParallelizable]
+public class MainWindowSmokeTests
+{
+    [SetUp]
+    public void Setup()
+    {
+        _session = SmokeTestSession.Launch(new() { SeedConfiguredSettings = true });
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+        _session?.Dispose();
+        _session = null;
+    }
+
+    private const string ExpectedTitle = "PoproshaykaBot";
+    private static readonly TimeSpan ContentAppearTimeout = TimeSpan.FromSeconds(15);
+
+    private SmokeTestSession? _session;
+
+    [Test]
+    public void MainWindow_ShouldLaunch()
+    {
+        Assert.That(_session!.MainWindow.IsAvailable, Is.True, "Главное окно должно быть доступно после запуска");
+    }
+
+    [Test]
+    public void MainWindow_ShouldHaveBotTitle()
+    {
+        var title = _session!.MainWindow.Title;
+        Assert.That(title, Is.EqualTo(ExpectedTitle),
+            $"Заголовок окна должен быть '{ExpectedTitle}', получено: '{title}'");
+    }
+
+    [Test]
+    public void MainWindow_ShouldBeResizable()
+    {
+        Assert.That(_session!.MainWindow.Patterns.Transform.IsSupported, Is.True,
+            "Главное окно должно поддерживать Transform pattern (resize/move)");
+    }
+
+    [Test]
+    public void MainWindow_ShouldHaveNonZeroBounds()
+    {
+        var bounds = _session!.MainWindow.BoundingRectangle;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(bounds.Width, Is.GreaterThan(0), "Ширина окна должна быть положительной");
+            Assert.That(bounds.Height, Is.GreaterThan(0), "Высота окна должна быть положительной");
+        }
+    }
+
+    [Test]
+    public void MainWindow_ShouldRenderShellNavigation()
+    {
+        var navItem = WaitForDescendantByAutomationId("NavItem_overview");
+
+        Assert.That(navItem, Is.Not.Null,
+            "Навигация оболочки должна содержать раздел 'Обзор' после запуска");
+    }
+
+    [Test]
+    public void MainWindow_ShouldShowDashboard_WithTiles()
+    {
+        var streamChannelsTile = WaitForDescendantByAutomationId("DashboardTileTitle_stream-channels");
+        var profilesTile = WaitForDescendantByAutomationId("DashboardTileTitle_broadcast-profiles");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(streamChannelsTile, Is.Not.Null, "Заголовок плитки «Эфир и каналы» должен быть в дереве UI");
+            Assert.That(profilesTile, Is.Not.Null, "Заголовок плитки «Профили эфира» должен быть в дереве UI");
+        }
+    }
+
+    [Test]
+    public void MultistreamTile_ShouldOpenTheSelectedPlatform()
+    {
+        var setup = WaitForDescendant(cf => cf.ByAutomationId("StreamChannelsSetupYouTube"));
+        Assert.That(setup, Is.Not.Null, "Настройка YouTube должна быть доступна из плитки «Эфир и каналы» на Обзоре.");
+        setup!.AsButton().Invoke();
+
+        var enable = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEnableYouTube"));
+        Assert.That(enable, Is.Not.Null, "Выключенный YouTube должен раскрывать Шаг 1 («Доступ площадки») с галкой «Включить YouTube».");
+
+        var platform = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEditorPlatform"));
+        var connectButton = WaitForDescendant(cf => cf.ByAutomationId("TitleBarConnectButton"));
+        Assert.That(connectButton, Is.Not.Null, "В шапке должна быть кнопка подключения.");
+
+        var titleBarBottom = connectButton!.BoundingRectangle.Bottom + 5;
+        var titleBarButtons = _session!.MainWindow
+            .FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
+            .Where(button => button.BoundingRectangle.Bottom <= titleBarBottom)
+            .Select(button => button.AutomationId)
+            .ToArray();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(platform, Is.Not.Null, "Шаг 3 («Каналы») для YouTube должен быть виден на том же экране без переключения вкладок.");
+            Assert.That(platform?.Name, Is.EqualTo("Каналы YouTube"),
+                "Шаг 3 («Каналы») должен открываться именно для YouTube.");
+            Assert.That(titleBarButtons, Is.EqualTo(new[]
+            {
+                "TitleBarConnectButton",
+                "RestartButton",
+                "TitleBarMinimize",
+                "TitleBarMaxRestore",
+                "TitleBarClose",
+            }), "Управление отдельными площадками больше не должно находиться в шапке.");
+        }
+    }
+
+    [Test]
+    public void NavigationRail_ShouldExposeChannelsAndProfilesWithoutSettingsStub()
+    {
+        InvokeButtonByAutomationId("SettingsButton");
+
+        var searchBox = WaitForDescendantByAutomationId("SettingsSearchBox");
+        Assert.That(searchBox, Is.Not.Null, "Поле поиска по разделам настроек должно отображаться.");
+        Assert.That(_session!.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("SettingsSection_platforms")), Is.Null,
+            "Пустая вкладка-заглушка «Площадки» должна быть удалена из «Настроек».");
+
+        InvokeButtonByAutomationId("NavItem_multistream");
+
+        var editor = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEditorPlatform"));
+        Assert.That(editor, Is.Not.Null, "Раздел «Каналы и профили» должен открываться из левого меню.");
+
+        var automation = WaitForDescendant(cf => cf.ByAutomationId("MultistreamOpenAutomation"));
+        Assert.That(automation, Is.Not.Null, "Пункт «Профили и автоматика» должен быть доступен в боковом списке.");
+        automation!.AsButton().Invoke();
+
+        var section = WaitForDescendant(cf => cf.ByAutomationId("MultistreamAutomationSection"));
+        var profilesTab = WaitForDescendant(cf => cf.ByAutomationId("MultistreamAutoTabProfiles"));
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(section, Is.Not.Null, "Должна открываться рабочая область «Профили и автоматика».");
+            Assert.That(profilesTab, Is.Not.Null, "Во вкладках автоматики должна быть вкладка «Профили трансляции».");
+        }
+    }
+
+    private void InvokeButtonByAutomationId(string automationId)
+    {
+        var button = WaitForDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByAutomationId(automationId)));
+        Assert.That(button, Is.Not.Null, $"Кнопка «{automationId}» должна быть доступна.");
+        button!.AsButton().Invoke();
+    }
+
+    private AutomationElement? WaitForDescendantByAutomationId(string automationId) =>
+        WaitForDescendant(cf => cf.ByAutomationId(automationId));
+
+    private AutomationElement? WaitForDescendant(Func<ConditionFactory, ConditionBase> condition)
+    {
+        var deadline = DateTime.UtcNow + ContentAppearTimeout;
+
+        while (DateTime.UtcNow < deadline)
+        {
+            var match = _session!.MainWindow.FindFirstDescendant(condition);
+            if (match is not null)
+            {
+                return match;
+            }
+
+            Thread.Sleep(150);
+        }
+
+        return null;
+    }
+}

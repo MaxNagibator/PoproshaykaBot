@@ -50,6 +50,7 @@
         ['cfg-emoteSizePixels', 'emoteSizePixels'],
         ['cfg-badgeSizePixels', 'badgeSizePixels'],
         ['cfg-userAvatarSizePixels', 'userAvatarSizePixels'],
+        ['cfg-messageImageMaxHeightPixels', 'messageImageMaxHeightPixels'],
         ['cfg-scrollAnimationDuration', 'scrollAnimationDuration'],
         ['cfg-scrollToBottomThreshold', 'scrollToBottomThreshold'],
         ['cfg-scrollPauseAfterUserMs', 'scrollPauseAfterUserMs'],
@@ -182,6 +183,7 @@
         if (!settings) return;
 
         const root = document.documentElement;
+        root.dataset.overlayTheme = settings.overlayTheme === 'flow' ? 'flow' : 'classic';
         Object.keys(cssVarMap).forEach(key => {
             if (settings[key] === undefined || settings[key] === null) return;
             const entry = cssVarMap[key];
@@ -198,6 +200,12 @@
                 if (enabled) el.classList.remove(className);
                 else el.classList.add(className);
             });
+        });
+
+        const showPlatformBadge = settings.platformBadgeMode !== 'hidden';
+        document.querySelectorAll('.message').forEach(el => {
+            if (showPlatformBadge) el.classList.remove('no-platform-badge');
+            else el.classList.add('no-platform-badge');
         });
     }
 
@@ -332,10 +340,33 @@
                 settings[settingKey] = el.value;
                 onChange();
             });
+        } else if (kind === 'flags') {
+            const selected = String(settings[settingKey] || '')
+                .split(/[,\s]+/)
+                .filter(name => name.length > 0);
+            Array.from(el.options).forEach(option => {
+                option.selected = selected.indexOf(option.value) !== -1;
+            });
+            el.addEventListener('change', () => {
+                const names = Array.from(el.selectedOptions).map(option => option.value);
+                settings[settingKey] = names.length > 0 ? names.join(', ') : 'None';
+                onChange();
+            });
+        } else if (kind === 'lines') {
+            const current = Array.isArray(settings[settingKey]) ? settings[settingKey] : [];
+            el.value = current.join('\n');
+            el.addEventListener('input', () => {
+                settings[settingKey] = el.value
+                    .split(/[\r\n,;\s]+/)
+                    .map(line => line.trim())
+                    .filter(line => line.length > 0);
+                onChange();
+            });
         }
     }
 
     function bindAll() {
+        bindControl('cfg-overlayTheme', 'overlayTheme', 'select');
         bindControl('cfg-fontFamily', 'fontFamily', 'text');
         bindControl('cfg-fontSize', 'fontSize', 'range');
         bindControl('cfg-fontBold', 'fontBold', 'checkbox');
@@ -344,10 +375,15 @@
         bindControl('cfg-borderRadius', 'borderRadius', 'range');
         bindControl('cfg-maxMessages', 'maxMessages', 'range');
         bindControl('cfg-showTimestamp', 'showTimestamp', 'checkbox');
+        bindControl('cfg-platformBadgeMode', 'platformBadgeMode', 'select');
         bindControl('cfg-emoteSizePixels', 'emoteSizePixels', 'range');
         bindControl('cfg-badgeSizePixels', 'badgeSizePixels', 'range');
         bindControl('cfg-showUserAvatars', 'showUserAvatars', 'checkbox');
         bindControl('cfg-userAvatarSizePixels', 'userAvatarSizePixels', 'range');
+        bindControl('cfg-showMessageImages', 'showMessageImages', 'checkbox');
+        bindControl('cfg-messageImageRoles', 'messageImageRoles', 'flags');
+        bindControl('cfg-messageImageAllowedHosts', 'messageImageAllowedHosts', 'lines');
+        bindControl('cfg-messageImageMaxHeightPixels', 'messageImageMaxHeightPixels', 'range');
         bindControl('cfg-showUserTypeBorders', 'showUserTypeBorders', 'checkbox');
         bindControl('cfg-highlightFirstTimeUsers', 'highlightFirstTimeUsers', 'checkbox');
         bindControl('cfg-highlightMentions', 'highlightMentions', 'checkbox');
@@ -598,5 +634,5 @@
         }
     });
 
-    bootstrap();
+    void bootstrap();
 }());

@@ -2,7 +2,7 @@
 
 namespace PoproshaykaBot.Core.Chat.Commands;
 
-public sealed class LastStreamCommand(StreamSessionHistoryStore historyStore) : IChatCommand
+public sealed class LastStreamCommand(BroadcastHistoryStore historyStore) : IChatCommand
 {
     public string Canonical => "последнийстрим";
     public IReadOnlyCollection<string> Aliases => ["laststream", "last"];
@@ -15,14 +15,14 @@ public sealed class LastStreamCommand(StreamSessionHistoryStore historyStore) : 
 
     public Task<OutgoingMessage?> ExecuteAsync(CommandContext context, CancellationToken cancellationToken)
     {
-        var sessions = historyStore.Load().Sessions;
+        var broadcasts = historyStore.LoadVisible().Broadcasts;
 
-        if (sessions.Count == 0)
+        if (broadcasts.Count == 0)
         {
             return Task.FromResult<OutgoingMessage?>(OutgoingMessage.Reply("Истории стримов пока нет", context.MessageId));
         }
 
-        var last = sessions.OrderByDescending(s => s.StartedAt).First();
+        var last = broadcasts.OrderByDescending(b => b.StartedAt).First();
 
         var title = string.IsNullOrWhiteSpace(last.Title) ? "Без названия" : last.Title;
         var game = string.IsNullOrWhiteSpace(last.Game) ? "Без категории" : last.Game;

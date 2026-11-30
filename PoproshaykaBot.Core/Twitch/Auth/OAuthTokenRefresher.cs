@@ -1,59 +1,94 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
+using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Twitch.Chat;
 
 namespace PoproshaykaBot.Core.Twitch.Auth;
 
-public sealed class OAuthTokenRefresher(
-    OAuthTokenClient tokenClient,
-    OAuthAccountWriter accountWriter,
-    OAuthStatusReporter statusReporter,
-    AccountsStore accountsStore,
-    SettingsManager settingsManager,
-    IEventBus eventBus,
-    ILogger<OAuthTokenRefresher> logger)
-    : IDisposable
+public sealed class OAuthTokenRefresher : IDisposable
 {
-    private static readonly TimeSpan TokenRefreshSkew = TimeSpan.FromMinutes(5);
+    private readonly OAuthRoleTokenRefresher<TwitchAccountSettings> _inner;
 
-    private readonly Dictionary<TwitchOAuthRole, SemaphoreSlim> _refreshSemaphores = new()
+    public OAuthTokenRefresher(
+        OAuthTokenClient tokenClient,
+        OAuthAccountWriter accountWriter,
+        OAuthStatusReporter statusReporter,
+        AccountsStore accountsStore,
+        SettingsManager settingsManager,
+        IEventBus eventBus,
+        TimeProvider timeProvider,
+        ILogger<OAuthTokenRefresher> logger)
     {
-        [TwitchOAuthRole.Bot] = new(1, 1),
-        [TwitchOAuthRole.Broadcaster] = new(1, 1),
-    };
+        ArgumentNullException.ThrowIfNull(tokenClient);
+        ArgumentNullException.ThrowIfNull(accountWriter);
+        ArgumentNullException.ThrowIfNull(statusReporter);
+        ArgumentNullException.ThrowIfNull(accountsStore);
+        ArgumentNullException.ThrowIfNull(settingsManager);
+        ArgumentNullException.ThrowIfNull(eventBus);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(logger);
 
-    private bool _isDisposed;
+        var strategy = new TwitchRefreshStrategy(
+            tokenClient,
+            accountWriter,
+            statusReporter,
+            accountsStore,
+            settingsManager,
+            eventBus,
+            logger);
 
-    public async Task<string?> GetAccessTokenAsync(TwitchOAuthRole role, CancellationToken ct = default)
-    {
-        var account = accountsStore.Load(role);
-
-        if (string.IsNullOrWhiteSpace(account.AccessToken))
-        {
-            return null;
-        }
-
-        if (account.StoredScopes.Length > 0
-            && !TwitchScopes.SetEquals(account.StoredScopes, account.Scopes))
-        {
-            await HandleScopeMismatchAsync(role, account, ct);
-            return null;
-        }
-
-        if (account.AccessTokenExpiresAt is { } expiresAt
-            && expiresAt - DateTimeOffset.UtcNow > TokenRefreshSkew)
-        {
-            return account.AccessToken;
-        }
-
-        return await RefreshAccessTokenAsync(role, account.AccessToken, ct);
+        _inner = new(
+            (role, contextId) => accountsStore.Load(role, contextId),
+            strategy,
+            eventBus,
+            timeProvider,
+            static account => account.UserId);
     }
 
-    public async Task<string> RefreshTokenAsync(
-        TwitchOAuthRole role,
+    public bool HasUsableAccessToken(PlatformAuthRole role)
+    {
+        return _inner.HasUsableAccessToken(role);
+    }
+
+    public bool HasUsableAccessToken(PlatformAuthRole role, string? contextId)
+    {
+        return _inner.HasUsableAccessToken(role, contextId);
+    }
+
+    public ValueTask<string?> GetAccessTokenAsync(
+        PlatformAuthRole role,
+        bool forceRefresh = false,
+        CancellationToken ct = default)
+    {
+        return _inner.GetAccessTokenAsync(role, forceRefresh, ct);
+    }
+
+    public ValueTask<string?> GetAccessTokenAsync(
+        PlatformAuthRole role,
+        string? contextId,
+        bool forceRefresh = false,
+        CancellationToken ct = default)
+    {
+        return _inner.GetAccessTokenAsync(role, contextId, forceRefresh, ct);
+    }
+
+    public Task<string> RefreshTokenAsync(
+        PlatformAuthRole role,
+        string clientId,
+        string clientSecret,
+        string refreshToken,
+        CancellationToken ct = default)
+    {
+        return RefreshTokenAsync(role, null, clientId, clientSecret, refreshToken, ct);
+    }
+
+    public Task<string> RefreshTokenAsync(
+        PlatformAuthRole role,
+        string? contextId,
         string clientId,
         string clientSecret,
         string refreshToken,
@@ -64,173 +99,255 @@ public sealed class OAuthTokenRefresher(
             throw new ArgumentException("Refresh token не может быть пустым", nameof(refreshToken));
         }
 
-        logger.LogInformation("Ручное обновление токена доступа для роли {Role}", role);
+        return _inner.RefreshTokenAsync(role, contextId, clientId, clientSecret, refreshToken, ct);
+    }
 
-        var semaphore = _refreshSemaphores[role];
-        await semaphore.WaitAsync(ct);
-        try
+    public Task<OAuthRefreshResult> RefreshTokenWithResultAsync(
+        PlatformAuthRole role,
+        string? contextId,
+        string clientId,
+        string clientSecret,
+        string refreshToken,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(refreshToken))
         {
-            return await RefreshTokenInternalAsync(role, clientId, clientSecret, refreshToken, ct);
+            throw new ArgumentException("Refresh token не может быть пустым", nameof(refreshToken));
         }
-        catch (OAuthRefreshRejectedException ex)
-        {
-            HandleRefreshRejected(role, ex, ct);
-            throw;
-        }
-        finally
-        {
-            semaphore.Release();
-        }
+
+        return _inner.RefreshTokenWithResultAsync(role, contextId, clientId, clientSecret, refreshToken, ct);
+    }
+
+    public void ResetRetryState(PlatformAuthRole role)
+    {
+        _inner.ResetRetryState(role);
+    }
+
+    public void ResetRetryState(PlatformAuthRole role, string? contextId)
+    {
+        _inner.ResetRetryState(role, contextId);
     }
 
     public void Dispose()
     {
-        if (_isDisposed)
-        {
-            return;
-        }
-
-        foreach (var semaphore in _refreshSemaphores.Values)
-        {
-            semaphore.Dispose();
-        }
-
-        _isDisposed = true;
+        _inner.Dispose();
     }
 
-    private async Task<string?> RefreshAccessTokenAsync(
-        TwitchOAuthRole role,
-        string staleToken,
-        CancellationToken ct)
+    private sealed class TwitchRefreshStrategy(
+        OAuthTokenClient tokenClient,
+        OAuthAccountWriter accountWriter,
+        OAuthStatusReporter statusReporter,
+        AccountsStore accountsStore,
+        SettingsManager settingsManager,
+        IEventBus eventBus,
+        ILogger<OAuthTokenRefresher> logger)
+        : IOAuthTokenRefreshStrategy<TwitchAccountSettings>
     {
-        var semaphore = _refreshSemaphores[role];
-        await semaphore.WaitAsync(ct);
-        try
+        private static readonly TimeSpan BaseRetryDelay = TimeSpan.FromSeconds(15);
+        private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromMinutes(5);
+
+        public StreamingPlatform Platform => StreamingPlatform.Twitch;
+
+        public TimeSpan TokenRefreshMargin => TwitchScopes.AccessTokenRefreshMargin;
+
+        public TimeSpan BaseTransientRetryDelay => BaseRetryDelay;
+
+        public TimeSpan MaxTransientRetryDelay => MaxRetryDelay;
+
+        public TimeSpan CredentialsRejectedCooldown => MaxRetryDelay;
+
+        public bool RefreshWhenExpirationMissing => true;
+
+        public bool AreStoredScopesValid(PlatformAuthRole role, TwitchAccountSettings account)
         {
-            var settings = settingsManager.Current.Twitch;
-            var account = accountsStore.Load(role);
+            return TwitchScopes.SetEquals(account.StoredScopes, account.Scopes);
+        }
 
-            if (!string.IsNullOrWhiteSpace(account.AccessToken)
-                && !string.Equals(account.AccessToken, staleToken, StringComparison.Ordinal))
-            {
-                logger.LogDebug("Refresh для роли {Role} пропущен: токен в хранилище уже сменился между чтением и захватом семафора", role);
-                return account.AccessToken;
-            }
+        public Task HandleScopeMismatchAsync(PlatformAuthRole role, TwitchAccountSettings accountSnapshot, CancellationToken ct)
+        {
+            return HandleScopeMismatchAsync(role, AuthContextIds.Default, accountSnapshot, ct);
+        }
 
-            if (string.IsNullOrWhiteSpace(account.RefreshToken))
-            {
-                logger.LogWarning("Refresh-токен для роли {Role} отсутствует — обновление невозможно, требуется ручная авторизация", role);
-                return null;
-            }
+        public async Task HandleScopeMismatchAsync(PlatformAuthRole role, string contextId, TwitchAccountSettings accountSnapshot, CancellationToken ct)
+        {
+            logger.LogWarning("Scope set роли {Role} (контекст {ContextId}) изменился – требуется повторная авторизация. Старые: [{Old}]. Новые: [{New}]",
+                role,
+                contextId,
+                string.Join(" ", accountSnapshot.StoredScopes),
+                string.Join(" ", accountSnapshot.Scopes));
+
+            var changeMsg = $"Требуется повторная авторизация Twitch ({PlatformAuthRoles.Describe(role)}): изменился набор прав.";
+            statusReporter.Report(role, changeMsg);
 
             try
             {
-                return await RefreshTokenInternalAsync(role, settings.ClientId, settings.ClientSecret, account.RefreshToken, ct);
+                await eventBus.PublishAsync(new BotConnectionStatusUpdated(changeMsg), ct);
             }
-            catch (OAuthRefreshRejectedException ex)
+            catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
             {
-                HandleRefreshRejected(role, ex, ct);
-                return null;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
+                logger.LogDebug(ex, "Публикация BotConnectionStatusUpdated (scope mismatch, роль {Role}) отменена", role);
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Сбой при обновлении токена роли {Role} (transient — refresh-токен сохранён)", role);
-                return null;
+                logger.LogError(ex, "Не удалось опубликовать BotConnectionStatusUpdated при scope mismatch (роль {Role})", role);
             }
-        }
-        finally
-        {
-            semaphore.Release();
-        }
-    }
 
-    private async Task<string> RefreshTokenInternalAsync(
-        TwitchOAuthRole role,
-        string clientId,
-        string clientSecret,
-        string refreshToken,
-        CancellationToken ct)
-    {
-        statusReporter.Report(role, "Обновление токена доступа...");
-
-        var formData = new Dictionary<string, string>
-        {
-            { "client_id", clientId },
-            { "client_secret", clientSecret },
-            { "refresh_token", refreshToken },
-            { "grant_type", "refresh_token" },
-        };
-
-        var tokenResponse = await tokenClient.PostTokenRequestAsync(formData, ct);
-        var validation = await tokenClient.ValidateAsync(tokenResponse.AccessToken, ct);
-
-        if (validation == null)
-        {
-            throw new InvalidOperationException("Twitch вернул токен, но Validate-эндпойнт его не подтвердил.");
+            accountsStore.Mutate(role, contextId, OAuthRoleHelpers.ClearAccountInPlace);
+            logger.LogInformation("Учётные данные роли {Role} (контекст {ContextId}) очищены из-за расхождения scope – ожидается повторная авторизация", role, contextId);
         }
 
-        OAuthRoleHelpers.VerifyLoginMatchesRole(role, validation, settingsManager, logger);
-
-        accountWriter.UpdateSettings(role,
-            tokenResponse.AccessToken,
-            tokenResponse.RefreshToken,
-            tokenResponse.Scope,
-            validation.Login,
-            validation.UserId,
-            tokenResponse.ExpiresIn);
-
-        logger.LogInformation("Refresh для роли {Role} выполнен успешно (login={Login}, expiresIn={ExpiresIn}s, scopes={ScopeCount})",
-            role,
-            validation.Login,
-            tokenResponse.ExpiresIn,
-            tokenResponse.Scope?.Count ?? 0);
-
-        statusReporter.Report(role, "Токен доступа обновлён успешно!");
-        return tokenResponse.AccessToken;
-    }
-
-    private async Task HandleScopeMismatchAsync(TwitchOAuthRole role, TwitchAccountSettings accountSnapshot, CancellationToken ct)
-    {
-        logger.LogWarning("Scope set роли {Role} изменился — требуется повторная авторизация. Старые: [{Old}]. Новые: [{New}]",
-            role,
-            string.Join(" ", accountSnapshot.StoredScopes),
-            string.Join(" ", accountSnapshot.Scopes));
-
-        var changeMsg = $"Требуется повторная авторизация Twitch ({OAuthRoleHelpers.DescribeRole(role)}): изменился набор прав.";
-        statusReporter.Report(role, changeMsg);
-
-        try
+        public bool TryReadBackgroundCredentials(out string clientId, out string clientSecret)
         {
-            await eventBus.PublishAsync(new BotConnectionStatusUpdated(changeMsg), ct);
-        }
-        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
-        {
-            logger.LogDebug(ex, "Публикация BotConnectionStatusUpdated (scope mismatch, роль {Role}) отменена", role);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Не удалось опубликовать BotConnectionStatusUpdated при scope mismatch (роль {Role})", role);
+            var settings = settingsManager.Current.Twitch;
+            clientId = settings.ClientId;
+            clientSecret = settings.ClientSecret;
+            return true;
         }
 
-        accountsStore.Mutate(role, OAuthRoleHelpers.ClearAccountInPlace);
-        logger.LogInformation("Учётные данные роли {Role} очищены из-за расхождения scope — ожидается повторная авторизация", role);
-    }
+        public Task<string> RefreshAndSaveAsync(
+            PlatformAuthRole role,
+            string clientId,
+            string clientSecret,
+            string refreshToken,
+            CancellationToken ct)
+        {
+            return RefreshAndSaveAsync(role, AuthContextIds.Default, clientId, clientSecret, refreshToken, ct);
+        }
 
-    private void HandleRefreshRejected(TwitchOAuthRole role, OAuthRefreshRejectedException exception, CancellationToken ct)
-    {
-        logger.LogWarning("Refresh-токен роли {Role} отвергнут Twitch (HTTP {Status}, code={ErrorCode}) — токены сброшены, требуется повторная авторизация",
-            role,
-            exception.HttpStatus,
-            exception.ErrorCode ?? "—");
+        public async Task<string> RefreshAndSaveAsync(
+            PlatformAuthRole role,
+            string contextId,
+            string clientId,
+            string clientSecret,
+            string refreshToken,
+            CancellationToken ct)
+        {
+            var result = await RefreshAndSaveWithResultAsync(role, contextId, clientId, clientSecret, refreshToken, ct);
+            return result.AccessToken;
+        }
 
-        var msg = $"Требуется повторная авторизация Twitch ({OAuthRoleHelpers.DescribeRole(role)}): refresh-токен отвергнут сервером.";
-        statusReporter.Report(role, msg);
-        _ = eventBus.PublishAsync(new BotConnectionStatusUpdated(msg), ct);
+        public async Task<OAuthRefreshResult> RefreshAndSaveWithResultAsync(
+            PlatformAuthRole role,
+            string contextId,
+            string clientId,
+            string clientSecret,
+            string refreshToken,
+            CancellationToken ct)
+        {
+            statusReporter.Report(role, "Обновление токена доступа...");
 
-        accountsStore.Mutate(role, OAuthRoleHelpers.ClearAccountInPlace);
+            var formData = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                { "client_id", clientId },
+                { "client_secret", clientSecret },
+                { "refresh_token", refreshToken },
+                { "grant_type", "refresh_token" },
+            };
+
+            var tokenResponse = await tokenClient.PostTokenRequestAsync(formData, ct);
+            var validation = await tokenClient.ValidateAsync(tokenResponse.AccessToken, ct);
+
+            if (validation == null)
+            {
+                throw new InvalidOperationException("Twitch вернул токен, но Validate-эндпойнт его не подтвердил.");
+            }
+
+            OAuthRoleHelpers.VerifyLoginMatchesRole(
+                role,
+                validation,
+                settingsManager,
+                logger,
+                checkBroadcasterChannel: AuthContextIds.IsDefault(contextId));
+
+            var persisted = accountWriter.UpdateSettings(
+                role,
+                contextId,
+                tokenResponse.AccessToken,
+                tokenResponse.RefreshToken,
+                tokenResponse.Scope,
+                validation.Login,
+                validation.UserId,
+                tokenResponse.ExpiresIn,
+                previousRefreshToken: refreshToken);
+
+            logger.LogInformation("Refresh для роли {Role} (контекст {ContextId}) выполнен успешно (login={Login}, expiresIn={ExpiresIn}s, scopes={ScopeCount})",
+                role,
+                contextId,
+                validation.Login,
+                tokenResponse.ExpiresIn,
+                tokenResponse.Scope?.Count ?? 0);
+
+            statusReporter.Report(role, "Токен доступа обновлён успешно!");
+            return new(tokenResponse.AccessToken, persisted);
+        }
+
+        public OAuthRefreshFailureKind ClassifyFailure(Exception exception)
+        {
+            return exception switch
+            {
+                OAuthRefreshRejectedException => OAuthRefreshFailureKind.RefreshTokenRejected,
+                OAuthTokenRequestException { IsCredentialsRejected: true } => OAuthRefreshFailureKind.CredentialsRejected,
+                _ => OAuthRefreshFailureKind.Transient,
+            };
+        }
+
+        public Task OnRefreshTokenRejectedAsync(PlatformAuthRole role, Exception exception, CancellationToken ct)
+        {
+            return OnRefreshTokenRejectedAsync(role, AuthContextIds.Default, exception, ct);
+        }
+
+        public Task OnRefreshTokenRejectedAsync(PlatformAuthRole role, string contextId, Exception exception, CancellationToken ct)
+        {
+            var rejected = (OAuthRefreshRejectedException)exception;
+            logger.LogWarning("Refresh-токен роли {Role} (контекст {ContextId}) отвергнут Twitch (HTTP {Status}, code={ErrorCode}) – токены сброшены, требуется повторная авторизация",
+                role,
+                contextId,
+                rejected.HttpStatus,
+                rejected.ErrorCode ?? "–");
+
+            var msg = $"Требуется повторная авторизация Twitch ({PlatformAuthRoles.Describe(role)}): refresh-токен отвергнут сервером.";
+            statusReporter.Report(role, msg);
+            _ = eventBus.PublishAsync(new BotConnectionStatusUpdated(msg), ct);
+
+            accountsStore.Mutate(role, contextId, OAuthRoleHelpers.ClearAccountInPlace);
+            return Task.CompletedTask;
+        }
+
+        public void OnCredentialsRejected(PlatformAuthRole role, Exception exception, DateTimeOffset pausedUntil)
+        {
+            var credentialsRejected = (OAuthTokenRequestException)exception;
+            logger.LogError(credentialsRejected, "Twitch отклонил учётные данные приложения при обновлении токена роли {Role} (HTTP {Status}) – обновление приостановлено до {NextAttempt:HH:mm:ss} UTC, проверьте Client ID и Client Secret",
+                role,
+                credentialsRejected.HttpStatus,
+                pausedUntil);
+
+            statusReporter.Report(role,
+                $"Twitch отклонил Client ID или Client Secret ({PlatformAuthRoles.Describe(role)}). Проверьте их в настройках – обновление токена приостановлено.");
+        }
+
+        public void OnTransientFailure(PlatformAuthRole role, Exception exception, DateTimeOffset nextAttemptAt)
+        {
+            logger.LogError(exception, "Сбой при обновлении токена роли {Role} (transient – refresh-токен сохранён), следующая попытка не раньше {NextAttempt:HH:mm:ss} UTC",
+                role,
+                nextAttemptAt);
+        }
+
+        public void OnMissingRefreshToken(PlatformAuthRole role)
+        {
+            logger.LogWarning("Refresh-токен для роли {Role} отсутствует – обновление невозможно, требуется ручная авторизация", role);
+        }
+
+        public void OnTokenReplacedWhileWaiting(PlatformAuthRole role)
+        {
+            logger.LogDebug("Refresh для роли {Role} пропущен: токен в хранилище уже сменился между чтением и захватом семафора", role);
+        }
+
+        public void OnRetryDeferred(PlatformAuthRole role, DateTimeOffset nextAttemptAt, int consecutiveFailures)
+        {
+            logger.LogDebug("Refresh для роли {Role} отложен до {NextAttempt:HH:mm:ss} UTC (неудач подряд: {Failures})",
+                role,
+                nextAttemptAt,
+                consecutiveFailures);
+        }
     }
 }

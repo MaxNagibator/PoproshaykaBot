@@ -1,5 +1,6 @@
 ﻿using PoproshaykaBot.Core.Obs;
 using PoproshaykaBot.Core.Settings;
+using PoproshaykaBot.Core.Settings.Obs;
 using System.Text.Json;
 
 namespace PoproshaykaBot.Core.Tests.Obs;
@@ -18,7 +19,7 @@ public sealed class ObsIntegrationServiceTests
             },
         };
 
-        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance);
+        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance, null);
         _settingsManager.Current.Returns(_settings);
         _client = new();
         _service = new(_client, _settingsManager, NullLogger<ObsIntegrationService>.Instance);
@@ -292,6 +293,14 @@ public sealed class ObsIntegrationServiceTests
     public async Task RefreshConfiguredChatSourcesAsyncSendsRefreshForEachConfiguredSourceAsync()
     {
         _client.EnqueueResponse("GetVersion", """{"obsVersion":"31.0.0","obsWebSocketVersion":"5.5.2"}""");
+        _client.EnqueueResponse("GetInputList", """
+                                                {
+                                                  "inputs": [
+                                                    {"inputName": "Chat Overlay", "inputKind": "browser_source", "unversionedInputKind": "browser_source"},
+                                                    {"inputName": "Secondary Chat", "inputKind": "browser_source", "unversionedInputKind": "browser_source"}
+                                                  ]
+                                                }
+                                                """);
 
         var refreshed = await _service.RefreshConfiguredChatSourcesAsync(new()
         {
@@ -317,9 +326,45 @@ public sealed class ObsIntegrationServiceTests
     }
 
     [Test]
+    public async Task RefreshConfiguredChatSourcesAsyncSkipsMissingAndNonBrowserSourcesWithoutSendingPressButtonAsync()
+    {
+        _client.EnqueueResponse("GetVersion", """{"obsVersion":"31.0.0","obsWebSocketVersion":"5.5.2"}""");
+        _client.EnqueueResponse("GetInputList", """
+                                                {
+                                                  "inputs": [
+                                                    {"inputName": "Chat Overlay", "inputKind": "browser_source", "unversionedInputKind": "browser_source"},
+                                                    {"inputName": "Mic/Aux", "inputKind": "wasapi_input_capture", "unversionedInputKind": "wasapi_input_capture"}
+                                                  ]
+                                                }
+                                                """);
+
+        var refreshed = await _service.RefreshConfiguredChatSourcesAsync(new()
+        {
+            Enabled = true,
+            ChatRefreshSources = ["Чатик попрошайка", "Mic/Aux", "Chat Overlay"],
+        }, CancellationToken.None);
+
+        Assert.That(refreshed, Is.EqualTo(1));
+
+        var refreshRequests = _client.Requests
+            .Where(request => string.Equals(request.RequestType, "PressInputPropertiesButton", StringComparison.Ordinal))
+            .Select(request => request.RequestData!.Value.GetProperty("inputName").GetString())
+            .ToArray();
+
+        Assert.That(refreshRequests, Is.EqualTo(["Chat Overlay"]));
+    }
+
+    [Test]
     public async Task RefreshConfiguredChatSourcesAsyncFallsBackToSourceNameWhenListEmptyAsync()
     {
         _client.EnqueueResponse("GetVersion", """{"obsVersion":"31.0.0","obsWebSocketVersion":"5.5.2"}""");
+        _client.EnqueueResponse("GetInputList", """
+                                                {
+                                                  "inputs": [
+                                                    {"inputName": "PoproshaykaBot Chat", "inputKind": "browser_source", "unversionedInputKind": "browser_source"}
+                                                  ]
+                                                }
+                                                """);
 
         var refreshed = await _service.RefreshConfiguredChatSourcesAsync(new()
         {
@@ -396,6 +441,39 @@ public sealed class ObsIntegrationServiceTests
         Assert.That(inputNames, Is.EqualTo(new[] { "Desktop Audio", "Mic/Aux" }));
     }
 
+    [Test]
+    public async Task Подключение_без_ответа_OBS_не_ставит_время_последнего_обмена()
+    {
+        var obsSettings = new ObsIntegrationSettings
+        {
+            Enabled = true,
+        };
+
+        await _service.ConnectAsync(obsSettings, CancellationToken.None);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_service.CurrentStatus.IsConnected, Is.True);
+            Assert.That(_service.LastExchangeAt, Is.Null);
+        }
+
+        _client.EnqueueResponse("GetVersion", """{"obsVersion":"31.0.0","obsWebSocketVersion":"5.5.2"}""");
+
+        await _service.ConnectAsync(obsSettings, CancellationToken.None);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_service.LastExchangeAt, Is.Not.Null);
+            Assert.That(_service.LastExchangeAt, Is.EqualTo(_client.LastExchangeAt));
+            Assert.That(_service.LastEventAt, Is.Null);
+        }
+
+        var eventTime = DateTimeOffset.UtcNow.AddSeconds(5);
+        _client.RecordEvent(eventTime);
+
+        Assert.That(_service.LastEventAt, Is.EqualTo(eventTime));
+    }
+
     private sealed class FakeObsWebSocketClient : IObsWebSocketClient
     {
         private readonly Dictionary<string, Queue<JsonElement?>> _responses = new(StringComparer.Ordinal);
@@ -408,9 +486,18 @@ public sealed class ObsIntegrationServiceTests
 
         public bool IsConnected { get; private set; }
 
+        public DateTimeOffset? LastExchangeAt { get; private set; }
+
+        public DateTimeOffset? LastEventAt { get; private set; }
+
         public int ConnectCount { get; private set; }
 
         public List<RequestRecord> Requests { get; } = [];
+
+        public void RecordEvent(DateTimeOffset timestamp)
+        {
+            LastEventAt = timestamp;
+        }
 
         public Task<ObsConnectionSnapshot> ConnectAsync(ObsConnectionOptions options, CancellationToken cancellationToken)
         {
@@ -431,6 +518,7 @@ public sealed class ObsIntegrationServiceTests
 
             if (_responses.TryGetValue(requestType, out var queue) && queue.Count > 0)
             {
+                LastExchangeAt = DateTimeOffset.UtcNow;
                 return Task.FromResult(queue.Dequeue());
             }
 

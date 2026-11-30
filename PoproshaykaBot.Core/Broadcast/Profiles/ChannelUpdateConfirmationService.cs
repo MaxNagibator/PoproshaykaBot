@@ -1,17 +1,18 @@
 ﻿using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
+using PoproshaykaBot.Core.Platforms;
 
 namespace PoproshaykaBot.Core.Broadcast.Profiles;
 
 public sealed class ChannelUpdateConfirmationService : IChannelUpdateConfirmation, IEventSubscriber, IDisposable
 {
-    private readonly object _expectationsLock = new();
+    private readonly Lock _expectationsLock = new();
     private readonly List<Expectation> _expectations = [];
     private readonly IDisposable _subscription;
 
     public ChannelUpdateConfirmationService(IEventBus eventBus)
     {
-        _subscription = eventBus.Subscribe<ChannelUpdated>(OnChannelUpdated);
+        _subscription = eventBus.SubscribePlatform<ChannelUpdated>(StreamingPlatform.Twitch, OnChannelUpdated);
     }
 
     public void Dispose()

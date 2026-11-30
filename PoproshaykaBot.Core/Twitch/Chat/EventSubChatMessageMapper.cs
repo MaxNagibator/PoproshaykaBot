@@ -1,4 +1,5 @@
 ﻿using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Platforms;
 using System.Text.Json;
 
 namespace PoproshaykaBot.Core.Twitch.Chat;
@@ -13,6 +14,7 @@ public static class EventSubChatMessageMapper
         }
 
         var channel = GetString(evt, "broadcaster_user_login");
+        var channelId = GetString(evt, "broadcaster_user_id");
         var messageId = GetString(evt, "message_id");
         var userId = GetString(evt, "chatter_user_id");
         var username = GetString(evt, "chatter_user_login");
@@ -31,7 +33,8 @@ public static class EventSubChatMessageMapper
                     && !string.IsNullOrEmpty(userId)
                     && string.Equals(userId, botUserId, StringComparison.Ordinal);
 
-        return new(channel,
+        return new(StreamingPlatform.Twitch,
+            channel,
             messageId,
             userId,
             username,
@@ -44,7 +47,8 @@ public static class EventSubChatMessageMapper
             isVip,
             isSubscriber,
             isBot,
-            color);
+            color,
+            channelId);
     }
 
     private static string NormalizeColor(string raw)

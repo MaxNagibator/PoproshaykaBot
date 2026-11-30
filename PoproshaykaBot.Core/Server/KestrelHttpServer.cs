@@ -13,13 +13,20 @@ public sealed class KestrelHttpServer(
     IEnumerable<IEndpointMapper> endpointMappers,
     ILogger<KestrelHttpServer> logger,
     ILoggerFactory loggerFactory)
-    : IAsyncDisposable
+    : IAsyncDisposable, IHttpServerStatus
 {
+    private static readonly HttpServerRuntimeSnapshot StoppedSnapshot = new(false, null);
+
     private readonly IReadOnlyList<IEndpointMapper> _endpointMappers = endpointMappers.ToArray();
 
     private WebApplication? _app;
+    private volatile HttpServerRuntimeSnapshot _runtimeSnapshot = StoppedSnapshot;
 
-    public bool IsRunning { get; private set; }
+    public bool IsRunning => _runtimeSnapshot.IsRunning;
+
+    public int? Port => _runtimeSnapshot.Port;
+
+    public HttpServerRuntimeSnapshot CaptureSnapshot() => _runtimeSnapshot;
 
     public async Task StartAsync()
     {
@@ -72,12 +79,20 @@ public sealed class KestrelHttpServer(
 
             await _app.StartAsync();
 
-            IsRunning = true;
+            _runtimeSnapshot = new(true, port);
 
             logger.LogInformation("HTTP сервер запущен на порту {Port}", port);
         }
         catch (Exception ex)
         {
+            await sseService.StopAsync();
+
+            if (_app != null)
+            {
+                await _app.DisposeAsync();
+                _app = null;
+            }
+
             logger.LogError(ex, "Ошибка запуска HTTP сервера на порту {Port}", port);
             throw new InvalidOperationException($"Не удалось запустить HTTP-сервер на порту {port}", ex);
         }
@@ -92,7 +107,7 @@ public sealed class KestrelHttpServer(
 
         try
         {
-            IsRunning = false;
+            _runtimeSnapshot = StoppedSnapshot;
             await sseService.StopAsync();
 
             if (_app != null)

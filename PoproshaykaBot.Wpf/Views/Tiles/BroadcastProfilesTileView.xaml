@@ -1,0 +1,315 @@
+﻿<UserControl x:Class="PoproshaykaBot.Wpf.Views.Tiles.BroadcastProfilesTileView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Tiles"
+             xmlns:profiles="clr-namespace:PoproshaykaBot.Core.Broadcast.Profiles;assembly=PoproshaykaBot.Core"
+             xmlns:platformControls="clr-namespace:PoproshaykaBot.Wpf.Views.Controls"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance vm:BroadcastProfilesTileViewModel}"
+             d:DesignHeight="320"
+             d:DesignWidth="780">
+
+    <UserControl.Resources>
+        <Style x:Key="ProfileCard"
+               TargetType="Border"
+               BasedOn="{StaticResource Card.Inset}">
+            <Setter Property="Margin"
+                    Value="0,0,8,8" />
+            <Setter Property="Padding"
+                    Value="10" />
+        </Style>
+
+        <Style x:Key="ProfileCardMeta"
+               TargetType="TextBlock">
+            <Setter Property="Foreground"
+                    Value="{DynamicResource Fg.Secondary}" />
+            <Setter Property="FontSize"
+                    Value="{DynamicResource Font.Size.XS}" />
+            <Setter Property="TextTrimming"
+                    Value="CharacterEllipsis" />
+        </Style>
+
+        <Style x:Key="ProfileCardAction"
+               TargetType="Button"
+               BasedOn="{StaticResource Button.Secondary}">
+            <Setter Property="MinHeight"
+                    Value="0" />
+            <Setter Property="Padding"
+                    Value="10,3" />
+            <Setter Property="FontSize"
+                    Value="{DynamicResource Font.Size.S}" />
+        </Style>
+
+        <DataTemplate x:Key="ProfileCardTemplate"
+                      DataType="{x:Type vm:BroadcastProfileItemViewModel}">
+            <Border x:Name="Card"
+                    Style="{StaticResource ProfileCard}"
+                    ToolTip="{Binding SyncToolTip}"
+                    ToolTipService.IsEnabled="{Binding HasSyncToolTip}"
+                    AutomationProperties.ItemStatus="{Binding ActiveStatusText}">
+                <Border.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Применить" Command="{Binding ApplyCommand}" />
+                        <Separator />
+                        <MenuItem Header="Редактировать…" Command="{Binding EditCommand}" />
+                        <MenuItem Header="Дублировать" Command="{Binding DuplicateCommand}" />
+                        <Separator />
+                        <MenuItem Header="Удалить" Command="{Binding DeleteCommand}" />
+                    </ContextMenu>
+                </Border.ContextMenu>
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Border x:Name="ActiveEdge"
+                            Grid.Row="0"
+                            Grid.RowSpan="3"
+                            Width="3"
+                            Margin="-8,-4,0,-4"
+                            HorizontalAlignment="Left"
+                            CornerRadius="{DynamicResource Radius.S}"
+                            IsHitTestVisible="False"
+                            Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibility}}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background"
+                                        Value="{DynamicResource Border.Strong}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SyncState}"
+                                                 Value="{x:Static profiles:BroadcastProfileSyncState.Synced}">
+                                        <Setter Property="Background"
+                                                Value="{DynamicResource State.Success}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding SyncState}"
+                                                 Value="{x:Static profiles:BroadcastProfileSyncState.Drifted}">
+                                        <Setter Property="Background"
+                                                Value="{DynamicResource State.Warning}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                    </Border>
+
+                    <Grid x:Name="CardHeader"
+                          Grid.Row="0"
+                          Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MinWidth="64" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="1"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    Margin="4,0,0,0">
+                            <ItemsControl ItemsSource="{Binding TargetPlatforms}"
+                                          Focusable="False"
+                                          VerticalAlignment="Center">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="Transparent"
+                                                ToolTip="{Binding DisplayName}"
+                                                Margin="0,0,4,0"
+                                                VerticalAlignment="Center">
+                                            <platformControls:PlatformIconView Platform="{Binding Platform, Mode=OneWay}"
+                                                                               AutomationProperties.Name="{Binding DisplayName}"
+                                                                               Width="12"
+                                                                               Height="12" />
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <Border Style="{StaticResource Badge}"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasNumberPlaceholder, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock Text="{Binding NumberBadge}"
+                                           FontFamily="{DynamicResource Font.Mono}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding Name}"
+                                   FontSize="{DynamicResource Font.Size.M}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Fg.Primary}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Name}"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+
+                    <StackPanel x:Name="CardDetails"
+                                Grid.Row="1">
+                        <TextBlock Text="{Binding TitleDisplay}"
+                                   Style="{StaticResource ProfileCardMeta}"
+                                   FontStyle="Italic"
+                                   Margin="0,2,0,0"
+                                   ToolTip="{Binding TitleDisplay}"
+                                   Visibility="{Binding HasTitleDisplay, Converter={StaticResource BoolToVisibility}}" />
+
+                        <TextBlock Text="{Binding MetaLine}"
+                                   Style="{StaticResource ProfileCardMeta}"
+                                   Margin="0,2,0,0"
+                                   ToolTip="{Binding MetaLine}"
+                                   Visibility="{Binding HasMetaLine, Converter={StaticResource BoolToVisibility}}" />
+
+                    </StackPanel>
+
+                    <WrapPanel x:Name="CardActions"
+                               Grid.Row="2"
+                               HorizontalAlignment="Right"
+                               Margin="0,6,0,0">
+                        <Button Command="{Binding ApplyCommand}">
+                            <Button.Style>
+                                <Style TargetType="Button"
+                                       BasedOn="{StaticResource ProfileCardAction}">
+                                    <Setter Property="Content"
+                                            Value="Применить" />
+                                    <Setter Property="ToolTip"
+                                            Value="Применить профиль к каналу" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsApplyInFlight}"
+                                                     Value="True">
+                                            <Setter Property="Content"
+                                                    Value="Применяю…" />
+                                            <Setter Property="ToolTip"
+                                                    Value="Профиль применяется к каналу" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <StackPanel Orientation="Horizontal"
+                                    Margin="8,0,0,0"
+                                    Visibility="{Binding HasNumberPlaceholder, Converter={StaticResource BoolToVisibility}}">
+                            <Button Content="–"
+                                    Command="{Binding DecrementNumberCommand}"
+                                    Style="{StaticResource ProfileCardAction}"
+                                    Padding="8,3"
+                                    ToolTip="Уменьшить номер"
+                                    AutomationProperties.Name="Уменьшить номер" />
+                            <TextBlock Text="{Binding NumberBadge}"
+                                       FontFamily="{DynamicResource Font.Mono}"
+                                       FontSize="{DynamicResource Font.Size.S}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       VerticalAlignment="Center"
+                                       Margin="6,0" />
+                            <Button Content="+"
+                                    Command="{Binding IncrementNumberCommand}"
+                                    Style="{StaticResource ProfileCardAction}"
+                                    Padding="8,3"
+                                    ToolTip="Увеличить номер"
+                                    AutomationProperties.Name="Увеличить номер" />
+                        </StackPanel>
+                    </WrapPanel>
+
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="{Binding UnsavedNotice}"
+                   FontSize="{DynamicResource Font.Size.S}"
+                   Foreground="{DynamicResource State.WarningText}"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,8"
+                   AutomationProperties.LiveSetting="Polite"
+                   Visibility="{Binding UnsavedNotice, Converter={StaticResource NullToVisibility}}" />
+
+        <DockPanel Grid.Row="1"
+                   LastChildFill="True"
+                   Margin="0,0,0,8"
+                   Visibility="{Binding HasStatusMessage, Converter={StaticResource BoolToVisibility}}">
+            <Button DockPanel.Dock="Right"
+                    Content="Повторить"
+                    Command="{Binding RetryLastApplyCommand, FallbackValue={x:Null}}"
+                    Style="{StaticResource ProfileCardAction}"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Center"
+                    AutomationProperties.AutomationId="BroadcastProfilesRetry"
+                    Visibility="{Binding CanRetryLastApply, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
+            <TextBlock x:Name="StatusLine"
+                       Text="{Binding StatusMessage}"
+                       FontSize="{DynamicResource Font.Size.S}"
+                       TextWrapping="Wrap"
+                       VerticalAlignment="Center"
+                       Visibility="{Binding HasStatusMessage, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource Fg.Secondary}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsStatusWarning}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource State.WarningText}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsStatusError}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource State.ErrorText}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </DockPanel>
+
+        <TextBlock Grid.Row="2"
+                   Text="Профилей нет – добавьте кнопкой «+» в заголовке"
+                   Style="{StaticResource TextBlock.Subtle}"
+                   FontSize="{DynamicResource Font.Size.S}"
+                   TextWrapping="Wrap"
+                   VerticalAlignment="Top"
+                   Visibility="{Binding HasProfiles, Converter={StaticResource InverseBoolToVisibility}}" />
+
+        <ScrollViewer Grid.Row="2"
+                      AutomationProperties.Name="Профили эфира"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Visibility="{Binding HasProfiles, Converter={StaticResource BoolToVisibility}}">
+            <ItemsControl ItemsSource="{Binding Items}"
+                          Margin="0,0,-8,0"
+                          VerticalAlignment="Top"
+                          ItemTemplate="{StaticResource ProfileCardTemplate}"
+                          SizeChanged="OnCardsSizeChanged">
+                <ItemsControl.Style>
+                    <Style TargetType="ItemsControl">
+                        <Setter Property="ItemsPanel">
+                            <Setter.Value>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="{Binding CardColumns, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                </ItemsPanelTemplate>
+                            </Setter.Value>
+                        </Setter>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CardColumns, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                         Value="1">
+                                <Setter Property="ItemsPanel">
+                                    <Setter.Value>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel />
+                                        </ItemsPanelTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ItemsControl.Style>
+            </ItemsControl>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

@@ -1,29 +1,30 @@
 ﻿using Microsoft.Extensions.Logging;
-using PoproshaykaBot.Core.Infrastructure;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings;
+using PoproshaykaBot.Core.Twitch.Chat;
 
 namespace PoproshaykaBot.Core.Chat.Handlers;
 
-public sealed class FarewellMessageHandler : IEventHandler<BotLifecyclePhaseChanged>, IEventSubscriber, IDisposable
+public sealed class FarewellMessageHandler : IEventHandler<PlatformConnectionChanged>, IEventSubscriber, IDisposable
 {
-    private readonly IChannelProvider _channelProvider;
+    private readonly IChatPlatformRegistry _platformRegistry;
     private readonly AudienceTracker _audienceTracker;
-    private readonly IChatMessenger _messenger;
+    private readonly IBroadcastMessenger _messenger;
     private readonly SettingsManager _settingsManager;
     private readonly ILogger<FarewellMessageHandler> _logger;
     private readonly IDisposable _subscription;
 
     public FarewellMessageHandler(
-        IChannelProvider channelProvider,
+        IChatPlatformRegistry platformRegistry,
         AudienceTracker audienceTracker,
-        IChatMessenger messenger,
+        IBroadcastMessenger messenger,
         SettingsManager settingsManager,
         IEventBus eventBus,
         ILogger<FarewellMessageHandler> logger)
     {
-        _channelProvider = channelProvider;
+        _platformRegistry = platformRegistry;
         _audienceTracker = audienceTracker;
         _messenger = messenger;
         _settingsManager = settingsManager;
@@ -31,42 +32,50 @@ public sealed class FarewellMessageHandler : IEventHandler<BotLifecyclePhaseChan
         _subscription = eventBus.Subscribe(this);
     }
 
-    public Task HandleAsync(BotLifecyclePhaseChanged @event, CancellationToken cancellationToken)
+    public Task HandleAsync(PlatformConnectionChanged @event, CancellationToken cancellationToken)
     {
         if (@event.Phase != BotLifecyclePhase.Disconnecting)
         {
             return Task.CompletedTask;
         }
 
-        var channel = _channelProvider.Channel;
-
-        if (string.IsNullOrWhiteSpace(channel))
+        if (!_platformRegistry.TryGet(@event.Platform, out var platform) || !platform.IsConnected)
         {
-            _logger.LogWarning("Прощальные сообщения пропущены: канал бота не известен (BotJoinedChannel ещё не публиковался или уже сброшен)");
+            _logger.LogDebug("Прощальное сообщение для {Platform} пропущено: бот не заходил в канал в этой сессии", @event.Platform);
             return Task.CompletedTask;
         }
 
-        var messages = new List<string>();
-
         var messageSettings = _settingsManager.Current.Twitch.Messages;
-        var activeUsers = _audienceTracker.ActiveUserCount;
 
         if (!messageSettings.FarewellEnabled)
         {
             _logger.LogInformation("Коллективное прощание выключено настройкой Messages.FarewellEnabled");
         }
-        else if (activeUsers == 0)
-        {
-            _logger.LogInformation("Коллективное прощание пропущено: AudienceTracker пуст — ни одного нефильтрованного сообщения за сессию");
-        }
-        else
-        {
-            var collectiveFarewell = _audienceTracker.CreateCollectiveFarewell();
 
-            if (!string.IsNullOrWhiteSpace(collectiveFarewell))
+        var audience = _audienceTracker.ForPlatform(platform.Id);
+        var activeUsers = audience.ActiveUserCount;
+        var messages = new List<string>();
+
+        if (messageSettings.FarewellEnabled)
+        {
+            if (activeUsers == 0)
             {
-                messages.Add(collectiveFarewell);
-                _logger.LogInformation("Сформировано коллективное прощание для {Count} зрителей", activeUsers);
+                _logger.LogInformation(
+                    "Коллективное прощание для {Platform} пропущено: AudienceTracker пуст – ни одного нефильтрованного сообщения за сессию",
+                    platform.Id);
+            }
+            else
+            {
+                var collectiveFarewell = audience.CreateCollectiveFarewell();
+
+                if (!string.IsNullOrWhiteSpace(collectiveFarewell))
+                {
+                    messages.Add(collectiveFarewell);
+                    _logger.LogInformation(
+                        "Сформировано коллективное прощание для {Platform} для {Count} зрителей",
+                        platform.Id,
+                        activeUsers);
+                }
             }
         }
 
@@ -78,7 +87,7 @@ public sealed class FarewellMessageHandler : IEventHandler<BotLifecyclePhaseChan
 
         if (messages.Count == 0)
         {
-            _logger.LogDebug("На фазе Disconnecting не сформировано ни одного прощального сообщения");
+            _logger.LogDebug("На фазе Disconnecting не сформировано ни одного прощального сообщения для {Platform}", platform.Id);
             return Task.CompletedTask;
         }
 
@@ -86,12 +95,26 @@ public sealed class FarewellMessageHandler : IEventHandler<BotLifecyclePhaseChan
 
         try
         {
-            _messenger.Send(text);
-            _logger.LogInformation("Прощальное сообщение поставлено в очередь ChatSender ({Length} симв.)", text.Length);
+            var result = _messenger.Send(platform.Id, text, ChatSendCategory.Greeting);
+
+            if (result is ChatEnqueueResult.Queued)
+            {
+                _logger.LogInformation(
+                    "Прощальное сообщение для {Platform} поставлено в очередь ({Length} симв.)",
+                    platform.Id,
+                    text.Length);
+            }
+            else
+            {
+                _logger.LogDebug(
+                    "Прощальное сообщение для {Platform} не поставлено в очередь ChatSender: {Reason}",
+                    platform.Id,
+                    ChatEnqueueResults.DescribeRefusal(result));
+            }
         }
         catch (Exception exception)
         {
-            _logger.LogError(exception, "Не удалось поставить прощальное сообщение в очередь ChatSender");
+            _logger.LogError(exception, "Не удалось поставить прощальное сообщение для {Platform} в очередь", platform.Id);
         }
 
         return Task.CompletedTask;

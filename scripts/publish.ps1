@@ -23,7 +23,7 @@
 .EXAMPLE
     pwsh ./scripts/publish.ps1
     pwsh ./scripts/publish.ps1 -Arch x64 -Variant portable
-    pwsh ./scripts/publish.ps1 -Version 3.0.0.4
+    pwsh ./scripts/publish.ps1 -Version 3.2.0
 #>
 
 [CmdletBinding()]
@@ -40,15 +40,18 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
-$projectDir = Join-Path $repoRoot 'PoproshaykaBot.WinForms'
+$projectDir = Join-Path $repoRoot 'PoproshaykaBot.Wpf'
+$csprojPath = Join-Path $projectDir 'PoproshaykaBot.Wpf.csproj'
 $propsPath = Join-Path $repoRoot 'Directory.Build.props'
 
 if (-not $Version) {
     [xml]$props = Get-Content -LiteralPath $propsPath
-    $Version = $props.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-    if (-not $Version) {
+    $versionNode = $props.SelectSingleNode('/Project/PropertyGroup/Version')
+    if (-not $versionNode) {
         throw "Не удалось извлечь <Version> из $propsPath."
     }
+
+    $Version = $versionNode.InnerText.Trim()
 }
 
 if (-not $OutputDir) {
@@ -62,9 +65,39 @@ Write-Output "Выходная папка: $OutputDir"
 
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 
-$publishRoot = Join-Path $projectDir 'publish'
+$slot = $env:POPROSHAYKA_BUILD_SLOT
+$publishRoot = if (-not [string]::IsNullOrWhiteSpace($slot)) {
+    Join-Path $projectDir "publish-$slot"
+}
+else {
+    Join-Path $projectDir 'publish'
+}
 if (Test-Path -LiteralPath $publishRoot) {
     Remove-Item -LiteralPath $publishRoot -Recurse -Force
+}
+
+function Clear-IntermediateOutputs {
+    $currentSlot = $env:POPROSHAYKA_BUILD_SLOT
+    foreach ($projectName in @('PoproshaykaBot.Core', 'PoproshaykaBot.Wpf')) {
+        $objRoot = Join-Path $repoRoot $projectName 'obj'
+        if (-not (Test-Path -LiteralPath $objRoot)) {
+            continue
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($currentSlot)) {
+            $slotObjDir = Join-Path $objRoot $currentSlot
+            if (Test-Path -LiteralPath $slotObjDir) {
+                Remove-Item -LiteralPath $slotObjDir -Recurse -Force
+            }
+        }
+        else {
+            Get-ChildItem -LiteralPath $objRoot -File | Remove-Item -Force
+            $releaseDir = Join-Path $objRoot 'Release'
+            if (Test-Path -LiteralPath $releaseDir) {
+                Remove-Item -LiteralPath $releaseDir -Recurse -Force
+            }
+        }
+    }
 }
 
 function Invoke-DotnetPublish {
@@ -73,9 +106,12 @@ function Invoke-DotnetPublish {
         [string]$Variant
     )
 
+    Clear-IntermediateOutputs
+
     $variantDir = Join-Path $publishRoot $Variant
     $publishArgs = @(
         'publish',
+        $csprojPath,
         '--configuration', 'Release',
         '--runtime', "win-$Arch",
         '--output', $variantDir,
@@ -98,18 +134,12 @@ function Invoke-DotnetPublish {
 
     Write-Output ""
     Write-Output "==> dotnet $($publishArgs -join ' ')"
-    Push-Location $projectDir
-    try {
-        & dotnet @publishArgs
-        if ($LASTEXITCODE -ne 0) {
-            throw "dotnet publish завершился с кодом $LASTEXITCODE (arch=$Arch, variant=$Variant)."
-        }
-    }
-    finally {
-        Pop-Location
+    & dotnet @publishArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet publish завершился с кодом $LASTEXITCODE (arch=$Arch, variant=$Variant)."
     }
 
-    $sourceExe = Join-Path $variantDir 'PoproshaykaBot.WinForms.exe'
+    $sourceExe = Join-Path $variantDir 'PoproshaykaBot.Wpf.exe'
     if (-not (Test-Path -LiteralPath $sourceExe)) {
         throw "Ожидаемый файл не найден: $sourceExe"
     }
@@ -130,25 +160,37 @@ function Invoke-DotnetPublish {
     Write-Output "  -> $zipName"
 }
 
+function Get-TargetFramework {
+    $match = Select-String -LiteralPath $csprojPath -Pattern '<TargetFramework>(.*?)</TargetFramework>'
+    if (-not $match) {
+        throw "Не удалось извлечь <TargetFramework> из $csprojPath."
+    }
+
+    return $match.Matches[0].Groups[1].Value.Trim()
+}
+
 function Write-ReleaseMetadata {
     param(
         [string]$Arch
     )
 
-    $exes = @(Get-ChildItem -LiteralPath $OutputDir -Filter "PoproshaykaBot-v$Version-$Arch*.exe")
-    if ($exes.Count -eq 0) {
+    $files = @(
+        Get-ChildItem -LiteralPath $OutputDir -Filter "PoproshaykaBot-v$Version-$Arch*.exe"
+        Get-ChildItem -LiteralPath $OutputDir -Filter "PoproshaykaBot-v$Version-$Arch*.zip"
+    ) | Sort-Object Name
+
+    if ($files.Count -eq 0) {
         return
     }
 
     $sumsPath = Join-Path $OutputDir "SHA256SUMS-$Arch.txt"
-    $lines = foreach ($exe in $exes) {
-        $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLower()
-        "$hash  $($exe.Name)"
+    $lines = foreach ($file in $files) {
+        $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLower()
+        "$hash  $($file.Name)"
     }
     Set-Content -LiteralPath $sumsPath -Value $lines -Encoding ascii
 
-    $csprojPath = Join-Path $projectDir 'PoproshaykaBot.WinForms.csproj'
-    $tfm = (Select-String -LiteralPath $csprojPath -Pattern '<TargetFramework>(.*?)</TargetFramework>').Matches[0].Groups[1].Value
+    $tfm = Get-TargetFramework
     $runtimePath = Join-Path $OutputDir "RUNTIME-$Arch.txt"
     Set-Content -LiteralPath $runtimePath -Value $tfm -Encoding ascii -NoNewline
 
@@ -156,16 +198,19 @@ function Write-ReleaseMetadata {
     Write-Output "  -> RUNTIME-$Arch.txt"
 }
 
-foreach ($a in $Arch) {
-    foreach ($v in $Variant) {
-        Invoke-DotnetPublish -Arch $a -Variant $v
+try {
+    foreach ($a in $Arch) {
+        foreach ($v in $Variant) {
+            Invoke-DotnetPublish -Arch $a -Variant $v
+        }
+
+        Write-ReleaseMetadata -Arch $a
     }
-
-    Write-ReleaseMetadata -Arch $a
 }
-
-if (Test-Path -LiteralPath $publishRoot) {
-    Remove-Item -LiteralPath $publishRoot -Recurse -Force
+finally {
+    if (Test-Path -LiteralPath $publishRoot) {
+        Remove-Item -LiteralPath $publishRoot -Recurse -Force
+    }
 }
 
 Write-Output ""

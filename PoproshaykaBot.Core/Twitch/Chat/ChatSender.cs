@@ -1,7 +1,12 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
+using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Twitch.Helix;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Threading.Channels;
 
@@ -12,11 +17,15 @@ public sealed class ChatSender(
     ITwitchHelixClient helix,
     IBroadcasterIdProvider broadcasterIdProvider,
     IBotUserIdProvider botUserIdProvider,
-    ILogger<ChatSender> logger)
+    ITargetChannelProvider targetChannelProvider,
+    CommandResponseTracker commandResponseTracker,
+    ILogger<ChatSender> logger,
+    PlatformChannelRegistry? channelRegistry = null)
     : IHostedComponent
 {
     private const int MaxMessageLength = 500;
     private const int MaxSendAttempts = 5;
+    private const int QueueCapacity = 1000;
     private const double RateLimitMaxDelaySeconds = 30.0;
     private static readonly TimeSpan SendInterval = TimeSpan.FromMilliseconds(750);
     private static readonly TimeSpan MaxDrainTimeout = TimeSpan.FromSeconds(120);
@@ -27,15 +36,30 @@ public sealed class ChatSender(
     private Task? _backgroundTask;
     private CancellationTokenSource? _cts;
 
-    private enum SendOutcome
-    {
-        Done = 0,
-        RateLimited = 1,
-    }
+    private long _sentCount;
+    private long _failedCount;
+    private long _lastSentAtUtcTicks;
 
     public string Name => "Отправитель сообщений чата (Helix)";
 
     public int StartOrder => 50;
+
+    public int QueueLength => _channel.Reader.CanCount ? _channel.Reader.Count : 0;
+
+    public int QueueMaxLength => QueueCapacity;
+
+    public long SentCount => Interlocked.Read(ref _sentCount);
+
+    public long FailedCount => Interlocked.Read(ref _failedCount);
+
+    public DateTimeOffset? LastSentAt
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _lastSentAtUtcTicks);
+            return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+        }
+    }
 
     public Task StartAsync(IProgress<string> progress, CancellationToken cancellationToken)
     {
@@ -45,7 +69,7 @@ public sealed class ChatSender(
         }
 
         _cts = new();
-        _backgroundTask = RunAsync(_cts.Token);
+        _backgroundTask = RunAsync(_channel, _cts.Token);
         _ = WarmupAsync(_cts.Token);
         logger.LogInformation("ChatSender запущен");
         return Task.CompletedTask;
@@ -59,6 +83,7 @@ public sealed class ChatSender(
 
         if (_backgroundTask == null)
         {
+            CompletePending(_channel);
             return;
         }
 
@@ -76,7 +101,7 @@ public sealed class ChatSender(
         {
             var remaining = _channel.Reader.CanCount ? _channel.Reader.Count : -1;
             logger.LogWarning(timeoutEx,
-                "ChatSender: дренаж очереди прерван (в очереди осталось {Remaining}) — не все сообщения отправлены, принудительная остановка",
+                "ChatSender: дренаж очереди прерван (в очереди осталось {Remaining}) – не все сообщения отправлены, принудительная остановка",
                 remaining);
 
             if (_cts != null)
@@ -104,41 +129,133 @@ public sealed class ChatSender(
         }
     }
 
-    public async Task EnqueueAsync(
+    public Task EnqueueAsync(
         string message,
         string? replyParentMessageId,
+        CommandResponseMark? commandResponse,
         CancellationToken cancellationToken)
+    {
+        Enqueue(message, replyParentMessageId, commandResponse);
+        return Task.CompletedTask;
+    }
+
+    public ChatEnqueueResult Enqueue(string message, string? replyParentMessageId, CommandResponseMark? commandResponse, ChatOrigin? origin = null)
+    {
+        return Enqueue(message, replyParentMessageId, commandResponse, null, origin);
+    }
+
+    public TrackedChatSend EnqueueTracked(string message)
+    {
+        List<Task<ChatDeliveryStatus>> parts = [];
+        var result = Enqueue(message, null, null, null, null, parts);
+        return new(result, result == ChatEnqueueResult.Queued ? AggregateDeliveryAsync(parts) : null);
+    }
+
+    private static async Task<ChatAccountSendResult> AggregateDeliveryAsync(List<Task<ChatDeliveryStatus>> parts)
+    {
+        var outcomes = await Task.WhenAll(parts).ConfigureAwait(false);
+        var sent = outcomes.Count(outcome => outcome == ChatDeliveryStatus.Sent);
+        var result = sent == outcomes.Length ? ChatDeliveryStatus.Sent
+            : outcomes.First(outcome => outcome != ChatDeliveryStatus.Sent);
+        return new(ChatEnqueueResult.Queued, result, sent);
+    }
+
+    public Task EnqueueWhisperAsync(
+        string message,
+        string toUserId,
+        string fallbackReplyParentMessageId,
+        CommandResponseMark? commandResponse,
+        CancellationToken cancellationToken,
+        ChatOrigin? origin = null)
+    {
+        WhisperRoute? whisper = null;
+
+        if (string.IsNullOrWhiteSpace(toUserId))
+        {
+            logger.LogWarning("ChatSender: шёпот не отправлен – неизвестен id вызвавшего, ответ уходит реплаем на его сообщение");
+        }
+        else
+        {
+            whisper = new(toUserId);
+        }
+
+        Enqueue(message, fallbackReplyParentMessageId, commandResponse, whisper, origin);
+        return Task.CompletedTask;
+    }
+
+    private ChatEnqueueResult Enqueue(
+        string message,
+        string? replyParentMessageId,
+        CommandResponseMark? commandResponse,
+        WhisperRoute? whisper,
+        ChatOrigin? origin,
+        List<Task<ChatDeliveryStatus>>? parts = null)
     {
         if (string.IsNullOrWhiteSpace(message))
         {
-            return;
+            return ChatEnqueueResult.EmptyMessage;
+        }
+
+        if (origin is not null && (!origin.IsCurrent || origin.Channel.Platform != StreamingPlatform.Twitch))
+        {
+            return ChatEnqueueResult.NotConnected;
+        }
+
+        var target = targetChannelProvider.Current;
+
+        if (!target.IsSendingAllowed)
+        {
+            logger.LogInformation("Режим наблюдателя ({Channel}): сообщение не отправлено – {Message}",
+                target.Login,
+                message);
+
+            return ChatEnqueueResult.ObserverMode;
         }
 
         var channel = _channel;
+        var anyQueued = false;
+        var refusal = ChatEnqueueResult.QueueFull;
 
         foreach (var chunk in SplitByLength(message, MaxMessageLength))
         {
-            var item = new ChatSendItem(chunk, replyParentMessageId);
+            var completion = parts is null ? null
+                : new TaskCompletionSource<ChatDeliveryStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (completion is not null)
+            {
+                parts!.Add(completion.Task);
+            }
+
+            var item = new ChatSendItem(chunk, replyParentMessageId, target.Login, commandResponse, whisper, origin, completion);
 
             if (channel.Writer.TryWrite(item))
             {
+                anyQueued = true;
                 continue;
             }
+
+            Interlocked.Increment(ref _failedCount);
 
             if (channel.Reader.Completion.IsCompleted)
             {
                 logger.LogWarning("ChatSender: канал закрыт, сообщение отброшено (длина сообщения {Length} символов)", chunk.Length);
+                refusal = ChatEnqueueResult.QueueClosed;
             }
             else
             {
                 logger.LogWarning("ChatSender: очередь переполнена, сообщение отброшено (длина сообщения {Length} символов)", chunk.Length);
+                refusal = ChatEnqueueResult.QueueFull;
             }
+
+            completion?.TrySetResult(refusal == ChatEnqueueResult.QueueClosed
+                ? ChatDeliveryStatus.QueueClosed : ChatDeliveryStatus.Rejected);
         }
+
+        return anyQueued ? ChatEnqueueResult.Queued : refusal;
     }
 
     private static Channel<ChatSendItem> CreateChannel()
     {
-        return Channel.CreateBounded<ChatSendItem>(new BoundedChannelOptions(1000)
+        return Channel.CreateBounded<ChatSendItem>(new BoundedChannelOptions(QueueCapacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true,
@@ -191,39 +308,62 @@ public sealed class ChatSender(
         }
     }
 
-    private async Task RunAsync(CancellationToken ct)
+    private async Task RunAsync(Channel<ChatSendItem> channel, CancellationToken ct)
     {
         var lastSendStartedAt = DateTimeOffset.MinValue;
 
         try
         {
-            await foreach (var item in _channel.Reader.ReadAllAsync(ct))
+            await foreach (var item in channel.Reader.ReadAllAsync(ct))
             {
-                var elapsed = DateTimeOffset.UtcNow - lastSendStartedAt;
-
-                if (elapsed < SendInterval)
+                try
                 {
-                    try
+                    var elapsed = DateTimeOffset.UtcNow - lastSendStartedAt;
+                    if (elapsed < SendInterval)
                     {
                         await Task.Delay(SendInterval - elapsed, ct);
                     }
-                    catch (OperationCanceledException)
-                    {
-                        return;
-                    }
+
+                }
+                catch (OperationCanceledException)
+                {
+                    item.Completion?.TrySetResult(ChatDeliveryStatus.QueueClosed);
+                    throw;
                 }
 
                 lastSendStartedAt = DateTimeOffset.UtcNow;
-                await SendWithRetryAsync(item, ct);
+                try
+                {
+                    var outcome = await SendWithRetryAsync(item, ct);
+                    item.Completion?.TrySetResult(outcome);
+                }
+                catch
+                {
+                    item.Completion?.TrySetResult(ChatDeliveryStatus.Unconfirmed);
+                    throw;
+                }
             }
         }
         catch (OperationCanceledException)
         {
             // expected on stop
         }
+        finally
+        {
+            channel.Writer.TryComplete();
+            CompletePending(channel);
+        }
     }
 
-    private async Task SendWithRetryAsync(ChatSendItem item, CancellationToken ct)
+    private static void CompletePending(Channel<ChatSendItem> channel)
+    {
+        while (channel.Reader.TryRead(out var pending))
+        {
+            pending.Completion?.TrySetResult(ChatDeliveryStatus.QueueClosed);
+        }
+    }
+
+    private async Task<ChatDeliveryStatus> SendWithRetryAsync(ChatSendItem item, CancellationToken ct)
     {
         var rateLimitDelay = RateLimitInitialDelay;
 
@@ -231,73 +371,176 @@ public sealed class ChatSender(
         {
             var outcome = await TrySendOnceAsync(item, ct);
 
-            if (outcome != SendOutcome.RateLimited)
+            if (outcome is { } status)
             {
-                return;
+                return status;
             }
 
             if (!await WaitForRateLimitAsync(attempt, rateLimitDelay, ct))
             {
-                return;
+                return ct.IsCancellationRequested ? ChatDeliveryStatus.QueueClosed : ChatDeliveryStatus.Rejected;
             }
 
             rateLimitDelay = TimeSpan.FromSeconds(Math.Min(rateLimitDelay.TotalSeconds * 2, RateLimitMaxDelaySeconds));
         }
+
+        return ChatDeliveryStatus.Rejected;
     }
 
-    private async Task<SendOutcome> TrySendOnceAsync(ChatSendItem item, CancellationToken ct)
+    private async Task<ChatDeliveryStatus?> TrySendOnceAsync(ChatSendItem item, CancellationToken ct)
     {
         try
         {
-            var broadcasterId = await broadcasterIdProvider.GetAsync(ct);
+            if (CheckDestination(item) is { } unavailable)
+            {
+                return unavailable;
+            }
+
+            var botContextId = channelRegistry?.GetBinding(StreamingPlatform.Twitch)?.BotContextId;
+            using var _ = PlatformAuthRequestOptions.UseContext(botContextId);
+
+            var broadcasterId = item.Origin?.Channel.ChannelId ?? await broadcasterIdProvider.GetAsync(ct);
 
             if (string.IsNullOrEmpty(broadcasterId))
             {
+                Interlocked.Increment(ref _failedCount);
                 logger.LogWarning("ChatSender: broadcaster id не получен, сообщение пропущено");
-                return SendOutcome.Done;
+                return ChatDeliveryStatus.ChatUnavailable;
             }
 
             var senderId = await botUserIdProvider.GetAsync(ct);
 
             if (string.IsNullOrEmpty(senderId))
             {
+                Interlocked.Increment(ref _failedCount);
                 logger.LogWarning("ChatSender: sender id не получен, сообщение пропущено");
-                return SendOutcome.Done;
+                return ChatDeliveryStatus.AuthorizationRequired;
             }
 
-            await helix.SendChatMessageAsync(broadcasterId, senderId, item.Message, item.ReplyParentMessageId, ct);
-            return SendOutcome.Done;
+            if (CheckDestination(item) is { } unavailableAfterLookup)
+            {
+                return unavailableAfterLookup;
+            }
+
+            if (item.Whisper is { Refused: false } whisper
+                && await TryWhisperAsync(item.Message, whisper, senderId, ct))
+            {
+                return ChatDeliveryStatus.Sent;
+            }
+
+            if (CheckDestination(item) is { } unavailableBeforeSend)
+            {
+                return unavailableBeforeSend;
+            }
+
+            var messageId = await helix.SendChatMessageAsync(broadcasterId, senderId, item.Message, item.ReplyParentMessageId, ct);
+
+            Interlocked.Increment(ref _sentCount);
+            Interlocked.Exchange(ref _lastSentAtUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
+
+            if (item.CommandResponse is { } commandResponse && !string.IsNullOrEmpty(messageId))
+            {
+                commandResponseTracker.Expect(StreamingPlatform.Twitch, messageId, commandResponse, new ChannelKey(StreamingPlatform.Twitch, broadcasterId));
+            }
+
+            if (string.IsNullOrEmpty(item.ReplyParentMessageId))
+            {
+                logger.LogInformation("ChatSender: сообщение отправлено в канал {Channel} – {Message}",
+                    item.TargetLogin,
+                    item.Message);
+            }
+            else
+            {
+                logger.LogInformation("ChatSender: ответ отправлен в канал {Channel} на сообщение {ReplyParentMessageId} – {Message}",
+                    item.TargetLogin,
+                    item.ReplyParentMessageId,
+                    item.Message);
+            }
+
+            return string.IsNullOrEmpty(messageId) ? ChatDeliveryStatus.Unconfirmed : ChatDeliveryStatus.Sent;
         }
         catch (HelixMessageDroppedException ex)
         {
+            Interlocked.Increment(ref _failedCount);
             logger.LogWarning(ex, "Сообщение отклонено Twitch: {Code} {Reason}", ex.ReasonCode, ex.ReasonMessage);
-            return SendOutcome.Done;
+            return ChatDeliveryStatus.Rejected;
         }
         catch (HelixRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
         {
-            return SendOutcome.RateLimited;
+            return null;
         }
         catch (HelixRequestException ex)
         {
+            Interlocked.Increment(ref _failedCount);
             logger.LogError(ex, "ChatSender: ошибка Helix {Status} при отправке сообщения", (int)ex.StatusCode);
-            return SendOutcome.Done;
+            return ChatDeliveryStatus.Rejected;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return SendOutcome.Done;
+            return ChatDeliveryStatus.Unconfirmed;
         }
         catch (Exception ex)
         {
+            Interlocked.Increment(ref _failedCount);
             logger.LogError(ex, "ChatSender: неожиданная ошибка при отправке сообщения");
-            return SendOutcome.Done;
+            return ChatDeliveryStatus.Unconfirmed;
         }
+    }
+
+    [SuppressMessage("Minor Code Smell", "S6667", Justification = "Отказ Helix по шёпоту (HelixRequestException) пишется одной строкой предупреждения: причину несут статус и текст ответа Twitch, стек тут пуст по смыслу. Прочие исключения того же метода пишутся со стеком.")]
+    private async Task<bool> TryWhisperAsync(string message, WhisperRoute whisper, string senderId, CancellationToken ct)
+    {
+        if (string.Equals(senderId, whisper.ToUserId, StringComparison.Ordinal))
+        {
+            whisper.Refused = true;
+            logger.LogWarning("ChatSender: шёпот не отправлен – команду вызвал сам аккаунт бота, ответ уходит реплаем на его сообщение");
+            return false;
+        }
+
+        try
+        {
+            await helix.SendWhisperAsync(senderId, whisper.ToUserId, message, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (HelixRequestException ex)
+        {
+            whisper.Refused = true;
+            logger.LogWarning("ChatSender: Twitch не принял шёпот пользователю {UserId} ({Status}: {Reason}) – ответ уходит реплаем на его сообщение",
+                whisper.ToUserId,
+                (int)ex.StatusCode,
+                ex.TwitchErrorMessage ?? "причина не названа");
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            whisper.Refused = true;
+            logger.LogWarning(ex, "ChatSender: шёпот пользователю {UserId} не отправлен ({Error}) – ответ уходит реплаем на его сообщение",
+                whisper.ToUserId,
+                ex.Message);
+
+            return false;
+        }
+
+        Interlocked.Increment(ref _sentCount);
+        Interlocked.Exchange(ref _lastSentAtUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
+
+        logger.LogInformation("ChatSender: ответ отправлен шёпотом пользователю {UserId} ({Length} симв.)",
+            whisper.ToUserId,
+            message.Length);
+
+        return true;
     }
 
     private async Task<bool> WaitForRateLimitAsync(int attempt, TimeSpan delay, CancellationToken ct)
     {
         if (attempt >= MaxSendAttempts)
         {
-            logger.LogError("ChatSender: rate limit 429, исчерпаны все {MaxAttempts} попыток — сообщение отброшено", MaxSendAttempts);
+            Interlocked.Increment(ref _failedCount);
+            logger.LogError("ChatSender: rate limit 429, исчерпаны все {MaxAttempts} попыток – сообщение отброшено", MaxSendAttempts);
             return false;
         }
 
@@ -315,5 +558,33 @@ public sealed class ChatSender(
         }
     }
 
-    private sealed record ChatSendItem(string Message, string? ReplyParentMessageId);
+    private ChatDeliveryStatus? CheckDestination(ChatSendItem item)
+    {
+        var target = targetChannelProvider.Current;
+        if (target.IsSendingAllowed
+            && (item.Origin?.IsCurrent ?? string.Equals(target.Login, item.TargetLogin, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        Interlocked.Increment(ref _failedCount);
+        logger.LogDebug("ChatSender: сообщение пропущено – адрес исходного чата недоступен или отправка отключена");
+        return target.IsSendingAllowed ? ChatDeliveryStatus.ChatUnavailable : ChatDeliveryStatus.ObserverMode;
+    }
+
+    private sealed record ChatSendItem(
+        string Message,
+        string? ReplyParentMessageId,
+        string TargetLogin,
+        CommandResponseMark? CommandResponse,
+        WhisperRoute? Whisper,
+        ChatOrigin? Origin,
+        TaskCompletionSource<ChatDeliveryStatus>? Completion);
+
+    private sealed class WhisperRoute(string toUserId)
+    {
+        public string ToUserId { get; } = toUserId;
+
+        public bool Refused { get; set; }
+    }
 }

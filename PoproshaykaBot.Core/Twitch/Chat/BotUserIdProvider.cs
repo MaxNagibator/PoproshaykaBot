@@ -2,6 +2,8 @@
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
+using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Twitch.Helix;
 
 namespace PoproshaykaBot.Core.Twitch.Chat;
@@ -12,8 +14,8 @@ public sealed class BotUserIdProvider : IBotUserIdProvider, IDisposable
     private readonly ILogger<BotUserIdProvider> _logger;
     private readonly IDisposable _lifecycleSubscription;
     private readonly SemaphoreSlim _lock = new(1, 1);
-
-    private UserInfo? _cachedUser;
+    private readonly Dictionary<string, UserInfo> _cachedByContext = new(StringComparer.Ordinal);
+    private long _generation;
 
     public BotUserIdProvider(
         [FromKeyedServices(TwitchEndpoints.HelixBotClient)]
@@ -23,37 +25,43 @@ public sealed class BotUserIdProvider : IBotUserIdProvider, IDisposable
     {
         _helix = helix;
         _logger = logger;
-        _lifecycleSubscription = eventBus.Subscribe<BotLifecyclePhaseChanged>(OnLifecyclePhaseChanged);
+        _lifecycleSubscription = eventBus.SubscribePlatform<PlatformConnectionChanged>(StreamingPlatform.Twitch, OnPlatformConnectionChanged);
     }
 
     public async Task<string?> GetAsync(CancellationToken cancellationToken)
     {
-        var user = await GetUserAsync(cancellationToken);
+        var user = await GetUserAsync(cancellationToken).ConfigureAwait(false);
         return user?.Id;
     }
 
     public async Task<UserInfo?> GetUserAsync(CancellationToken cancellationToken)
     {
-        await _lock.WaitAsync(cancellationToken);
+        var contextId = AuthContextIds.Normalize(PlatformAuthRequestOptions.CurrentContextId);
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         try
         {
-            if (_cachedUser != null)
+            if (_cachedByContext.TryGetValue(contextId, out var cached))
             {
-                return _cachedUser;
+                return cached;
             }
 
-            var user = await _helix.GetAuthenticatedUserAsync(cancellationToken);
+            var generation = Interlocked.Read(ref _generation);
+            var user = await _helix.GetAuthenticatedUserAsync(cancellationToken).ConfigureAwait(false);
 
             if (user == null)
             {
-                _logger.LogWarning("Bot user не получен через /users — ответ пустой");
+                _logger.LogWarning("Bot user не получен через /users (контекст {ContextId}) – ответ пустой", contextId);
                 return null;
             }
 
-            _cachedUser = user;
-            _logger.LogInformation("Bot user получен через токен: {UserId} ({Login})", user.Id, user.Login);
-            return _cachedUser;
+            if (Interlocked.Read(ref _generation) == generation)
+            {
+                _cachedByContext[contextId] = user;
+            }
+
+            _logger.LogInformation("Bot user получен через токен (контекст {ContextId}): {UserId} ({Login})", contextId, user.Id, user.Login);
+            return user;
         }
         finally
         {
@@ -67,11 +75,25 @@ public sealed class BotUserIdProvider : IBotUserIdProvider, IDisposable
         _lock.Dispose();
     }
 
-    private void OnLifecyclePhaseChanged(BotLifecyclePhaseChanged evt)
+    private void OnPlatformConnectionChanged(PlatformConnectionChanged evt)
     {
-        if (evt.Phase == BotLifecyclePhase.Disconnecting)
+        if (evt.Phase is BotLifecyclePhase.Disconnecting
+            or BotLifecyclePhase.Disconnected
+            or BotLifecyclePhase.Cancelled
+            or BotLifecyclePhase.Failed)
         {
-            _cachedUser = null;
+            Interlocked.Increment(ref _generation);
+            if (_lock.Wait(0))
+            {
+                try
+                {
+                    _cachedByContext.Clear();
+                }
+                finally
+                {
+                    _lock.Release();
+                }
+            }
         }
     }
 }

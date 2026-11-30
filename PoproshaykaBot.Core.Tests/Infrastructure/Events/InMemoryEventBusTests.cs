@@ -1,5 +1,7 @@
-﻿using NSubstitute.ExceptionExtensions;
+﻿using Microsoft.Extensions.Logging;
+using NSubstitute.ExceptionExtensions;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Tests.Server;
 
 namespace PoproshaykaBot.Core.Tests.Infrastructure.Events;
 
@@ -11,6 +13,8 @@ public sealed class InMemoryEventBusTests
     {
         _bus = new(NullLogger<InMemoryEventBus>.Instance);
     }
+
+    private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(5);
 
     private InMemoryEventBus _bus = null!;
 
@@ -222,6 +226,258 @@ public sealed class InMemoryEventBusTests
         await _bus.PublishAsync(new TestEvent("x"));
 
         await handler.DidNotReceive().HandleAsync(Arg.Any<TestEvent>(), Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task ContinueAfterPublish_FromHandler_RunsAfterEveryHandlerOfThePublication()
+    {
+        var order = new List<string>();
+        var finished = CreateSignal();
+
+        _bus.Subscribe<TestEvent>((_, _) =>
+        {
+            order.Add("первый обработчик");
+
+            _bus.ContinueAfterPublish(() =>
+            {
+                order.Add("продолжение");
+                finished.SetResult();
+                return Task.CompletedTask;
+            });
+
+            return Task.CompletedTask;
+        });
+
+        _bus.Subscribe<TestEvent>((_, _) =>
+        {
+            order.Add("второй обработчик");
+            return Task.CompletedTask;
+        });
+
+        _bus.Subscribe<TestEvent>(async (_, _) =>
+        {
+            await Task.Yield();
+            order.Add("третий обработчик");
+        });
+
+        await _bus.PublishAsync(new TestEvent("offline"));
+        await finished.Task.WaitAsync(WaitTimeout);
+
+        Assert.That(order, Is.EqualTo(new[] { "первый обработчик", "второй обработчик", "третий обработчик", "продолжение" }));
+    }
+
+    [Test]
+    public async Task PublishAsync_DoesNotWaitForContinuations()
+    {
+        var started = CreateSignal();
+        var release = CreateSignal();
+        var finished = CreateSignal();
+
+        _bus.Subscribe<TestEvent>((_, _) =>
+        {
+            _bus.ContinueAfterPublish(async () =>
+            {
+                started.SetResult();
+                await release.Task;
+                finished.SetResult();
+            });
+
+            return Task.CompletedTask;
+        });
+
+        await _bus.PublishAsync(new TestEvent("offline")).WaitAsync(WaitTimeout);
+        await started.Task.WaitAsync(WaitTimeout);
+
+        Assert.That(finished.Task.IsCompleted, Is.False);
+
+        release.SetResult();
+        await finished.Task.WaitAsync(WaitTimeout);
+    }
+
+    [Test]
+    public void ContinueAfterPublish_OutsidePublish_RunsImmediately()
+    {
+        var executed = false;
+
+        _bus.ContinueAfterPublish(() =>
+        {
+            executed = true;
+            return Task.CompletedTask;
+        });
+
+        Assert.That(executed, Is.True, "Вне публикации продолжение выполняется сразу, без ожидания события.");
+    }
+
+    [Test]
+    public void ContinueAfterPublish_OutsidePublish_ExceptionIsSwallowed()
+    {
+        Assert.DoesNotThrow(() => _bus.ContinueAfterPublish(() => throw new InvalidOperationException("boom")));
+    }
+
+    [Test]
+    public async Task ContinueAfterPublish_FaultyContinuation_DoesNotBreakTheNextOne()
+    {
+        var order = new List<string>();
+        var finished = CreateSignal();
+
+        _bus.Subscribe<TestEvent>((_, _) =>
+        {
+            _bus.ContinueAfterPublish(() => throw new InvalidOperationException("boom"));
+
+            _bus.ContinueAfterPublish(() =>
+            {
+                order.Add("второе продолжение");
+                finished.SetResult();
+                return Task.CompletedTask;
+            });
+
+            return Task.CompletedTask;
+        });
+
+        Assert.DoesNotThrowAsync(async () => await _bus.PublishAsync(new TestEvent("offline")));
+
+        await finished.Task.WaitAsync(WaitTimeout);
+
+        Assert.That(order, Is.EqualTo(new[] { "второе продолжение" }));
+    }
+
+    [Test]
+    public async Task ContinueAfterPublish_NestedPublish_RunsAtTheEndOfTheNestedPublication()
+    {
+        var nestedStarted = CreateSignal();
+        var outerStarted = CreateSignal();
+        var outerRanBeforeHandlerReturned = true;
+
+        _bus.Subscribe<OtherEvent>((_, _) =>
+        {
+            _bus.ContinueAfterPublish(() =>
+            {
+                nestedStarted.SetResult();
+                return Task.CompletedTask;
+            });
+
+            return Task.CompletedTask;
+        });
+
+        _bus.Subscribe<TestEvent>(async (_, ct) =>
+        {
+            _bus.ContinueAfterPublish(() =>
+            {
+                outerStarted.SetResult();
+                return Task.CompletedTask;
+            });
+
+            await _bus.PublishAsync(new OtherEvent(1), ct);
+            await nestedStarted.Task.WaitAsync(WaitTimeout, ct);
+            outerRanBeforeHandlerReturned = outerStarted.Task.IsCompleted;
+        });
+
+        await _bus.PublishAsync(new TestEvent("offline"));
+        await outerStarted.Task.WaitAsync(WaitTimeout);
+
+        Assert.That(outerRanBeforeHandlerReturned, Is.False,
+            "Продолжение вложенной публикации выполняется в конце вложенной, а внешнее ждёт возврата обработчиков внешней.");
+    }
+
+    [Test]
+    public async Task ContinueAfterPublish_FromContinuationOfNestedPublish_DoesNotLeakIntoOuterPublication()
+    {
+        var chained = CreateSignal();
+        var outerHandlerReturned = CreateSignal();
+
+        _bus.Subscribe<OtherEvent>((_, _) =>
+        {
+            _bus.ContinueAfterPublish(() =>
+            {
+                _bus.ContinueAfterPublish(() =>
+                {
+                    chained.SetResult();
+                    return Task.CompletedTask;
+                });
+
+                return Task.CompletedTask;
+            });
+
+            return Task.CompletedTask;
+        });
+
+        _bus.Subscribe<TestEvent>(async (_, ct) =>
+        {
+            await _bus.PublishAsync(new OtherEvent(1), ct);
+            await chained.Task.WaitAsync(WaitTimeout, ct);
+            outerHandlerReturned.SetResult();
+        });
+
+        await _bus.PublishAsync(new TestEvent("offline"));
+
+        Assert.That(outerHandlerReturned.Task.IsCompleted, Is.True,
+            "Продолжение, зарегистрированное из продолжения вложенной публикации, выполняется сразу, а не в конце внешней.");
+    }
+
+    [Test]
+    public async Task ContinueAfterPublish_FromContextThatOutlivedItsPublication_RunsImmediately()
+    {
+        var gate = CreateSignal();
+        var executed = false;
+        Task? escaped = null;
+
+        _bus.Subscribe<TestEvent>((_, ct) =>
+        {
+            escaped = Task.Run(async () =>
+            {
+                await gate.Task;
+
+                _bus.ContinueAfterPublish(() =>
+                {
+                    executed = true;
+                    return Task.CompletedTask;
+                });
+            }, ct);
+
+            return Task.CompletedTask;
+        });
+
+        await _bus.PublishAsync(new TestEvent("offline"));
+
+        gate.SetResult();
+        await escaped!.WaitAsync(WaitTimeout);
+
+        Assert.That(executed, Is.True, "Продолжение из контекста, пережившего свою публикацию, теряться не должно.");
+    }
+
+    [Test]
+    public void ContinueAfterPublish_NullContinuation_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => _bus.ContinueAfterPublish(null!));
+    }
+
+    [Test]
+    public async Task PublishAsync_HappyPath_DoesNotEmitDebugOrHigherLogs()
+    {
+        var logger = new RecordingLogger<InMemoryEventBus>();
+        var bus = new InMemoryEventBus(logger);
+        var continuationRan = CreateSignal();
+
+        using var sub = bus.Subscribe<TestEvent>((_, _) =>
+        {
+            bus.ContinueAfterPublish(() =>
+            {
+                continuationRan.SetResult();
+                return Task.CompletedTask;
+            });
+            return Task.CompletedTask;
+        });
+
+        logger.Entries.Clear();
+        await bus.PublishAsync(new TestEvent("chat-message"));
+        await continuationRan.Task.WaitAsync(WaitTimeout);
+
+        Assert.That(logger.Entries.Where(static entry => entry.Level >= LogLevel.Debug), Is.Empty);
+    }
+
+    private static TaskCompletionSource CreateSignal()
+    {
+        return new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     public sealed record TestEvent(string Payload) : EventBase;

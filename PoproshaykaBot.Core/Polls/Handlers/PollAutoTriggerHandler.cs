@@ -2,6 +2,7 @@
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Broadcasting;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings.Stores;
 
 namespace PoproshaykaBot.Core.Polls.Handlers;
@@ -19,7 +20,7 @@ public sealed class PollAutoTriggerHandler :
     private readonly PollsStore _pollsStore;
     private readonly TimeProvider _timeProvider;
     private readonly Dictionary<Guid, DateTime> _lastAutoStartedAt = new();
-    private readonly object _sync = new();
+    private readonly Lock _sync = new();
     private readonly List<IDisposable> _subscriptions;
     private readonly ILogger<PollAutoTriggerHandler> _logger;
 
@@ -40,8 +41,8 @@ public sealed class PollAutoTriggerHandler :
         _logger = logger;
         _subscriptions =
         [
-            eventBus.Subscribe<StreamWentOnline>(this),
-            eventBus.Subscribe<StreamWentOffline>(this),
+            eventBus.SubscribePlatform<StreamWentOnline>(StreamingPlatform.Twitch, this),
+            eventBus.SubscribePlatform<StreamWentOffline>(StreamingPlatform.Twitch, this),
             eventBus.Subscribe<BroadcastProfileApplied>(this),
         ];
     }

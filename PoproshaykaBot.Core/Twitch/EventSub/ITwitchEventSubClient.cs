@@ -29,10 +29,11 @@ public sealed record EventSubNotificationArgs(
     string SubscriptionVersion,
     string MessageId,
     DateTime MessageTimestamp,
-    JsonElement Payload);
+    JsonElement Payload,
+    string? SubscriptionId = null);
 
-public sealed record EventSubReconnectArgs(string ReconnectUrl, string OldSessionId);
+public sealed record EventSubReconnectArgs(string ReconnectUrl, string OldSessionId, string NewSessionId);
 
 public sealed record EventSubRevocationArgs(string SubscriptionId, string SubscriptionType, string Status);
 
-public sealed record EventSubDisconnectedArgs(string Reason);
+public sealed record EventSubDisconnectedArgs(string Reason, int? CloseCode = null);

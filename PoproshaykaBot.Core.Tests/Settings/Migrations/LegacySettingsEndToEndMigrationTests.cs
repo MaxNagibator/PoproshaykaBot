@@ -15,6 +15,11 @@ public sealed class LegacySettingsEndToEndMigrationTests
     private const string FixtureResourceName =
         "PoproshaykaBot.Core.Tests.Settings.Migrations.Fixtures.LegacyMonolithicSettings.json";
 
+    private static readonly JsonSerializerOptions CamelCaseOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
     private static string LoadFixtureJson()
     {
         var assembly = typeof(LegacySettingsEndToEndMigrationTests).Assembly;
@@ -39,7 +44,7 @@ public sealed class LegacySettingsEndToEndMigrationTests
         var resourceNames = assembly.GetManifestResourceNames();
 
         Assert.That(resourceNames, Does.Contain(FixtureResourceName),
-            "Fixture должен быть упакован как EmbeddedResource — иначе тесты молча отвалятся при перемещении файла.");
+            "Fixture должен быть упакован как EmbeddedResource – иначе тесты молча отвалятся при перемещении файла.");
     }
 
     [Test]
@@ -47,10 +52,9 @@ public sealed class LegacySettingsEndToEndMigrationTests
     {
         var root = LoadFixtureRoot();
 
-        SettingsMigrator.TryMigrate(root);
+        SettingsMigrator.Migrate(root);
 
-        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-        var settings = root.Deserialize<AppSettings>(options);
+        var settings = root.Deserialize<AppSettings>(CamelCaseOptions);
 
         Assert.That(settings, Is.Not.Null, "Мигрированный JSON должен валидно десериализоваться в AppSettings");
 
@@ -93,14 +97,14 @@ public sealed class LegacySettingsEndToEndMigrationTests
 
             var root = JsonNode.Parse(File.ReadAllText(tempSettings, Encoding.UTF8))!.AsObject();
 
-            var firstChanged = SettingsMigrator.TryMigrate(root, NullLogger.Instance);
+            var firstChanged = SettingsMigrator.Migrate(root, NullLogger.Instance).Changed;
             Assert.That(firstChanged, Is.True, "Legacy-fixture должен мигрироваться при первом запуске");
 
             AtomicFile.Save(tempSettings, root.ToJsonString(options), NullLogger.Instance);
 
             var diskJson = File.ReadAllText(tempSettings, Encoding.UTF8);
             var rootRoundTrip = JsonNode.Parse(diskJson)!.AsObject();
-            var secondChanged = SettingsMigrator.TryMigrate(rootRoundTrip, NullLogger.Instance);
+            var secondChanged = SettingsMigrator.Migrate(rootRoundTrip, NullLogger.Instance).Changed;
             var settings = JsonSerializer.Deserialize<AppSettings>(diskJson, options);
 
             using (Assert.EnterMultipleScope())
@@ -157,8 +161,11 @@ public sealed class LegacySettingsEndToEndMigrationTests
 
             var root = JsonNode.Parse(File.ReadAllText(tempSettings, Encoding.UTF8))!.AsObject();
 
-            SettingsMigrator.TryMigrate(root, NullLogger.Instance, tempDir);
+            var migration = SettingsMigrator.Migrate(root, NullLogger.Instance, tempDir);
             AtomicFile.Save(tempSettings, root.ToJsonString(options), NullLogger.Instance);
+
+            Assert.That(migration.SplitFiles, Does.Contain("accounts.json"),
+                "Разбор монолита обязан доложить о каждом файле, который он записал мимо стора – по этому списку у сторов снимается право записи");
 
             var accountsStore = new AccountsStore(filePath: Path.Combine(tempDir, "accounts.json"));
             var bot = accountsStore.LoadBot();
@@ -178,7 +185,7 @@ public sealed class LegacySettingsEndToEndMigrationTests
                 Assert.That(broadcaster.StoredScopes, Is.Empty);
 
                 Assert.That(TwitchScopes.SetEquals(bot.Scopes, bot.StoredScopes), Is.False,
-                    "Целевые Scopes и пустые StoredScopes должны различаться — иначе после получения токена TwitchOAuthService не зафиксирует scope-mismatch");
+                    "Целевые Scopes и пустые StoredScopes должны различаться – иначе после получения токена TwitchOAuthService не зафиксирует scope-mismatch");
             }
         }
         finally

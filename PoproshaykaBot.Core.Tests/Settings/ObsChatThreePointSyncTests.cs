@@ -1,5 +1,6 @@
 ﻿using PoproshaykaBot.Core.Server.Obs;
 using PoproshaykaBot.Core.Settings.Obs;
+using System.Drawing;
 using System.Reflection;
 using System.Text.RegularExpressions;
 
@@ -8,6 +9,8 @@ namespace PoproshaykaBot.Core.Tests.Settings;
 [TestFixture]
 public sealed class ObsChatThreePointSyncTests
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(5);
+
     [TestCaseSource(nameof(GetMutableSourceProperties))]
     public void MutatingObsChatSettingsField_ChangesObsChatCssSettingsOutput(PropertyInfo sourceProp)
     {
@@ -23,7 +26,7 @@ public sealed class ObsChatThreePointSyncTests
         var mutatedCss = ObsChatCssSettings.FromObsChatSettings(mutated);
 
         Assert.That(AreEqual(defaultCss, mutatedCss), Is.False,
-            $"Изменение ObsChatSettings.{sourceProp.Name} не повлияло на ObsChatCssSettings — "
+            $"Изменение ObsChatSettings.{sourceProp.Name} не повлияло на ObsChatCssSettings – "
             + "пропустили шаг (1) three-point sync в FromObsChatSettings.");
     }
 
@@ -36,7 +39,7 @@ public sealed class ObsChatThreePointSyncTests
         var camelCase = ToCamelCase(cssProp.Name);
 
         Assert.That(jsSource, Does.Contain(camelCase),
-            $"Поле ObsChatCssSettings.{cssProp.Name} (JSON: {camelCase}) не используется в obs.js — "
+            $"Поле ObsChatCssSettings.{cssProp.Name} (JSON: {camelCase}) не используется в obs.js – "
             + "пропустили шаг (2) three-point sync.");
     }
 
@@ -69,24 +72,70 @@ public sealed class ObsChatThreePointSyncTests
     private static string[] ExtractStringArrayLiteral(string jsSource, string variableName)
     {
         var pattern = $@"const\s+{Regex.Escape(variableName)}\s*=\s*(?:new\s+Set\s*\()?\s*\[(?<body>[^\]]*)\]";
-        var match = Regex.Match(jsSource, pattern);
+        var match = Regex.Match(jsSource, pattern, RegexOptions.None, RegexTimeout);
 
         if (!match.Success)
         {
-            throw new InvalidOperationException($"Не нашли массив '{variableName}' в obs.js. Возможно, его переименовали — "
+            throw new InvalidOperationException($"Не нашли массив '{variableName}' в obs.js. Возможно, его переименовали – "
                                                 + "обновите тест или верните прежнее имя.");
         }
 
-        return Regex.Matches(match.Groups["body"].Value, "'(?<value>[^']*)'")
+        return Regex.Matches(match.Groups["body"].Value, "'(?<value>[^']*)'", RegexOptions.None, RegexTimeout)
             .Select(m => m.Groups["value"].Value)
             .ToArray();
+    }
+
+    private static readonly string[] ServerOnlyProperties =
+    [
+        nameof(ObsChatSettings.MessageImageRoles),
+        nameof(ObsChatSettings.MessageImageAllowedHosts),
+    ];
+
+    [Test]
+    public void ServerOnlyObsChatSettingsFields_StayOutOfObsChatCssSettings()
+    {
+        var cssNames = GetCssTargetProperties().Select(p => p.Name).ToArray();
+
+        foreach (var name in ServerOnlyProperties)
+        {
+            Assert.That(cssNames, Does.Not.Contain(name),
+                $"ObsChatSettings.{name} – политика картинок, её решает Core. "
+                + "В браузер она не отдаётся, иначе белый список и роли уезжают на страницу оверлея.");
+        }
+    }
+
+    [Test]
+    public void ShowPlatformBadge_DefaultsToFalse_AndObsJsGuardsAvatarFetchByPlatform()
+    {
+        var defaults = new ObsChatSettings();
+        var singlePlatformCss = ObsChatCssSettings.FromObsChatSettings(defaults);
+        var multistreamCss = ObsChatCssSettings.FromObsChatSettings(defaults, enabledPlatformCount: 2);
+        var jsSource = File.ReadAllText(LocateOverlayJs());
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(defaults.PlatformBadgeMode, Is.EqualTo(ObsPlatformBadgeMode.Auto));
+            Assert.That(singlePlatformCss.PlatformBadgeMode, Is.EqualTo(ObsPlatformBadgeMode.Auto));
+            Assert.That(singlePlatformCss.ShowPlatformBadge, Is.False);
+            Assert.That(multistreamCss.ShowPlatformBadge, Is.True);
+            Assert.That(ObsPlatformBadgeMode.ResolveShowBadge(ObsPlatformBadgeMode.Auto, 1), Is.False);
+            Assert.That(ObsPlatformBadgeMode.ResolveShowBadge(ObsPlatformBadgeMode.Auto, 2), Is.True);
+            Assert.That(ObsPlatformBadgeMode.ResolveShowBadge(ObsPlatformBadgeMode.Always, 1), Is.True);
+            Assert.That(ObsPlatformBadgeMode.ResolveShowBadge(ObsPlatformBadgeMode.Hidden, 2), Is.False);
+            Assert.That(jsSource, Does.Contain("no-platform-badge"));
+            Assert.That(jsSource, Does.Contain("platformBadgeMode"));
+            Assert.That(jsSource, Does.Contain("isTwitchPlatform"));
+            Assert.That(jsSource, Does.Contain("!isTwitchPlatform(platform)"));
+            Assert.That(jsSource, Does.Contain("renderPlatformBadge"));
+        }
     }
 
     private static IEnumerable<PropertyInfo> GetMutableSourceProperties()
     {
         return typeof(ObsChatSettings)
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p is { CanRead: true, CanWrite: true });
+            .Where(p => p is { CanRead: true, CanWrite: true })
+            .Where(p => !ServerOnlyProperties.Contains(p.Name, StringComparer.Ordinal));
     }
 
     private static IEnumerable<PropertyInfo> GetCssTargetProperties()
@@ -108,6 +157,18 @@ public sealed class ObsChatThreePointSyncTests
 
             case int i:
                 prop.SetValue(target, i + 1);
+                return true;
+
+            case string s when prop.Name == nameof(ObsChatSettings.OverlayTheme):
+                prop.SetValue(target, string.Equals(s, ObsOverlayTheme.Flow, StringComparison.Ordinal)
+                    ? ObsOverlayTheme.Classic
+                    : ObsOverlayTheme.Flow);
+                return true;
+
+            case string s when prop.Name == nameof(ObsChatSettings.PlatformBadgeMode):
+                prop.SetValue(target, string.Equals(s, ObsPlatformBadgeMode.Always, StringComparison.Ordinal)
+                    ? ObsPlatformBadgeMode.Auto
+                    : ObsPlatformBadgeMode.Always);
                 return true;
 
             case string s when prop.Name.Contains("Animation"):

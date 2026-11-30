@@ -2,7 +2,7 @@
 
 namespace PoproshaykaBot.Core.Streaming;
 
-internal readonly record struct StatusTransition(bool Transitioned, StreamStatus Previous);
+internal readonly record struct StatusTransition(bool Transitioned, StreamStatus Previous, bool SnapshotChanged);
 
 internal enum OfflineProbeAction
 {
@@ -24,12 +24,14 @@ internal enum OfflineProbeAction
 
 internal readonly record struct OfflineProbeOutcome(OfflineProbeAction Action, TimeSpan Elapsed, StreamStatus Previous);
 
-internal sealed class StreamStateMachine
+internal sealed class StreamStateMachine(TimeProvider? timeProvider = null)
 {
-    private readonly object _lock = new();
+    private readonly Lock _lock = new();
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     private StreamStatus _status = StreamStatus.Unknown;
     private StreamInfo? _stream;
+    private DateTimeOffset? _viewerSampledAtUtc;
     private ChannelUpdated? _lastChannelUpdate;
     private DateTime? _firstOfflineFromApiUtc;
 
@@ -55,25 +57,63 @@ internal sealed class StreamStateMachine
         }
     }
 
+    public StreamStatusSnapshot GetSnapshot()
+    {
+        lock (_lock)
+        {
+            return new(_status, _stream, _viewerSampledAtUtc);
+        }
+    }
+
     public StatusTransition ApplyOnlineSnapshot(StreamInfo stream)
     {
         lock (_lock)
         {
             _firstOfflineFromApiUtc = null;
             var previous = _status;
+            var previousStream = _stream;
             _status = StreamStatus.Online;
             _stream = ApplyOverlayLocked(stream);
-            return new(previous != StreamStatus.Online, previous);
+            _viewerSampledAtUtc = _timeProvider.GetUtcNow();
+            return new(previous != StreamStatus.Online, previous, !StreamInfoMapper.SameSnapshot(previousStream, _stream));
         }
     }
 
-    public StatusTransition MarkOnline()
+    public StatusTransition ApplyOnlineWithoutViewerSample(StreamInfo stream)
+    {
+        lock (_lock)
+        {
+            _firstOfflineFromApiUtc = null;
+            var previous = _status;
+            var previousStream = _stream;
+            _status = StreamStatus.Online;
+            _stream = ApplyOverlayLocked(stream);
+            _viewerSampledAtUtc = null;
+            return new(previous != StreamStatus.Online, previous, !StreamInfoMapper.SameSnapshot(previousStream, _stream));
+        }
+    }
+
+    public StatusTransition MarkOnline(string? streamId, DateTime startedAt)
     {
         lock (_lock)
         {
             var previous = _status;
+            var previousStream = _stream;
             _status = StreamStatus.Online;
-            return new(previous != StreamStatus.Online, previous);
+
+            if (!string.IsNullOrEmpty(streamId)
+                && startedAt != default
+                && !string.Equals(_stream?.Id, streamId, StringComparison.Ordinal))
+            {
+                _stream = ApplyOverlayLocked(new()
+                {
+                    Id = streamId,
+                    StartedAt = DateTime.SpecifyKind(startedAt, DateTimeKind.Utc),
+                });
+                _viewerSampledAtUtc = null;
+            }
+
+            return new(previous != StreamStatus.Online, previous, !StreamInfoMapper.SameSnapshot(previousStream, _stream));
         }
     }
 
@@ -82,10 +122,12 @@ internal sealed class StreamStateMachine
         lock (_lock)
         {
             var previous = _status;
+            var hadStream = _stream != null;
             _status = StreamStatus.Offline;
             _stream = null;
+            _viewerSampledAtUtc = null;
             _firstOfflineFromApiUtc = null;
-            return new(previous != StreamStatus.Offline, previous);
+            return new(previous != StreamStatus.Offline, previous, hadStream);
         }
     }
 
@@ -97,6 +139,7 @@ internal sealed class StreamStateMachine
             {
                 _firstOfflineFromApiUtc = null;
                 _stream = null;
+                _viewerSampledAtUtc = null;
                 return new(OfflineProbeAction.NotOnline, TimeSpan.Zero, _status);
             }
 
@@ -108,6 +151,7 @@ internal sealed class StreamStateMachine
                 var previous = _status;
                 _status = StreamStatus.Offline;
                 _stream = null;
+                _viewerSampledAtUtc = null;
                 _firstOfflineFromApiUtc = null;
                 return new(OfflineProbeAction.ForcedOffline, elapsed, previous);
             }
@@ -137,6 +181,7 @@ internal sealed class StreamStateMachine
         lock (_lock)
         {
             _stream = ApplyOverlayLocked(stream);
+            _viewerSampledAtUtc = _timeProvider.GetUtcNow();
         }
     }
 
@@ -146,6 +191,7 @@ internal sealed class StreamStateMachine
         {
             _status = StreamStatus.Unknown;
             _stream = null;
+            _viewerSampledAtUtc = null;
             _firstOfflineFromApiUtc = null;
             _lastChannelUpdate = null;
         }

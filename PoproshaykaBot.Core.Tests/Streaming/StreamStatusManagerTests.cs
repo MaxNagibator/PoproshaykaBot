@@ -1,11 +1,15 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using PoproshaykaBot.Core.Platforms;
+using Microsoft.Extensions.Logging;
 using NSubstitute.ExceptionExtensions;
+using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Tests.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.Tests.Server;
+using PoproshaykaBot.Core.Tests.Twitch.EventSub;
 using PoproshaykaBot.Core.Twitch;
 using PoproshaykaBot.Core.Twitch.EventSub;
 using PoproshaykaBot.Core.Twitch.Helix;
@@ -20,6 +24,7 @@ public sealed class StreamStatusManagerTests
     [SetUp]
     public void SetUp()
     {
+        _apiStream = null;
         _eventSubClient = Substitute.For<ITwitchEventSubClient>();
 
         _helix = Substitute.For<ITwitchHelixClient>();
@@ -41,7 +46,7 @@ public sealed class StreamStatusManagerTests
             },
         };
 
-        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance);
+        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance, null);
 
         _settingsManager.Current.Returns(_settings);
 
@@ -49,9 +54,12 @@ public sealed class StreamStatusManagerTests
 
         _clock = new() { UtcNow = new(2026, 4, 30, 12, 0, 0, TimeSpan.Zero) };
 
+        _targetChannel = new("test-channel");
+
         _manager = new(_eventSubClient,
             _helix,
             _broadcasterIdProvider,
+            _targetChannel,
             _settingsManager,
             _eventBus,
             _clock,
@@ -70,11 +78,13 @@ public sealed class StreamStatusManagerTests
     private ITwitchEventSubClient _eventSubClient = null!;
     private ITwitchHelixClient _helix = null!;
     private IBroadcasterIdProvider _broadcasterIdProvider = null!;
+    private FakeTargetChannelProvider _targetChannel = null!;
     private SettingsManager _settingsManager = null!;
     private AppSettings _settings = null!;
     private InMemoryEventBus _eventBus = null!;
     private TestTimeProvider _clock = null!;
     private StreamStatusManager _manager = null!;
+    private HelixStreamInfo? _apiStream;
 
     private static EventSubNotificationArgs StreamOnlineNotification()
     {
@@ -85,7 +95,27 @@ public sealed class StreamStatusManagerTests
             JsonSerializer.SerializeToElement(new { }));
     }
 
-    private static HelixStreamInfo SampleStream(string id = "stream-1")
+    private static EventSubNotificationArgs StreamOnlineNotification(string streamId, DateTime startedAt)
+    {
+        return new("stream.online",
+            "1",
+            "msg-1",
+            DateTime.UtcNow,
+            JsonSerializer.SerializeToElement(new
+            {
+                @event = new
+                {
+                    id = streamId,
+                    broadcaster_user_id = BroadcasterId,
+                    broadcaster_user_login = "bobito217",
+                    broadcaster_user_name = "Bobito217",
+                    type = "live",
+                    started_at = startedAt,
+                },
+            }));
+    }
+
+    private static HelixStreamInfo SampleStream(string id = "stream-1", string title = "Тест")
     {
         return new(id,
             BroadcasterId,
@@ -94,7 +124,7 @@ public sealed class StreamStatusManagerTests
             "509658",
             "Just Chatting",
             "live",
-            "Тест",
+            title,
             42,
             DateTime.UtcNow,
             "ru",
@@ -284,7 +314,7 @@ public sealed class StreamStatusManagerTests
 
         var received = await receivedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.That(received.IsCatchUp, Is.True,
-            "первичный офлайн-снимок не должен триггерить авто-отключение бота — это узнавание состояния, а не настоящий переход стрима в офлайн");
+            "первичный офлайн-снимок не должен триггерить авто-отключение бота – это узнавание состояния, а не настоящий переход стрима в офлайн");
     }
 
     [Test]
@@ -316,7 +346,7 @@ public sealed class StreamStatusManagerTests
 
         var received = await offlineSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.That(received.IsCatchUp, Is.False,
-            "переход Online → Offline по живому EventSub-уведомлению — настоящий переход, авто-отключение должно сработать");
+            "переход Online → Offline по живому EventSub-уведомлению – настоящий переход, авто-отключение должно сработать");
     }
 
     [Test]
@@ -362,6 +392,38 @@ public sealed class StreamStatusManagerTests
     }
 
     [Test]
+    public async Task OnSessionReconnect_KeepsSubscriptionsAndStreamStatus()
+    {
+        _helix.GetStreamAsync(BroadcasterId, Arg.Any<CancellationToken>()).Returns(SampleStream());
+
+        var onlineSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _eventBus.Subscribe<StreamWentOnline>(_ => onlineSignal.TrySetResult());
+
+        await _manager.StartAsync(NullProgress, CancellationToken.None);
+
+        _eventSubClient.OnSessionWelcome +=
+            Raise.Event<EventSubAsyncHandler<EventSubSessionWelcomeArgs>>(new EventSubSessionWelcomeArgs("session-1", 60), CancellationToken.None);
+
+        await onlineSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        _helix.ClearReceivedCalls();
+
+        _eventSubClient.OnSessionReconnect +=
+            Raise.Event<EventSubAsyncHandler<EventSubReconnectArgs>>(new EventSubReconnectArgs("wss://example.invalid/ws", "session-1", "session-2"),
+                CancellationToken.None);
+
+        await _helix.DidNotReceive().CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+            Arg.Any<string>(),
+            Arg.Any<IReadOnlyDictionary<string, string>>(),
+            Arg.Any<string>(),
+            Arg.Any<CancellationToken>());
+
+        await _helix.DidNotReceive().GetStreamAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+
+        Assert.That(_manager.CurrentStatus, Is.EqualTo(StreamStatus.Online),
+            "миграция сессии EventSub переносит подписки на стороне Twitch – статус стрима сбрасывать нельзя");
+    }
+
+    [Test]
     public async Task RefreshLiveSnapshot_PreservesChannelUpdateValuesOverLaggingHelixSnapshot()
     {
         var oldSnapshot = new HelixStreamInfo("stream-1",
@@ -392,7 +454,7 @@ public sealed class StreamStatusManagerTests
         await onlineSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.That(_manager.CurrentStatus, Is.EqualTo(StreamStatus.Online));
 
-        await _eventBus.PublishAsync(new ChannelUpdated("Новый заголовок", "ru", "999", "Программирование", []));
+        await _eventBus.PublishAsync(new ChannelUpdated(StreamingPlatform.Twitch, "Новый заголовок", "ru", "999", "Программирование", []));
 
         await _manager.RefreshLiveSnapshotAsync();
 
@@ -400,7 +462,7 @@ public sealed class StreamStatusManagerTests
         {
             Assert.That(_manager.CurrentStream, Is.Not.Null);
             Assert.That(_manager.CurrentStream!.Title, Is.EqualTo("Новый заголовок"),
-                "EventSub channel.update авторитетен по title — Helix GetStreams лагает после смены профиля и не должен перетирать свежие значения");
+                "EventSub channel.update авторитетен по title – Helix GetStreams лагает после смены профиля и не должен перетирать свежие значения");
 
             Assert.That(_manager.CurrentStream.GameId, Is.EqualTo("999"));
             Assert.That(_manager.CurrentStream.GameName, Is.EqualTo("Программирование"));
@@ -408,12 +470,13 @@ public sealed class StreamStatusManagerTests
     }
 
     [Test]
-    public async Task OnSessionWelcome_WhenSubscriptionConflict_DoesNotLogError_AfterFix()
+    public async Task OnSessionWelcome_WhenConflictOnOwnSession_ReusesAndDeletesOnStop()
     {
         var recordingLogger = new RecordingLogger<StreamStatusManager>();
         await using var manager = new StreamStatusManager(_eventSubClient,
             _helix,
             _broadcasterIdProvider,
+            _targetChannel,
             _settingsManager,
             _eventBus,
             _clock,
@@ -438,6 +501,13 @@ public sealed class StreamStatusManagerTests
                 return Task.FromResult<HelixStreamInfo?>(null);
             });
 
+        _helix.GetEventSubSubscriptionsByUserAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns([
+                StreamSubscription("sub-online", "stream.online", "session-1"),
+                StreamSubscription("sub-offline", "stream.offline", "session-1"),
+                StreamSubscription("sub-foreign", "stream.online", "session-0"),
+            ]);
+
         await manager.StartAsync(NullProgress, CancellationToken.None);
 
         _eventSubClient.OnSessionWelcome +=
@@ -445,9 +515,115 @@ public sealed class StreamStatusManagerTests
 
         await initSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
-        var errorEntries = recordingLogger.Entries.Where(e => e.Level == LogLevel.Error).ToArray();
-        Assert.That(errorEntries, Is.Empty,
-            $"409 Conflict при session_reconnect — нормальная ситуация (подписка уже создана и перенесена Twitch'ом), не должна логироваться как Error. Найдено: {string.Join(" | ", errorEntries.Select(e => e.Message))}");
+        var complaints = recordingLogger.Entries.Where(e => e.Level >= LogLevel.Warning).ToArray();
+        Assert.That(complaints, Is.Empty,
+            $"409 с подписками текущей сессии – переиспользование, а не сбой. Найдено: {string.Join(" | ", complaints.Select(e => e.Message))}");
+
+        await manager.StopAsync(NullProgress, CancellationToken.None);
+
+        await _helix.Received(1).DeleteEventSubSubscriptionAsync("sub-online", Arg.Any<CancellationToken>());
+        await _helix.Received(1).DeleteEventSubSubscriptionAsync("sub-offline", Arg.Any<CancellationToken>());
+        await _helix.DidNotReceive().DeleteEventSubSubscriptionAsync("sub-foreign", Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task Разрыв_сокета_гасит_повтор_подписки()
+    {
+        var time = new ManualTimeProvider();
+        await using var manager = new StreamStatusManager(_eventSubClient,
+            _helix,
+            _broadcasterIdProvider,
+            _targetChannel,
+            _settingsManager,
+            _eventBus,
+            time,
+            NullLogger<StreamStatusManager>.Instance);
+
+        _helix.CreateEventSubSubscriptionAsync("stream.online",
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<string>(new HelixRequestException(HttpMethod.Post,
+                    "helix/eventsub/subscriptions",
+                    HttpStatusCode.Conflict,
+                    "subscription already exists",
+                    null)),
+                Task.FromResult("sub-dead"));
+
+        _helix.GetEventSubSubscriptionsByUserAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns([StreamSubscription("sub-foreign", "stream.online", "session-0")]);
+
+        _eventSubClient.SessionId.Returns("session-1");
+        await manager.StartAsync(NullProgress, CancellationToken.None);
+
+        _eventSubClient.OnSessionWelcome +=
+            Raise.Event<EventSubAsyncHandler<EventSubSessionWelcomeArgs>>(new EventSubSessionWelcomeArgs("session-1", 60), CancellationToken.None);
+
+        await time.WaitForPendingTimersAsync(1);
+
+        _eventSubClient.OnDisconnected +=
+            Raise.Event<EventSubAsyncHandler<EventSubDisconnectedArgs>>(new EventSubDisconnectedArgs("обрыв"), CancellationToken.None);
+
+        time.Advance(EventSubSubscriptionRetry.MaxDelay);
+        await Task.Yield();
+
+        await _helix.Received(1)
+            .CreateEventSubSubscriptionAsync("stream.online", Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+
+        Assert.That(time.PendingTimers, Is.Zero);
+
+        await manager.StopAsync(NullProgress, CancellationToken.None);
+    }
+
+    [Test]
+    public async Task OnSessionWelcome_WhenConflictHeldByOtherLiveSession_WarnsAndDoesNotTouchIt()
+    {
+        var recordingLogger = new RecordingLogger<StreamStatusManager>();
+        await using var manager = new StreamStatusManager(_eventSubClient,
+            _helix,
+            _broadcasterIdProvider,
+            _targetChannel,
+            _settingsManager,
+            _eventBus,
+            _clock,
+            recordingLogger);
+
+        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .ThrowsAsync(new HelixRequestException(HttpMethod.Post,
+                "helix/eventsub/subscriptions",
+                HttpStatusCode.Conflict,
+                "subscription already exists",
+                null));
+
+        _helix.GetEventSubSubscriptionsByUserAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns([
+                StreamSubscription("sub-online", "stream.online", "session-0"),
+                StreamSubscription("sub-offline", "stream.offline", "session-0"),
+            ]);
+
+        await manager.StartAsync(NullProgress, CancellationToken.None);
+
+        _eventSubClient.OnSessionWelcome +=
+            Raise.Event<EventSubAsyncHandler<EventSubSessionWelcomeArgs>>(new EventSubSessionWelcomeArgs("session-1", 60), CancellationToken.None);
+
+        await manager.StopAsync(NullProgress, CancellationToken.None);
+
+        Assert.That(recordingLogger.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("session-0")), Is.EqualTo(2));
+        await _helix.DidNotReceive().DeleteEventSubSubscriptionAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    private static EventSubSubscriptionInfo StreamSubscription(string id, string type, string sessionId)
+    {
+        return new(id,
+            type,
+            "enabled",
+            sessionId,
+            new Dictionary<string, string> { ["broadcaster_user_id"] = BroadcasterId });
     }
 
     [Test]
@@ -497,5 +673,262 @@ public sealed class StreamStatusManagerTests
             Assert.That(received!.Stream.Id, Is.EqualTo("stream-online-1"));
             Assert.That(received.Channel, Is.EqualTo(_settings.Twitch.Channel));
         }
+    }
+
+    [Test]
+    public async Task RefreshLiveSnapshot_AfterBareStreamOnline_PublishesStreamMetadataResolved()
+    {
+        var stream = SampleStream("stream-bare-1");
+        var received = new TaskCompletionSource<StreamMetadataResolved>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _eventBus.Subscribe<StreamMetadataResolved>(@event => received.TrySetResult(@event));
+
+        await StartWithBareOnlineAsync();
+
+        _apiStream = stream;
+
+        await _manager.RefreshLiveSnapshotAsync();
+
+        var resolved = await received.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(resolved.Stream.Id, Is.EqualTo("stream-bare-1"));
+            Assert.That(resolved.Stream.ThumbnailUrl, Is.EqualTo("https://example.com/{width}x{height}.jpg"),
+                "догон метаданных без смены статуса обязан доехать до подписчиков шины, иначе плитка превью остаётся пустой");
+
+            Assert.That(resolved.Channel, Is.EqualTo(_settings.Twitch.Channel));
+        }
+    }
+
+    [Test]
+    public async Task RefreshLiveSnapshot_WithoutSnapshotChange_DoesNotPublishMetadataResolved()
+    {
+        var stream = SampleStream();
+        _helix.GetStreamAsync(BroadcasterId, Arg.Any<CancellationToken>()).Returns(stream);
+
+        var metadataEvents = 0;
+        _eventBus.Subscribe<StreamMetadataResolved>(_ => Interlocked.Increment(ref metadataEvents));
+
+        var onlineSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _eventBus.Subscribe<StreamWentOnline>(_ => onlineSignal.TrySetResult());
+
+        await _manager.StartAsync(NullProgress, CancellationToken.None);
+
+        _eventSubClient.OnSessionWelcome +=
+            Raise.Event<EventSubAsyncHandler<EventSubSessionWelcomeArgs>>(new EventSubSessionWelcomeArgs("session-1", 60), CancellationToken.None);
+
+        await onlineSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await _manager.RefreshLiveSnapshotAsync();
+        await _manager.RefreshLiveSnapshotAsync();
+
+        Assert.That(metadataEvents, Is.Zero,
+            "снимок не изменился – опрос по таймеру не должен превращаться в событие шины каждые 30 секунд");
+    }
+
+    [Test]
+    public async Task RefreshLiveSnapshot_ConcurrentCalls_PublishMetadataResolvedOnce()
+    {
+        var metadataEvents = 0;
+        _eventBus.Subscribe<StreamMetadataResolved>(_ => Interlocked.Increment(ref metadataEvents));
+
+        await StartWithBareOnlineAsync();
+
+        _apiStream = SampleStream("stream-bare-2");
+
+        await Task.WhenAll(Task.Run(() => _manager.RefreshLiveSnapshotAsync()),
+            Task.Run(() => _manager.RefreshLiveSnapshotAsync()));
+
+        Assert.That(metadataEvents, Is.EqualTo(1),
+            "одновременные опросы из таймера и кнопки дают одно событие: снимок сравнивается и подменяется под замком состояния");
+    }
+
+    [Test]
+    public async Task InitializeFromApi_OverlappedByRefresh_DoesNotLetTheStaleSnapshotWin()
+    {
+        var stale = SampleStream(title: "Старый заголовок");
+        var fresh = SampleStream(title: "Свежий заголовок");
+
+        var calls = 0;
+        var initializeReachedHelix = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var staleAnswer = new TaskCompletionSource<HelixStreamInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _helix.GetStreamAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    initializeReachedHelix.TrySetResult();
+                    return staleAnswer.Task;
+                }
+
+                return Task.FromResult<HelixStreamInfo?>(fresh);
+            });
+
+        StreamMetadataResolved? lastMetadata = null;
+        var metadataReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _eventBus.Subscribe<StreamMetadataResolved>(@event =>
+        {
+            lastMetadata = @event;
+            metadataReceived.TrySetResult();
+        });
+
+        await _manager.StartAsync(NullProgress, CancellationToken.None);
+
+        _eventSubClient.OnSessionWelcome +=
+            Raise.Event<EventSubAsyncHandler<EventSubSessionWelcomeArgs>>(new EventSubSessionWelcomeArgs("session-1", 60), CancellationToken.None);
+
+        await initializeReachedHelix.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        var refreshTask = _manager.RefreshLiveSnapshotAsync();
+
+        staleAnswer.SetResult(stale);
+
+        await refreshTask.WaitAsync(TimeSpan.FromSeconds(2));
+        await metadataReceived.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(_manager.CurrentStream!.Title, Is.EqualTo("Свежий заголовок"),
+                "ответ Helix, начатый раньше, не должен лечь поверх более свежего: опрос из welcome и опрос по таймеру идут через один замок");
+
+            Assert.That(lastMetadata!.Stream.Title, Is.EqualTo("Свежий заголовок"),
+                "устаревшие метаданные не должны уехать подписчикам последними");
+        }
+    }
+
+    private async Task StartWithBareOnlineAsync()
+    {
+        var firstAttempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _helix.GetStreamAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                firstAttempt.TrySetResult();
+                return Task.FromResult(_apiStream);
+            });
+
+        await _manager.StartAsync(NullProgress, CancellationToken.None);
+
+        _eventSubClient.OnNotification +=
+            Raise.Event<EventSubAsyncHandler<EventSubNotificationArgs>>(StreamOnlineNotification(), CancellationToken.None);
+
+        await firstAttempt.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Test]
+    public async Task HandleStreamOnline_PublishesStreamWentOnline_WithIdAndStartFromNotification()
+    {
+        var startedAt = new DateTime(2026, 5, 17, 10, 0, 0, DateTimeKind.Utc);
+
+        StreamWentOnline? received = null;
+        var receivedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _eventBus.Subscribe<StreamWentOnline>(@event =>
+        {
+            received = @event;
+            receivedSignal.TrySetResult();
+        });
+
+        await _manager.StartAsync(NullProgress, CancellationToken.None);
+
+        _eventSubClient.OnNotification +=
+            Raise.Event<EventSubAsyncHandler<EventSubNotificationArgs>>(StreamOnlineNotification("stream-online-2", startedAt),
+                CancellationToken.None);
+
+        await receivedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.That(received?.Stream, Is.Not.Null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(received!.Stream!.Id, Is.EqualTo("stream-online-2"));
+            Assert.That(received.Stream.StartedAt, Is.EqualTo(startedAt));
+        }
+    }
+
+    [Test]
+    public async Task Миграция_session_reconnect_переносит_повтор_подписки_на_новую_сессию()
+    {
+        var time = new ManualTimeProvider();
+        await using var manager = new StreamStatusManager(_eventSubClient,
+            _helix,
+            _broadcasterIdProvider,
+            _targetChannel,
+            _settingsManager,
+            _eventBus,
+            time,
+            NullLogger<StreamStatusManager>.Instance);
+
+        _helix.CreateEventSubSubscriptionAsync("stream.online",
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                "session-1",
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<string>(new HelixRequestException(HttpMethod.Post,
+                "helix/eventsub/subscriptions",
+                HttpStatusCode.Conflict,
+                "subscription already exists",
+                null)));
+
+        _helix.CreateEventSubSubscriptionAsync("stream.online",
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                "session-2",
+                Arg.Any<CancellationToken>())
+            .Returns("sub-online-migrated");
+
+        _helix.GetEventSubSubscriptionsByUserAsync(BroadcasterId, Arg.Any<CancellationToken>())
+            .Returns([StreamSubscription("sub-foreign", "stream.online", "session-0")]);
+
+        _eventSubClient.SessionId.Returns("session-1");
+        await manager.StartAsync(NullProgress, CancellationToken.None);
+
+        _eventSubClient.OnSessionWelcome +=
+            Raise.Event<EventSubAsyncHandler<EventSubSessionWelcomeArgs>>(new EventSubSessionWelcomeArgs("session-1", 60), CancellationToken.None);
+
+        await time.WaitForPendingTimersAsync(1);
+
+        _eventSubClient.SessionId.Returns("session-2");
+        _eventSubClient.OnSessionReconnect +=
+            Raise.Event<EventSubAsyncHandler<EventSubReconnectArgs>>(new EventSubReconnectArgs("wss://example.invalid/ws", "session-1", "session-2"),
+                CancellationToken.None);
+
+        time.Advance(EventSubSubscriptionRetry.FirstDelay);
+        await Task.Yield();
+
+        await _helix.Received(1)
+            .CreateEventSubSubscriptionAsync("stream.online",
+                "1",
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                "session-2",
+                Arg.Any<CancellationToken>());
+
+        await manager.StopAsync(NullProgress, CancellationToken.None);
+    }
+
+    [Test]
+    public async Task Игнорируемая_нотификация_EventSub_не_пишет_Debug_в_журнал()
+    {
+        var recordingLogger = new RecordingLogger<StreamStatusManager>();
+        await using var manager = new StreamStatusManager(_eventSubClient,
+            _helix,
+            _broadcasterIdProvider,
+            _targetChannel,
+            _settingsManager,
+            _eventBus,
+            _clock,
+            recordingLogger);
+
+        await manager.StartAsync(NullProgress, CancellationToken.None);
+        recordingLogger.Entries.Clear();
+
+        _eventSubClient.OnNotification +=
+            Raise.Event<EventSubAsyncHandler<EventSubNotificationArgs>>(
+                new EventSubNotificationArgs("channel.chat.message", "1", "msg-1", DateTime.UtcNow, JsonElement.Parse("{}"), "sub-1"),
+                CancellationToken.None);
+
+        Assert.That(recordingLogger.Entries.Where(static entry => entry.Level >= LogLevel.Debug), Is.Empty);
+
+        await manager.StopAsync(NullProgress, CancellationToken.None);
     }
 }

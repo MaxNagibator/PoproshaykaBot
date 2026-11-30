@@ -1,0 +1,239 @@
+﻿<UserControl x:Class="PoproshaykaBot.Wpf.Views.Tiles.ChatDisplayTileView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Tiles"
+             xmlns:dashboard="clr-namespace:PoproshaykaBot.Wpf.Infrastructure.Dashboard"
+             xmlns:controls="clr-namespace:KeepShell.Views.Controls;assembly=KeepShell"
+             xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance vm:ChatDisplayTileViewModel}"
+             d:DesignWidth="380"
+             d:DesignHeight="460">
+
+    <DockPanel LastChildFill="True">
+        <Grid>
+            <Grid.Resources>
+                <Style x:Key="ChatWebView" TargetType="wv2:WebView2">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsShown}" Value="False">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding HasFallback}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding DataContext.IsLayoutEditing, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding DataContext.IsModalDialogOpen, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+                <DataTemplate x:Key="ChatFallback">
+                    <StackPanel VerticalAlignment="Center"
+                                HorizontalAlignment="Center">
+                        <Border Background="{DynamicResource State.WarningSoft}"
+                                BorderBrush="{DynamicResource State.Warning}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.S}"
+                                Padding="10,4"
+                                Margin="0,0,0,8"
+                                HorizontalAlignment="Center"
+                                Visibility="{Binding IsEndedFallback, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="Переключите канал или запустите эфир"
+                                       FontSize="{DynamicResource Font.Size.XS}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource State.WarningText}"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Center" />
+                        </Border>
+                        <controls:EmptyState Icon="{Binding FallbackIcon}"
+                                             Heading="{Binding FallbackHeading}"
+                                             Description="{Binding FallbackDescription}"
+                                             ActionText="{Binding FallbackActionText}"
+                                             ActionCommand="{Binding FallbackActionCommand}"
+                                             DescriptionMaxWidth="320"
+                                             VerticalAlignment="Center"
+                                             HorizontalAlignment="Center" />
+                    </StackPanel>
+                </DataTemplate>
+                <Style x:Key="ChatPaneTitle" TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Subtle}">
+                    <Setter Property="Margin" Value="0,0,8,0" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                    <Setter Property="TextWrapping" Value="NoWrap" />
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasChannelName}" Value="False" />
+                                <Condition Binding="{Binding DataContext.SelectedMode.IsSplit, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+                <DataTemplate x:Key="ChatPaneHeader">
+                    <StackPanel>
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding HasBrowserSessionControls}" Value="False" />
+                                            <Condition Binding="{Binding HasChannelName}" Value="False" />
+                                            <Condition Binding="{Binding StatusNotice}" Value="{x:Null}" />
+                                            <Condition Binding="{Binding DataContext.SelectedMode.IsSplit, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <dashboard:TileHeaderLine Margin="7,2" MinHeight="24">
+                            <dashboard:TileHeaderLine.Style>
+                                <Style TargetType="dashboard:TileHeaderLine">
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding HasBrowserSessionControls}" Value="False" />
+                                                <Condition Binding="{Binding HasChannelName}" Value="False" />
+                                                <Condition Binding="{Binding DataContext.SelectedMode.IsSplit, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </dashboard:TileHeaderLine.Style>
+                            <TextBlock Text="{Binding HeaderTitle}"
+                                       ToolTip="{Binding HeaderTitle}"
+                                       Style="{StaticResource ChatPaneTitle}"
+                                       VerticalAlignment="Center" />
+                            <DockPanel HorizontalAlignment="Left"
+                                       VerticalAlignment="Center"
+                                       LastChildFill="True"
+                                       ClipToBounds="True"
+                                       Visibility="{Binding HasBrowserSessionControls, Converter={StaticResource BoolToVisibility}}">
+                                <Button DockPanel.Dock="Right"
+                                        Content="Вход для чата в окне"
+                                        Command="{Binding SignInBrowserCommand}"
+                                        Style="{StaticResource Button.Ghost}"
+                                        Padding="6,1"
+                                        MinHeight="22"
+                                        Margin="6,0,0,0"
+                                        VerticalAlignment="Center"
+                                        FontSize="{DynamicResource Font.Size.S}"
+                                        AutomationProperties.Name="{Binding DisplayName, StringFormat='Вход для чата в окне {0}'}"
+                                        ToolTip="{Binding DisplayName, StringFormat='Выполнить вход для чата в окне ({0}) для отправки сообщений и модерации'}"
+                                        Visibility="{Binding CanSignInBrowser, Converter={StaticResource BoolToVisibility}}" />
+                                <Button DockPanel.Dock="Right"
+                                        Content="Выйти"
+                                        Command="{Binding ResetBrowserSessionCommand}"
+                                        Style="{StaticResource Button.Ghost}"
+                                        Padding="6,1"
+                                        MinHeight="22"
+                                        Margin="6,0,0,0"
+                                        VerticalAlignment="Center"
+                                        FontSize="{DynamicResource Font.Size.S}"
+                                        AutomationProperties.Name="{Binding DisplayName, StringFormat='Сбросить веб-сессию {0}'}"
+                                        ToolTip="{Binding DisplayName, StringFormat='Сбросить браузерную сессию {0}'}"
+                                        Visibility="{Binding CanResetBrowserSession, Converter={StaticResource BoolToVisibility}}" />
+                                <ComboBox ItemsSource="{Binding AccountChoices}"
+                                          SelectedItem="{Binding SelectedAccount, Mode=TwoWay}"
+                                          TextSearch.TextPath="Label"
+                                          AutomationProperties.Name="Аккаунт чата"
+                                          ToolTip="{Binding SelectedAccount.Label}"
+                                          Style="{StaticResource ComboBox.Form}"
+                                          HorizontalAlignment="Left"
+                                          VerticalAlignment="Center"
+                                          MaxWidth="220"
+                                          MinHeight="22"
+                                          Padding="5,2"
+                                          Background="Transparent"
+                                          FontSize="{DynamicResource Font.Size.S}"
+                                          Visibility="{Binding HasAccountChoices, Converter={StaticResource BoolToVisibility}}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Label}"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </DockPanel>
+                        </dashboard:TileHeaderLine>
+                        <TextBlock Text="{Binding StatusNotice}"
+                                   Style="{StaticResource TextBlock.Subtle}"
+                                   TextWrapping="Wrap"
+                                   Margin="7,2,7,2"
+                                   Visibility="{Binding StatusNotice, Converter={StaticResource NullToVisibility}}" />
+                    </StackPanel>
+                </DataTemplate>
+            </Grid.Resources>
+
+            <UniformGrid x:Name="ChatPanes">
+                <UniformGrid.Style>
+                    <Style TargetType="UniformGrid">
+                        <Setter Property="Rows" Value="1" />
+                        <Setter Property="Columns" Value="1" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsLayoutEditing}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsModalDialogOpen}" Value="True">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding SelectedMode.Layout}" Value="Columns">
+                                <Setter Property="Columns" Value="2" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding SelectedMode.Layout}" Value="Rows">
+                                <Setter Property="Rows" Value="2" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </UniformGrid.Style>
+                <DockPanel DataContext="{Binding PrimaryChat}" ClipToBounds="True"
+                           Visibility="{Binding IsShown, Converter={StaticResource BoolToVisibility}}">
+                    <ContentPresenter DockPanel.Dock="Top" Content="{Binding}" ContentTemplate="{StaticResource ChatPaneHeader}" />
+                    <Grid>
+                        <wv2:WebView2 x:Name="WebView" Style="{StaticResource ChatWebView}"
+                                      ZoomFactor="{Binding DataContext.ZoomFactor, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=TwoWay}" />
+                        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ChatFallback}"
+                                          Visibility="{Binding HasFallback, Converter={StaticResource BoolToVisibility}}" />
+                    </Grid>
+                </DockPanel>
+                <DockPanel DataContext="{Binding SecondaryChat}" ClipToBounds="True"
+                           Visibility="{Binding IsShown, Converter={StaticResource BoolToVisibility}}">
+                    <ContentPresenter DockPanel.Dock="Top" Content="{Binding}" ContentTemplate="{StaticResource ChatPaneHeader}" />
+                    <Grid>
+                        <wv2:WebView2 x:Name="PlatformWebView" Style="{StaticResource ChatWebView}"
+                                      ZoomFactor="{Binding DataContext.ZoomFactor, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=TwoWay}" />
+                        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ChatFallback}"
+                                          Visibility="{Binding HasFallback, Converter={StaticResource BoolToVisibility}}" />
+                    </Grid>
+                </DockPanel>
+            </UniformGrid>
+
+            <controls:EmptyState x:Name="HiddenChat" Icon="MessageSquare" Heading="Чат скрыт"
+                                 DescriptionMaxWidth="320" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <controls:EmptyState.Style>
+                    <Style TargetType="controls:EmptyState">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Setter Property="Description" Value="Окно чата вернётся, когда закончится настройка дашборда." />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsLayoutEditing}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsModalDialogOpen}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Setter Property="Description" Value="Окно чата вернётся, когда закроется диалог." />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </controls:EmptyState.Style>
+            </controls:EmptyState>
+        </Grid>
+    </DockPanel>
+</UserControl>

@@ -7,20 +7,63 @@ public sealed class TrumpCommand : IChatCommand
 {
     private const string CryptoApiUrl = "https://api.coingecko.com/api/v3/coins/official-trump?localization=false&tickers=true&market_data=true&community_data=false&developer_data=false";
 
-    private readonly SettingsManager _settingsManager;
-    private readonly HttpClient _httpClient;
+    private static readonly SpecialCommandsSettings SpecialDefaults = new();
 
-    public TrumpCommand(SettingsManager settingsManager)
+    private static readonly CommandParametersDescriptor CommandParameters = new("Параметры команды",
+    [
+        new("Ответ своим",
+            string.Empty,
+            CommandParameterKind.Text,
+            settings => settings.SpecialCommands.SuccessMessage,
+            (settings, text) => settings.SpecialCommands.SuccessMessage =
+                CommandParameterDescriptor.TrimOrDefault(text, SpecialDefaults.SuccessMessage)),
+        new("Ответ остальным",
+            string.Empty,
+            CommandParameterKind.Text,
+            settings => settings.SpecialCommands.UnauthorizedMessage,
+            (settings, text) => settings.SpecialCommands.UnauthorizedMessage =
+                CommandParameterDescriptor.TrimOrDefault(text, SpecialDefaults.UnauthorizedMessage)),
+        new("Монет на руках",
+            string.Empty,
+            CommandParameterKind.Number,
+            settings => CommandParameterDescriptor.FormatNumber(settings.SpecialCommands.X2IllsonCoins),
+            (settings, text) => settings.SpecialCommands.X2IllsonCoins =
+                CommandParameterDescriptor.ParseNumber(text, SpecialDefaults.X2IllsonCoins),
+            text => CommandParameterDescriptor.TryParseNumber(text, out var value) && value >= 0
+                ? null
+                : "Введите число не меньше нуля"),
+        new("Цена покупки, $",
+            "На неё делится прибыль, поэтому ноль недопустим",
+            CommandParameterKind.Number,
+            settings => CommandParameterDescriptor.FormatNumber(settings.SpecialCommands.X2IllsonPurchasePrice),
+            (settings, text) => settings.SpecialCommands.X2IllsonPurchasePrice =
+                CommandParameterDescriptor.ParseNumber(text, SpecialDefaults.X2IllsonPurchasePrice),
+            text => CommandParameterDescriptor.TryParseNumber(text, out var value) && value > 0
+                ? null
+                : "Введите число больше нуля"),
+        new("Особый список",
+            "По одному логину в строке; остальным команда отвечает отказом",
+            CommandParameterKind.List,
+            settings => string.Join(Environment.NewLine, settings.SpecialCommands.AllowedUsers),
+            (settings, text) => settings.SpecialCommands.AllowedUsers =
+                [.. CommandParameterDescriptor.SplitList(text)]),
+    ]);
+
+    private readonly SettingsManager _settingsManager;
+    private readonly IHttpClientFactory _httpClientFactory;
+
+    public TrumpCommand(SettingsManager settingsManager, IHttpClientFactory httpClientFactory)
     {
         _settingsManager = settingsManager;
-
-        _httpClient = new();
-        _httpClient.DefaultRequestHeaders.Add("User-Agent", "PoproshaykaBot/1.0");
+        _httpClientFactory = httpClientFactory;
     }
 
     public string Canonical => "x2illson";
     public IReadOnlyCollection<string> Aliases => ["trump"];
     public string Description => "курс TRUMP с расчетом X2Illson профита/луса (только для qp_illson)";
+
+    public bool IsRestrictedToAllowedUsers => true;
+    public CommandParametersDescriptor Parameters => CommandParameters;
 
     public bool CanExecute(CommandContext context)
     {
@@ -94,7 +137,10 @@ public sealed class TrumpCommand : IChatCommand
     {
         try
         {
-            var response = await _httpClient.GetAsync(CryptoApiUrl, cancellationToken);
+            using var client = _httpClientFactory.CreateClient();
+            using var request = new HttpRequestMessage(HttpMethod.Get, CryptoApiUrl);
+            request.Headers.Add("User-Agent", "PoproshaykaBot/1.0");
+            using var response = await client.SendAsync(request, cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {

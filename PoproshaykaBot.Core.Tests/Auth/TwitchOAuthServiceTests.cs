@@ -1,8 +1,12 @@
 ﻿using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
+using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
+using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.Twitch.Auth;
+using PoproshaykaBot.Core.Twitch.Chat;
 using System.Net;
 using System.Text;
 
@@ -19,7 +23,7 @@ public sealed class TwitchOAuthServiceTests
         _settings = new();
         _settings.Twitch.ClientId = "test-client-id";
         _settings.Twitch.ClientSecret = "test-client-secret";
-        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance);
+        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance, null);
         _settingsManager.Current.Returns(_settings);
         _accountsStore = new(filePath: Path.Combine(_tempDir, "accounts.json"));
 
@@ -27,20 +31,23 @@ public sealed class TwitchOAuthServiceTests
         _handler = new();
         _httpFactory.CreateClient(Arg.Any<string>()).Returns(_ => new(_handler, false));
         _eventBus = Substitute.For<IEventBus>();
+        _clock = new() { UtcNow = new(2026, 9, 1, 12, 0, 0, TimeSpan.Zero) };
 
         var statusReporter = new OAuthStatusReporter(NullLogger<OAuthStatusReporter>.Instance);
         var tokenClient = new OAuthTokenClient(_httpFactory, NullLogger<OAuthTokenClient>.Instance);
-        var accountWriter = new OAuthAccountWriter(_accountsStore, _eventBus, statusReporter, NullLogger<OAuthAccountWriter>.Instance);
-        var flow = new OAuthFlowCoordinator(tokenClient, accountWriter, statusReporter, _accountsStore, _settingsManager, NullLogger<OAuthFlowCoordinator>.Instance);
-        var refresher = new OAuthTokenRefresher(tokenClient, accountWriter, statusReporter, _accountsStore, _settingsManager, _eventBus, NullLogger<OAuthTokenRefresher>.Instance);
+        var accountWriter = new OAuthAccountWriter(_accountsStore, _eventBus, statusReporter, _clock, NullLogger<OAuthAccountWriter>.Instance);
+        _flow = new(tokenClient, accountWriter, statusReporter, _accountsStore, _settingsManager, NullLogger<OAuthFlowCoordinator>.Instance);
+        _refresher = new(tokenClient, accountWriter, statusReporter, _accountsStore, _settingsManager, _eventBus, _clock, NullLogger<OAuthTokenRefresher>.Instance);
 
-        _service = new(flow, refresher, tokenClient, accountWriter, statusReporter);
+        _service = new(_flow, _refresher, tokenClient, accountWriter, statusReporter);
     }
 
     [TearDown]
     public void TearDown()
     {
         _service.Dispose();
+        _refresher.Dispose();
+        _flow.Dispose();
         _handler.Dispose();
         try
         {
@@ -58,12 +65,15 @@ public sealed class TwitchOAuthServiceTests
     private IHttpClientFactory _httpFactory = null!;
     private FakeHttpMessageHandler _handler = null!;
     private IEventBus _eventBus = null!;
+    private TestTimeProvider _clock = null!;
+    private OAuthFlowCoordinator _flow = null!;
+    private OAuthTokenRefresher _refresher = null!;
     private TwitchOAuthService _service = null!;
 
     [Test]
     public async Task UpdateSettings_DefaultsToNotPublishingAuthorizationRefreshed()
     {
-        _service.UpdateSettings(TwitchOAuthRole.Bot,
+        _service.UpdateSettings(PlatformAuthRole.Bot,
             "access-token",
             "refresh-token",
             null,
@@ -71,13 +81,13 @@ public sealed class TwitchOAuthServiceTests
             "user-id");
 
         await _eventBus.DidNotReceive()
-            .PublishAsync(Arg.Any<TwitchAuthorizationRefreshed>(), Arg.Any<CancellationToken>());
+            .PublishAsync(Arg.Any<PlatformAuthorizationRefreshed>(), Arg.Any<CancellationToken>());
     }
 
     [Test]
     public async Task UpdateSettings_WithFlag_PublishesAuthorizationRefreshedForRole()
     {
-        _service.UpdateSettings(TwitchOAuthRole.Bot,
+        _service.UpdateSettings(PlatformAuthRole.Bot,
             "access-token",
             "refresh-token",
             null,
@@ -86,14 +96,14 @@ public sealed class TwitchOAuthServiceTests
             publishAuthorizationRefreshed: true);
 
         await _eventBus.Received(1)
-            .PublishAsync(Arg.Is<TwitchAuthorizationRefreshed>(e => e.Role == TwitchOAuthRole.Bot),
+            .PublishAsync(Arg.Is<PlatformAuthorizationRefreshed>(e => e.Role == PlatformAuthRole.Bot),
                 Arg.Any<CancellationToken>());
     }
 
     [Test]
     public async Task UpdateSettings_WithFlagForBroadcaster_PublishesEventForBroadcaster()
     {
-        _service.UpdateSettings(TwitchOAuthRole.Broadcaster,
+        _service.UpdateSettings(PlatformAuthRole.Broadcaster,
             "access-token",
             "refresh-token",
             null,
@@ -102,7 +112,7 @@ public sealed class TwitchOAuthServiceTests
             publishAuthorizationRefreshed: true);
 
         await _eventBus.Received(1)
-            .PublishAsync(Arg.Is<TwitchAuthorizationRefreshed>(e => e.Role == TwitchOAuthRole.Broadcaster),
+            .PublishAsync(Arg.Is<PlatformAuthorizationRefreshed>(e => e.Role == PlatformAuthRole.Broadcaster),
                 Arg.Any<CancellationToken>());
     }
 
@@ -113,7 +123,7 @@ public sealed class TwitchOAuthServiceTests
         _handler.Responder = _ => MakeJson(HttpStatusCode.BadRequest,
             "{\"status\":400,\"message\":\"Invalid refresh token\"}");
 
-        var token = await _service.GetAccessTokenAsync(TwitchOAuthRole.Bot);
+        var token = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
 
         Assert.That(token, Is.Null);
 
@@ -132,13 +142,13 @@ public sealed class TwitchOAuthServiceTests
         var requestsAfterFirst = _handler.Requests.Count;
         Assert.That(requestsAfterFirst, Is.EqualTo(1));
 
-        var second = await _service.GetAccessTokenAsync(TwitchOAuthRole.Bot);
+        var second = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(second, Is.Null);
             Assert.That(_handler.Requests.Count, Is.EqualTo(requestsAfterFirst),
-                "Повторный GetAccessTokenAsync не должен снова идти в Twitch — токены очищены");
+                "Повторный GetAccessTokenAsync не должен снова идти в Twitch – токены очищены");
         }
     }
 
@@ -150,7 +160,7 @@ public sealed class TwitchOAuthServiceTests
             "{\"status\":400,\"message\":\"Invalid refresh token\"}");
 
         Assert.ThrowsAsync<OAuthRefreshRejectedException>(async () =>
-            await _service.RefreshTokenAsync(TwitchOAuthRole.Bot,
+            await _service.RefreshTokenAsync(PlatformAuthRole.Bot,
                 _settings.Twitch.ClientId,
                 _settings.Twitch.ClientSecret,
                 "stale-refresh"));
@@ -170,7 +180,7 @@ public sealed class TwitchOAuthServiceTests
         _handler.Responder = _ => MakeJson(HttpStatusCode.InternalServerError,
             "{\"status\":500,\"message\":\"transient\"}");
 
-        var token = await _service.GetAccessTokenAsync(TwitchOAuthRole.Bot);
+        var token = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
 
         Assert.That(token, Is.Null);
 
@@ -179,16 +189,179 @@ public sealed class TwitchOAuthServiceTests
             "Transient ошибки не должны сжигать refresh-токен");
     }
 
+    [TestCase(HttpStatusCode.Forbidden, 300)]
+    [TestCase(HttpStatusCode.InternalServerError, 15)]
+    public async Task GetAccessToken_WhenRefreshFails_HoldsRetriesUntilBackoffElapses(HttpStatusCode status, int backoffSeconds)
+    {
+        SeedExpiredBotTokens();
+        _handler.Responder = _ => MakeJson(status, $"{{\"status\":{(int)status},\"message\":\"boom\"}}");
+
+        Assert.That(await _service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.Null);
+        Assert.That(_handler.Requests, Has.Count.EqualTo(1));
+
+        _clock.UtcNow += TimeSpan.FromSeconds(backoffSeconds - 1);
+        Assert.That(await _service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.Null);
+        Assert.That(_handler.Requests, Has.Count.EqualTo(1),
+            "Пока выдержка не истекла, повторный запрос к Twitch не уходит");
+
+        _clock.UtcNow += TimeSpan.FromSeconds(2);
+        Assert.That(await _service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.Null);
+        Assert.That(_handler.Requests, Has.Count.EqualTo(2),
+            "После выдержки попытка повторяется");
+    }
+
+    [Test]
+    public async Task GetAccessToken_WhenTransientFailuresRepeat_BackoffGrows()
+    {
+        SeedExpiredBotTokens();
+        _handler.Responder = _ => MakeJson(HttpStatusCode.InternalServerError, "{\"status\":500,\"message\":\"boom\"}");
+
+        await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
+        _clock.UtcNow += TimeSpan.FromSeconds(15);
+        await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
+        Assert.That(_handler.Requests, Has.Count.EqualTo(2));
+
+        _clock.UtcNow += TimeSpan.FromSeconds(15);
+        await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
+        Assert.That(_handler.Requests, Has.Count.EqualTo(2),
+            "Вторая неудача подряд удваивает выдержку до 30 секунд");
+
+        _clock.UtcNow += TimeSpan.FromSeconds(15);
+        await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
+        Assert.That(_handler.Requests, Has.Count.EqualTo(3));
+    }
+
+    [Test]
+    public async Task GetAccessToken_WhenRefreshSucceedsAfterFailure_ClearsBackoff()
+    {
+        SeedExpiredBotTokens();
+        _handler.Responder = _ => MakeJson(HttpStatusCode.InternalServerError, "{\"status\":500,\"message\":\"boom\"}");
+
+        await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
+
+        _clock.UtcNow += TimeSpan.FromSeconds(15);
+        _handler.Responder = request => request.RequestUri!.AbsoluteUri.Contains("validate", StringComparison.Ordinal)
+            ? MakeJson(HttpStatusCode.OK, "{\"login\":\"bot-login\",\"user_id\":\"bot-id\",\"client_id\":\"test-client-id\",\"scopes\":[],\"expires_in\":3600}")
+            : MakeJson(HttpStatusCode.OK, "{\"access_token\":\"fresh-access\",\"expires_in\":3600,\"refresh_token\":\"fresh-refresh\",\"scope\":[],\"token_type\":\"bearer\"}");
+
+        Assert.That(await _service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.EqualTo("fresh-access"));
+
+        _accountsStore.Mutate(PlatformAuthRole.Bot, account => account.AccessTokenExpiresAt = _clock.UtcNow.AddMinutes(-1));
+        _handler.Responder = _ => MakeJson(HttpStatusCode.InternalServerError, "{\"status\":500,\"message\":\"boom\"}");
+
+        var requestsBefore = _handler.Requests.Count;
+        await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
+
+        Assert.That(_handler.Requests, Has.Count.EqualTo(requestsBefore + 1),
+            "Успешное обновление снимает выдержку, накопленную прошлыми сбоями");
+    }
+
+    [Test]
+    public async Task RefreshTokenAsync_WhenServerRejectsCredentials_KeepsBackoffForAutomaticPath()
+    {
+        SeedExpiredBotTokens();
+        _handler.Responder = _ => MakeJson(HttpStatusCode.Forbidden,
+            "{\"status\":403,\"message\":\"invalid client secret\"}");
+
+        Assert.ThrowsAsync<OAuthTokenRequestException>(async () =>
+            await _service.RefreshTokenAsync(PlatformAuthRole.Bot,
+                _settings.Twitch.ClientId,
+                _settings.Twitch.ClientSecret,
+                "stale-refresh"));
+
+        var requestsAfterManual = _handler.Requests.Count;
+
+        Assert.That(await _service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.Null);
+        Assert.That(_handler.Requests, Has.Count.EqualTo(requestsAfterManual),
+            "Неудачная ручная попытка ставит роль на выдержку, а не снимает её");
+    }
+
+    [Test]
+    public async Task Черновик_переавторизации_с_новым_правом_не_сбрасывает_токен_как_смену_набора()
+    {
+        string[] previous = [TwitchScopes.UserReadChat, TwitchScopes.UserWriteChat, TwitchScopes.UserBot];
+
+        _accountsStore.Mutate(PlatformAuthRole.Bot, account =>
+        {
+            account.AccessToken = "old-access";
+            account.Scopes = previous;
+            account.StoredScopes = previous;
+        });
+
+        var draft = _accountsStore.Load(PlatformAuthRole.Bot);
+
+        new OAuthFlowResult("fresh-access", "fresh-refresh", [..TwitchScopes.BotRequired, ..TwitchScopes.BotOptional], "bot-login", "bot-id", 3600)
+            .ApplyTo(draft, _clock.UtcNow);
+
+        _accountsStore.SaveAll(draft, _accountsStore.Load(PlatformAuthRole.Broadcaster));
+
+        var token = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(token, Is.EqualTo("fresh-access"),
+                "Выданные права черновик несёт вместе с запрошенными – иначе первая же выдача токена приняла бы переавторизацию за смену набора");
+
+            Assert.That(TwitchScopes.IsGranted(_accountsStore.LoadBot(), TwitchScopes.UserManageWhispers), Is.True);
+        });
+
+        await _eventBus.DidNotReceiveWithAnyArgs().PublishAsync(default(BotConnectionStatusUpdated)!, default);
+    }
+
     private void SeedExpiredBotTokens()
     {
-        _accountsStore.Mutate(TwitchOAuthRole.Bot, account =>
+        _accountsStore.Mutate(PlatformAuthRole.Bot, account =>
         {
             account.AccessToken = "stale-access";
             account.RefreshToken = "stale-refresh";
-            account.AccessTokenExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            account.AccessTokenExpiresAt = _clock.UtcNow.AddMinutes(-1);
             account.Login = "bot-login";
             account.UserId = "bot-id";
         });
+    }
+
+    [Test]
+    public async Task GetAccessTokenAsync_WhenCredentialsRejectedAndClientSecretUpdated_ResetsCooldownImmediately()
+    {
+        SeedExpiredBotTokens();
+        _handler.Responder = _ => MakeJson(HttpStatusCode.Forbidden, """{"status":403,"message":"invalid client secret"}""");
+        var first = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
+
+        _settings.Twitch.ClientSecret = "updated-secret";
+        _handler.Responder = request => request.RequestUri!.AbsoluteUri.Contains("validate", StringComparison.Ordinal)
+            ? MakeJson(HttpStatusCode.OK, """{"login":"bot-login","user_id":"bot-id","client_id":"test-client-id","scopes":[],"expires_in":3600}""")
+            : MakeJson(HttpStatusCode.OK, """{"access_token":"recovered","refresh_token":"ref","expires_in":3600}""");
+        var recovered = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(first, Is.Null);
+            Assert.That(recovered, Is.EqualTo("recovered"));
+            Assert.That(_handler.Requests, Has.Count.EqualTo(3));
+        }
+    }
+
+    [Test]
+    public async Task GetAccessTokenAsync_WhenCredentialsRejectedAndAuthorizationRefreshedEventPublished_ResetsCooldown()
+    {
+        var realBus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var statusReporter = new OAuthStatusReporter(NullLogger<OAuthStatusReporter>.Instance);
+        var tokenClient = new OAuthTokenClient(_httpFactory, NullLogger<OAuthTokenClient>.Instance);
+        var accountWriter = new OAuthAccountWriter(_accountsStore, realBus, statusReporter, _clock, NullLogger<OAuthAccountWriter>.Instance);
+        using var coordinator = new OAuthFlowCoordinator(tokenClient, accountWriter, statusReporter, _accountsStore, _settingsManager, NullLogger<OAuthFlowCoordinator>.Instance);
+        using var refresher = new OAuthTokenRefresher(tokenClient, accountWriter, statusReporter, _accountsStore, _settingsManager, realBus, _clock, NullLogger<OAuthTokenRefresher>.Instance);
+        using var service = new TwitchOAuthService(coordinator, refresher, tokenClient, accountWriter, statusReporter);
+
+        SeedExpiredBotTokens();
+        _handler.Responder = _ => MakeJson(HttpStatusCode.Forbidden, """{"status":403,"message":"invalid client secret"}""");
+        Assert.That(await service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.Null);
+
+        await realBus.PublishAsync(new PlatformAuthorizationRefreshed(StreamingPlatform.Twitch, PlatformAuthRole.Bot));
+
+        _handler.Responder = request => request.RequestUri!.AbsoluteUri.Contains("validate", StringComparison.Ordinal)
+            ? MakeJson(HttpStatusCode.OK, """{"login":"bot-login","user_id":"bot-id","client_id":"test-client-id","scopes":[],"expires_in":3600}""")
+            : MakeJson(HttpStatusCode.OK, """{"access_token":"after-event","refresh_token":"ref","expires_in":3600}""");
+        Assert.That(await service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.EqualTo("after-event"));
     }
 
     private static HttpResponseMessage MakeJson(HttpStatusCode status, string body)

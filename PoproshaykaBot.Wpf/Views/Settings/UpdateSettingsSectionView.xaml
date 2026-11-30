@@ -1,0 +1,115 @@
+﻿<UserControl x:Class="PoproshaykaBot.Wpf.Views.Settings.UpdateSettingsSectionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Settings"
+             xmlns:keepshell="https://schemas.keepshell.dev/wpf"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance vm:UpdateSettingsSectionViewModel}"
+             d:DesignHeight="600"
+             d:DesignWidth="600">
+
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/PoproshaykaBot.Wpf;component/Views/Settings/SettingsResources.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <StackPanel>
+
+        <StackPanel>
+            <TextBlock Text="{Binding CurrentVersionText}"
+                       Foreground="{DynamicResource Fg.Secondary}"
+                       Margin="0,0,0,6" />
+
+            <TextBlock Text="{Binding StatusText}"
+                       TextWrapping="Wrap"
+                       keepshell:SeverityBrushBehavior.Foreground="{Binding StatusSeverity}"
+                       Visibility="{Binding IsBusy, Converter={StaticResource InverseBoolToVisibility}}" />
+
+            <keepshell:ProgressStatusBlock StatusText="{Binding StatusText}"
+                                           Value="{Binding DownloadProgress}"
+                                           Maximum="100"
+                                           Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
+        </StackPanel>
+
+        <StackPanel>
+            <TextBlock Text="Параметры"
+                       Style="{StaticResource Setting.GroupHeading}" />
+
+            <CheckBox Content="Проверять обновления автоматически"
+                      IsChecked="{Binding AutomaticCheckEnabled, Mode=TwoWay}"
+                      Style="{StaticResource CheckBox.Default}"
+                      Margin="0,0,0,8" />
+
+            <StackPanel Style="{StaticResource Setting.DependentBlock}"
+                        IsEnabled="{Binding AutomaticCheckEnabled}">
+                <keepshell:NumericSettingField Label="Интервал проверки (часов)"
+                                               Value="{Binding CheckIntervalHours, Mode=TwoWay}"
+                                               IncreaseCommand="{Binding IncreaseIntervalCommand}"
+                                               DecreaseCommand="{Binding DecreaseIntervalCommand}"
+                                               IncreaseAutomationName="Увеличить интервал"
+                                               DecreaseAutomationName="Уменьшить интервал"
+                                               Margin="0,0,0,8" />
+            </StackPanel>
+
+            <CheckBox Content="Устанавливать обновление автоматически при выходе из приложения"
+                      IsChecked="{Binding AutoInstall, Mode=TwoWay}"
+                      Style="{StaticResource CheckBox.Default}"
+                      Margin="0,4,0,8" />
+
+            <CheckBox Content="Разрешить автообновление для сборки, требующей .NET (framework-dependent)"
+                      IsChecked="{Binding AllowFrameworkDependentUpdate, Mode=TwoWay}"
+                      Style="{StaticResource CheckBox.Default}"
+                      Visibility="{Binding IsFrameworkDependentBuild, Converter={StaticResource BoolToVisibility}}"
+                      Margin="0,0,0,8" />
+
+            <keepshell:SettingRowPanel Margin="0,8,0,0">
+                <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="Репозиторий (owner/repo)"
+                               Style="{StaticResource Form.Label}"
+                               TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding RepositoryHintText}"
+                               TextWrapping="Wrap"
+                               FontSize="{DynamicResource Font.Size.S}"
+                               keepshell:SeverityBrushBehavior.Foreground="{Binding RepositoryHintSeverity}"
+                               Margin="0,6,0,0" />
+                </StackPanel>
+                <TextBox Style="{StaticResource TextBox.Form}"
+                         Width="{DynamicResource Setting.ShortFieldWidth}"
+                         VerticalAlignment="Top"
+                         AutomationProperties.Name="Репозиторий обновлений в формате owner/repo"
+                         Text="{Binding RepositoryOverride, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         keepshell:PlaceholderBehavior.Placeholder="{Binding DefaultRepository}" />
+            </keepshell:SettingRowPanel>
+        </StackPanel>
+
+        <StackPanel>
+            <TextBlock Text="Действия"
+                       Style="{StaticResource Setting.GroupHeading}" />
+            <WrapPanel>
+                <Button Content="Проверить сейчас"
+                        Command="{Binding CheckNowCommand}"
+                        IsEnabled="{Binding CanCheckNow}"
+                        Style="{StaticResource Button.Secondary}"
+                        VerticalAlignment="Center"
+                        Margin="0,0,8,8" />
+                <Button Content="История изменений"
+                        Command="{Binding ShowChangelogCommand}"
+                        Style="{StaticResource Button.Secondary}"
+                        VerticalAlignment="Center"
+                        Margin="0,0,8,8" />
+                <Button Content="Установить обновление"
+                        Command="{Binding InstallUpdateCommand}"
+                        Style="{StaticResource Button.Primary}"
+                        VerticalAlignment="Center"
+                        Margin="0,0,0,8" />
+            </WrapPanel>
+        </StackPanel>
+
+    </StackPanel>
+
+</UserControl>

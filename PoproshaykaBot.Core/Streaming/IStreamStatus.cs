@@ -6,5 +6,9 @@ public interface IStreamStatus
 
     StreamInfo? CurrentStream { get; }
 
+    StreamStatusSnapshot GetSnapshot();
+
+    bool RequiresBackgroundPoll => false;
+
     Task RefreshLiveSnapshotAsync();
 }

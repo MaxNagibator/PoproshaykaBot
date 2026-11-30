@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>default</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -13,12 +13,14 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PoproshaykaBot.Core.Tests" />
+    <InternalsVisibleTo Include="PoproshaykaBot.Wpf.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\ObsOverlay.html" />
     <EmbeddedResource Include="Assets\obs.css" />
+    <EmbeddedResource Include="Assets\obs-flow.css" />
     <EmbeddedResource Include="Assets\obs.js" />
     <EmbeddedResource Include="Assets\icon.ico" />
     <EmbeddedResource Include="Assets\oauth-success.html" />
@@ -34,12 +36,17 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
-    <PackageReference Include="Microsoft.Extensions.Http" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+    <PackageReference Include="KeepShell.Updates" />
     <PackageReference Include="Serilog" />
     <PackageReference Include="Serilog.Extensions.Logging" />
     <PackageReference Include="System.Drawing.Common" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Protobuf Include="YouTube\Chat\Proto\stream_list.proto" GrpcServices="Client" Access="Internal" />
   </ItemGroup>
 
 </Project>

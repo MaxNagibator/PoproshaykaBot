@@ -17,7 +17,7 @@ public sealed class ObsStreamStartChatRefresherTests
         _store = new(_eventBus, null, _tempFile);
 
         _client = new();
-        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance);
+        _settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance, null);
         _settingsManager.Current.Returns(new AppSettings
         {
             Twitch =
@@ -80,6 +80,7 @@ public sealed class ObsStreamStartChatRefresherTests
     {
         SaveSettings(true, true, "Chat Overlay", "Secondary Chat");
         _client.EnqueueResponse("GetVersion", """{"obsVersion":"31.0.0"}""");
+        _client.EnqueueResponse("GetInputList", BuildBrowserInputsJson("Chat Overlay", "Secondary Chat"));
         _client.MarkConnected();
 
         await _refresher.StartAsync(CancellationToken.None);
@@ -95,6 +96,7 @@ public sealed class ObsStreamStartChatRefresherTests
     {
         SaveSettings(true, true, "Chat Overlay");
         _client.EnqueueResponse("GetVersion", """{"obsVersion":"31.0.0"}""");
+        _client.EnqueueResponse("GetInputList", BuildBrowserInputsJson("Chat Overlay"));
         _client.MarkConnected();
 
         await _refresher.StartAsync(CancellationToken.None);
@@ -112,7 +114,9 @@ public sealed class ObsStreamStartChatRefresherTests
     {
         SaveSettings(true, true, "Chat Overlay");
         _client.EnqueueResponse("GetVersion", """{"obsVersion":"31.0.0"}""");
+        _client.EnqueueResponse("GetInputList", BuildBrowserInputsJson("Chat Overlay"));
         _client.EnqueueResponse("GetVersion", """{"obsVersion":"31.0.0"}""");
+        _client.EnqueueResponse("GetInputList", BuildBrowserInputsJson("Chat Overlay"));
         _client.MarkConnected();
 
         await _refresher.StartAsync(CancellationToken.None);
@@ -139,6 +143,12 @@ public sealed class ObsStreamStartChatRefresherTests
         Assert.That(_client.PressButtonRequests, Is.Empty);
     }
 
+    private static string BuildBrowserInputsJson(params string[] names)
+    {
+        var inputs = names.Select(name => new { inputName = name, inputKind = "browser_source" }).ToArray();
+        return JsonSerializer.Serialize(new { inputs });
+    }
+
     private void SaveSettings(bool enabled, bool autoRefresh, params string[] sources)
     {
         _store.Save(new()
@@ -162,11 +172,13 @@ public sealed class ObsStreamStartChatRefresherTests
     {
         private readonly Dictionary<string, Queue<JsonElement?>> _responses = new(StringComparer.Ordinal);
         private readonly List<string> _pressButtonRequests = [];
-        private readonly object _lock = new();
+        private readonly Lock _lock = new();
 
         public event EventHandler<ObsWebSocketEventArgs>? EventReceived;
 
         public bool IsConnected { get; private set; }
+
+        public DateTimeOffset? LastExchangeAt { get; private set; }
 
         public IReadOnlyList<string> PressButtonRequests
         {
@@ -230,6 +242,7 @@ public sealed class ObsStreamStartChatRefresherTests
 
             if (_responses.TryGetValue(requestType, out var queue) && queue.Count > 0)
             {
+                LastExchangeAt = DateTimeOffset.UtcNow;
                 return Task.FromResult(queue.Dequeue());
             }
 

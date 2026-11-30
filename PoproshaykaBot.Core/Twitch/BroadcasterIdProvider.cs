@@ -1,6 +1,8 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using PoproshaykaBot.Core.Settings;
+using PoproshaykaBot.Core.Debugging;
+using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Twitch.Helix;
 
 namespace PoproshaykaBot.Core.Twitch;
@@ -8,8 +10,10 @@ namespace PoproshaykaBot.Core.Twitch;
 public sealed class BroadcasterIdProvider(
     [FromKeyedServices(TwitchEndpoints.HelixBotClient)]
     ITwitchHelixClient helix,
-    SettingsManager settingsManager,
-    ILogger<BroadcasterIdProvider> logger)
+    ITargetChannelProvider targetChannelProvider,
+    ILogger<BroadcasterIdProvider> logger,
+    PlatformChannelRegistry? channelRegistry = null,
+    ChannelCatalogStore? channelCatalog = null)
     : IBroadcasterIdProvider
 {
     private readonly SemaphoreSlim _lock = new(1, 1);
@@ -19,7 +23,15 @@ public sealed class BroadcasterIdProvider(
 
     public async Task<string?> GetAsync(CancellationToken cancellationToken)
     {
-        var channel = settingsManager.Current.Twitch.Channel;
+        var current = targetChannelProvider.Current;
+        if (!current.IsDebugSession
+            && (channelRegistry?.GetBinding(StreamingPlatform.Twitch)?.Key.ChannelId
+                ?? channelCatalog?.GetActiveChannel(StreamingPlatform.Twitch)?.ChannelId) is { Length: > 0 } id)
+        {
+            return id;
+        }
+
+        var channel = current.Login;
 
         if (string.IsNullOrWhiteSpace(channel))
         {
