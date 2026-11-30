@@ -155,6 +155,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         if (Catalog is not null)
         {
             Catalog.PropertyChanged += OnCatalogPropertyChanged;
+            Catalog.Edited += OnCatalogEdited;
             Catalog.AccountsChanged += OnCatalogAccountsChanged;
             status.ChannelStatesRefreshed += RefreshChannelCards;
         }
@@ -162,6 +163,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         if (Accounts is not null)
         {
             Accounts.SetCredentialDrafts(twitchDraft, youtubeDraft);
+            Accounts.SetStep1Save(settingsPage.SaveCommand, () => settingsPage.HasChanges);
             Accounts.PropertyChanged += OnAccountsPropertyChanged;
             Accounts.AccountsChanged += OnAccountsSectionChanged;
         }
@@ -182,6 +184,8 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     }
 
     internal event EventHandler? SectionRequested;
+
+    public event EventHandler? OverviewRequested;
 
     public string PageTitle => "Каналы и профили";
 
@@ -326,6 +330,16 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     public int SelectedPlatformAccountCount => Accounts?.AccountCount ?? 0;
 
     public bool HasSelectedPlatformAccounts => SelectedPlatformAccountCount > 0;
+
+    public bool IsPlatformReadyBannerVisible =>
+        IsPlatformSelected
+        && (!HasStep1 || IsStep1Complete)
+        && (!HasStep2 || IsStep2Complete)
+        && HasVerifiedBotChannel();
+
+    public string PlatformReadyBannerText => SelectedCard is { } card
+        ? $"Площадка {card.Status.DisplayName} готова к работе – можно вернуться на «Обзор»."
+        : "Площадка готова к работе – можно вернуться на «Обзор».";
 
     public bool HasUnsavedChanges => Settings.HasUnsavedChanges;
 
@@ -475,6 +489,9 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     internal void OpenPlatformFromOverview(StreamingPlatform platform) => OpenPlatform(platform);
 
     [RelayCommand]
+    public void OpenOverview() => OverviewRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
     public void OpenAutomation()
     {
         if (Settings.IsSaving)
@@ -555,6 +572,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     {
         if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(SettingsPageViewModel.HasChanges))
         {
+            Accounts?.RefreshStep1SaveState();
             RefreshStepStates();
         }
     }
@@ -562,12 +580,24 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     private void OnSettingsSaved(object? sender, EventArgs e)
     {
         Accounts?.RefreshCredentialDependency();
+        Accounts?.RefreshStep1SaveState();
         IsStep1UserExpanded = false;
         RefreshStepStates();
     }
 
     private void OnCredentialDraftChanged(object? sender, EventArgs e)
     {
+        RefreshStepStates();
+    }
+
+    private void OnCatalogEdited(object? sender, EventArgs e)
+    {
+        RefreshChannelCards();
+        if (SelectedPlatform is { } platform)
+        {
+            Accounts?.RefreshIfPlatform(platform);
+        }
+
         RefreshStepStates();
     }
 
@@ -768,6 +798,20 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         OnPropertyChanged(nameof(IsStep2CollapsedSummaryVisible));
         OnPropertyChanged(nameof(IsStep2BodyVisible));
         OnPropertyChanged(nameof(Step2HeaderActionLabel));
+        OnPropertyChanged(nameof(IsPlatformReadyBannerVisible));
+        OnPropertyChanged(nameof(PlatformReadyBannerText));
+    }
+
+    private bool HasVerifiedBotChannel()
+    {
+        if (Catalog is null || SelectedPlatform is not { } platform || Catalog.SelectedPlatform != platform)
+        {
+            return false;
+        }
+
+        return Catalog.VisibleChannels.Any(static channel =>
+            channel.Roles.FirstOrDefault(static role => role.Role == PlatformAuthRole.Bot)
+                is { HasAssignedAccount: true, NeedsVerification: false });
     }
 
     private (bool HasBotReady, bool HasBroadcasterScopeWarning, string Summary) ResolveAccountReadiness(

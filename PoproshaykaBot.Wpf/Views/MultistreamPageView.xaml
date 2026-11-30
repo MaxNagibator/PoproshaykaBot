@@ -968,6 +968,47 @@
                                                 Content="{Binding Catalog}"
                                                 Focusable="False" />
                             </StackPanel>
+
+                            <Border Background="{DynamicResource State.SuccessSoft}"
+                                    BorderBrush="{DynamicResource State.Success}"
+                                    BorderThickness="1"
+                                    CornerRadius="{DynamicResource Radius.L}"
+                                    Padding="14,10"
+                                    Margin="0,12,0,0"
+                                    AutomationProperties.AutomationId="MultistreamReadyBanner"
+                                    Visibility="{Binding IsPlatformReadyBannerVisible, Converter={StaticResource BoolToVisibility}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <iconPacks:PackIconLucide Grid.Column="0"
+                                                              Kind="{x:Static iconPacks:PackIconLucideKind.CircleCheck}"
+                                                              Width="16"
+                                                              Height="16"
+                                                              Foreground="{DynamicResource State.SuccessText}"
+                                                              VerticalAlignment="Center"
+                                                              Margin="0,0,8,0" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding PlatformReadyBannerText}"
+                                               Foreground="{DynamicResource State.SuccessText}"
+                                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                               FontSize="{DynamicResource Font.Size.S}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                    <Button Grid.Column="2"
+                                            Content="Перейти на «Обзор»"
+                                            Style="{StaticResource Button.Primary}"
+                                            Command="{Binding OpenOverviewCommand}"
+                                            AutomationProperties.AutomationId="MultistreamGoToOverview"
+                                            MinHeight="28"
+                                            Padding="12,4"
+                                            FontSize="{DynamicResource Font.Size.S}"
+                                            Margin="12,0,0,0"
+                                            VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
                         </StackPanel>
 
                         <GroupBox x:Name="AutomationSection"

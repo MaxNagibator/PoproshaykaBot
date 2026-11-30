@@ -622,7 +622,7 @@
                                                     Command="{Binding RemoveCommand}"
                                                     Margin="12,0,0,0"
                                                     VerticalAlignment="Center" />
-                                            <TextBlock Text="Удаление уберёт канал из каталога после сохранения изменений."
+                                            <TextBlock Text="Удаление сразу уберёт канал из каталога."
                                                        Style="{StaticResource Form.Hint}"
                                                        Margin="0"
                                                        VerticalAlignment="Center" />

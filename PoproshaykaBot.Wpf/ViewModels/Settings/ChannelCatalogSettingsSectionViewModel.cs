@@ -10,6 +10,7 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Streaming;
+using PoproshaykaBot.Core.Streaming.Switching;
 using PoproshaykaBot.Core.Twitch.Auth;
 using PoproshaykaBot.Core.Twitch.Chat;
 using PoproshaykaBot.Core.YouTube.Auth;
@@ -39,6 +40,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private readonly ILogger<ChannelCatalogSettingsSectionViewModel>? _logger;
     private readonly IChatPlatformRegistry? _platformRegistry;
     private readonly IEventBus? _eventBus;
+    private readonly IChannelSwitchCoordinator? _switchCoordinator;
     private readonly Dictionary<StreamingPlatform, IPlatformChannelAdapter> _adapters;
     private readonly Dictionary<StreamingPlatform, IPlatformAccountDirectory> _accountDirectories;
     private readonly Dictionary<StreamingPlatform, IPlatformAccountLogin> _accountLogins;
@@ -98,7 +100,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         IChatPlatformRegistry? platformRegistry = null,
         IEventBus? eventBus = null,
         IEnumerable<IPlatformAccountDirectory>? accountDirectories = null,
-        IEnumerable<IPlatformAccountLogin>? accountLogins = null)
+        IEnumerable<IPlatformAccountLogin>? accountLogins = null,
+        IChannelSwitchCoordinator? switchCoordinator = null)
     {
         ArgumentNullException.ThrowIfNull(catalogStore);
         _catalogStore = catalogStore;
@@ -108,6 +111,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         _logger = logger;
         _platformRegistry = platformRegistry;
         _eventBus = eventBus;
+        _switchCoordinator = switchCoordinator;
         _adapters = (adapters ?? []).ToDictionary(static a => a.Platform);
         _accountDirectories = PlatformAccountLoginDefaults.BuildDirectories(
             accountDirectories, twitchAccountsStore, youtubeAccountsStore);
@@ -300,8 +304,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
                     NotifyEdited,
                     VerifyAccessAsync,
                     AuthorizeRoleAsync,
-                    SetActiveInDraft,
-                    RemoveChannel));
+                    SetActiveAsync,
+                    RemoveChannelAsync));
             }
 
             RefreshPlatformView();
@@ -468,7 +472,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     {
         foreach (var channel in _allChannels)
         {
-            var pending = channel.Roles.FirstOrDefault(role => role.IsEdited && role.NeedsVerification);
+            var pending = channel.Roles.FirstOrDefault(role => (role.IsEdited || role.HasPendingVerificationInSession) && role.NeedsVerification);
             if (pending is not null)
             {
                 var platformName = _platformRegistry?.Find(channel.Platform)?.DisplayName ?? PlatformVisuals.GetDisplayName(channel.Platform);
@@ -734,8 +738,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             NotifyEdited,
             VerifyAccessAsync,
             AuthorizeRoleAsync,
-            SetActiveInDraft,
-            RemoveChannel) { IsNew = true };
+            SetActiveAsync,
+            RemoveChannelAsync) { IsNew = true };
         _removedChannels.Remove(entry.Key);
         _allChannels.Add(vm);
         if (SelectedPlatform == platform)
@@ -747,7 +751,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         {
             RefreshAccountOptions(platform);
         }
-        NotifyEdited();
+        CommitCatalogChange(applyActive: isFirstForPlatform);
         return vm;
     }
 
@@ -795,8 +799,20 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
     }
 
-    private void SetActiveInDraft(ChannelCatalogItemViewModel item)
+    private async Task SetActiveAsync(ChannelCatalogItemViewModel item)
     {
+        if (_switchCoordinator is not null)
+        {
+            var result = await _switchCoordinator.SwitchCatalogChannelAsync(item.ToEntry());
+            if (!result.Succeeded)
+            {
+                SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
+                return;
+            }
+
+            AcceptActiveSwitch(new(item.Platform, item.ChannelId));
+        }
+
         _draftActiveChannels[item.Platform] = item.ChannelId;
         if (_draftPreselectedNext.GetValueOrDefault(item.Platform) == item.ChannelId)
         {
@@ -809,11 +825,29 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         RefreshPreselectedNextFlags(item.Platform);
-        NotifyEdited();
+        CommitCatalogChange(applyActive: _switchCoordinator is null);
     }
 
-    private void RemoveChannel(ChannelCatalogItemViewModel item)
+    private async Task RemoveChannelAsync(ChannelCatalogItemViewModel item)
     {
+        var wasActive = string.Equals(_draftActiveChannels.GetValueOrDefault(item.Platform), item.ChannelId, StringComparison.Ordinal);
+        var next = wasActive
+            ? _allChannels.FirstOrDefault(c => c.Platform == item.Platform && !ReferenceEquals(c, item))
+            : null;
+        var switchedViaCoordinator = false;
+        if (wasActive && next is not null && _switchCoordinator is not null)
+        {
+            var result = await _switchCoordinator.SwitchCatalogChannelAsync(next.ToEntry());
+            if (!result.Succeeded)
+            {
+                SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
+                return;
+            }
+
+            switchedViaCoordinator = true;
+            AcceptActiveSwitch(new(next.Platform, next.ChannelId));
+        }
+
         _allChannels.Remove(item);
         if (!item.IsNew)
         {
@@ -825,9 +859,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             _draftPreselectedNext[item.Platform] = null;
         }
 
-        if (string.Equals(_draftActiveChannels.GetValueOrDefault(item.Platform), item.ChannelId, StringComparison.Ordinal))
+        if (wasActive)
         {
-            var next = _allChannels.FirstOrDefault(c => c.Platform == item.Platform);
             _draftActiveChannels[item.Platform] = next?.ChannelId;
             if (next is not null)
             {
@@ -836,7 +869,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         RefreshPlatformView();
-        NotifyEdited();
+        CommitCatalogChange(applyActive: !switchedViaCoordinator);
     }
 
     private void RefreshPlatformView()
@@ -971,13 +1004,27 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
     }
 
-    private void NotifyEdited()
+    private void NotifyEdited() => CommitCatalogChange(applyActive: false);
+
+    private void CommitCatalogChange(bool applyActive)
     {
-        if (!_suppressUpdates)
+        if (_suppressUpdates)
         {
-            RefreshPreselectedNextOptions();
-            Edited?.Invoke(this, EventArgs.Empty);
+            return;
         }
+
+        RefreshPreselectedNextOptions();
+        var written = _catalogStore.Mutate(settings => ApplyTo(settings, applyActive));
+        if (written)
+        {
+            AcceptSavedCatalog(_catalogStore.Load());
+        }
+        else
+        {
+            SetNotice("Изменения приняты в памяти до перезапуска – записать в файл не удалось.", StatusSeverity.Warning);
+        }
+
+        Edited?.Invoke(this, EventArgs.Empty);
     }
 }
 
@@ -991,8 +1038,8 @@ public sealed record ChannelCardStatus(
 public sealed partial class ChannelCatalogItemViewModel : ObservableObject
 {
     private readonly Action _onEdited;
-    private readonly Action<ChannelCatalogItemViewModel> _setActive;
-    private readonly Action<ChannelCatalogItemViewModel> _remove;
+    private readonly Func<ChannelCatalogItemViewModel, Task> _setActive;
+    private readonly Func<ChannelCatalogItemViewModel, Task> _remove;
     private readonly List<string> _aliases;
     private readonly Dictionary<string, string> _parameters;
     private readonly string _channelUrl;
@@ -1029,8 +1076,8 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
         Action onEdited,
         Func<ChannelCatalogItemViewModel, ChannelAccountRoleViewModel, Task> verifyAsync,
         Func<ChannelCatalogItemViewModel, ChannelAccountRoleViewModel, Task> authorizeAsync,
-        Action<ChannelCatalogItemViewModel> setActive,
-        Action<ChannelCatalogItemViewModel> remove)
+        Func<ChannelCatalogItemViewModel, Task> setActive,
+        Func<ChannelCatalogItemViewModel, Task> remove)
     {
         Platform = entry.Platform;
         ChannelId = entry.ChannelId;
@@ -1194,9 +1241,9 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void MakeActive() => _setActive(this);
+    private Task MakeActiveAsync() => _setActive(this);
 
     [RelayCommand]
-    private void Remove() => _remove(this);
+    private Task RemoveAsync() => _remove(this);
 
 }

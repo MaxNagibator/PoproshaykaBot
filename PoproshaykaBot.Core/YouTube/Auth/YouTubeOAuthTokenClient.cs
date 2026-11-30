@@ -9,7 +9,8 @@ public sealed record YouTubeTokenResponse(
     string AccessToken,
     string? RefreshToken,
     int ExpiresInSeconds,
-    IReadOnlyList<string> Scopes);
+    IReadOnlyList<string> Scopes,
+    int? RefreshTokenExpiresInSeconds = null);
 
 public sealed record YouTubeTokenValidationInfo(
     string? ChannelId,
@@ -167,7 +168,7 @@ public sealed class YouTubeOAuthTokenClient(
             ? Array.Empty<string>()
             : token.Scope.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        return new(token.AccessToken, token.RefreshToken, token.ExpiresIn, scopes);
+        return new(token.AccessToken, token.RefreshToken, token.ExpiresIn, scopes, token.RefreshTokenExpiresIn);
     }
 
     private static bool IsPermanentRejection(HttpStatusCode statusCode, string? errorCode)
@@ -187,7 +188,7 @@ public sealed class YouTubeOAuthTokenClient(
     {
         if (string.Equals(errorCode, "invalid_grant", StringComparison.OrdinalIgnoreCase))
         {
-            return "Срок действия refresh-токена YouTube истёк или доступ был отозван. Повторите авторизацию.";
+            return "Срок действия refresh-токена YouTube истёк или доступ был отозван. Если проект Google Cloud в статусе «Testing», переведите его в «In production» и повторите авторизацию.";
         }
 
         if (string.Equals(errorCode, "invalid_client", StringComparison.OrdinalIgnoreCase))
@@ -228,6 +229,9 @@ public sealed class YouTubeOAuthTokenClient(
 
         [JsonPropertyName("expires_in")]
         public int ExpiresIn { get; set; }
+
+        [JsonPropertyName("refresh_token_expires_in")]
+        public int? RefreshTokenExpiresIn { get; set; }
 
         [JsonPropertyName("scope")]
         public string? Scope { get; set; }

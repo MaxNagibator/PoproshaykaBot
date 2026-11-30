@@ -239,7 +239,8 @@ public sealed class YouTubeOAuthTokenRefresher : IDisposable
                 token.RefreshToken,
                 token.Scopes,
                 token.ExpiresInSeconds,
-                previousRefreshToken: refreshToken);
+                previousRefreshToken: refreshToken,
+                refreshTokenExpiresInSeconds: token.RefreshTokenExpiresInSeconds);
 
             return new(token.AccessToken, persisted);
         }

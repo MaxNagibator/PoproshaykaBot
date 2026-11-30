@@ -371,7 +371,7 @@ public sealed class MultistreamLayoutTests
         Assert.That(row0HeightBefore, Is.EqualTo(row1HeightBefore).Within(0.5),
             $"Разная высота активной ({row1HeightBefore:F1}) и неактивной ({row0HeightBefore:F1}) строк канала при {width}x{height}");
 
-        harness.Editor.VisibleChannels[0].MakeActiveCommand.Execute(null);
+        await harness.Editor.VisibleChannels[0].MakeActiveCommand.ExecuteAsync(null);
         ArrangeWithResponsivePass(host, view, viewport);
         Assert.Multiple(() =>
         {

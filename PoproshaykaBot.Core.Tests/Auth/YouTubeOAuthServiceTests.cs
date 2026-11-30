@@ -830,6 +830,50 @@ public sealed class YouTubeOAuthServiceTests
         }
     }
 
+    [Test]
+    public async Task TokenClient_ParsesOptionalRefreshTokenExpiresIn_AndAddsTestingHintOnInvalidGrant()
+    {
+        var tokenClient = new YouTubeOAuthTokenClient(_httpFactory, _options, NullLogger<YouTubeOAuthTokenClient>.Instance);
+
+        _handler.Responder = (_, _) => MakeJson(HttpStatusCode.OK,
+            """{ "access_token": "at-test", "refresh_token": "rt-test", "expires_in": 3600, "refresh_token_expires_in": 604799, "scope": "https://www.googleapis.com/auth/youtube.force-ssl" }""");
+        var testing = await tokenClient.ExchangeCodeAsync("cid", "csec", "code", "verifier", "http://127.0.0.1:1/cb");
+
+        _handler.Responder = (_, _) => MakeJson(HttpStatusCode.OK,
+            """{ "access_token": "at-prod", "refresh_token": "rt-prod", "expires_in": 3600, "scope": "https://www.googleapis.com/auth/youtube.force-ssl" }""");
+        var production = await tokenClient.ExchangeCodeAsync("cid", "csec", "code", "verifier", "http://127.0.0.1:1/cb");
+
+        _handler.Responder = (_, _) => MakeJson(HttpStatusCode.BadRequest,
+            """{ "error": "invalid_grant", "error_description": "Token has been expired or revoked." }""");
+        var invalidGrant = Assert.ThrowsAsync<YouTubeOAuthException>(
+            () => tokenClient.RefreshAsync("cid", "csec", "rt-test"));
+
+        var now = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+        var account = new YouTubeAccountSettings();
+        new YouTubeOAuthFlowResult(testing.AccessToken, testing.RefreshToken!, testing.Scopes, "UC1", "Chan", testing.ExpiresInSeconds)
+        {
+            RefreshTokenExpiresInSeconds = testing.RefreshTokenExpiresInSeconds,
+        }.ApplyTo(account, now);
+        _accountsStore.UpsertContext(PlatformAuthRole.Bot, AuthContextIds.Default, "Chan", account);
+        var persistedTesting = _accountsStore.LoadBot().RefreshTokenExpiresAtUtc;
+
+        new YouTubeOAuthFlowResult(production.AccessToken, production.RefreshToken!, production.Scopes, "UC1", "Chan", production.ExpiresInSeconds)
+        {
+            RefreshTokenExpiresInSeconds = production.RefreshTokenExpiresInSeconds,
+        }.ApplyTo(account, now);
+        _accountsStore.UpsertContext(PlatformAuthRole.Bot, AuthContextIds.Default, "Chan", account);
+        var persistedProduction = _accountsStore.LoadBot().RefreshTokenExpiresAtUtc;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(testing.RefreshTokenExpiresInSeconds, Is.EqualTo(604799));
+            Assert.That(production.RefreshTokenExpiresInSeconds, Is.Null);
+            Assert.That(invalidGrant!.Message, Does.Contain("Testing").And.Contain("In production"));
+            Assert.That(persistedTesting, Is.EqualTo(now.AddSeconds(604799)));
+            Assert.That(persistedProduction, Is.Null);
+        }
+    }
+
     private static HttpResponseMessage MakeJson(HttpStatusCode status, string body)
     {
         return new(status)

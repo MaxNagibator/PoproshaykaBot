@@ -12,6 +12,7 @@ internal static class YouTubeOAuthRoleHelpers
         account.ChannelTitle = string.Empty;
         account.StoredScopes = [];
         account.AccessTokenExpiresAt = null;
+        account.RefreshTokenExpiresAtUtc = null;
         account.BrowserProfileName = null;
     }
 }

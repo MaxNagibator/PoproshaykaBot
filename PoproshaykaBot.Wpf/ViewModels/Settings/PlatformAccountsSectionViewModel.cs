@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KeepShell.Services;
@@ -37,6 +38,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     private readonly Dictionary<GrantDraftKey, GrantDraft> _unsavedDrafts = [];
     private OAuthSettingsViewModel? _twitchDraft;
     private YouTubeSettingsSectionViewModel? _youtubeDraft;
+    private Func<bool>? _hasUnsavedStep1Changes;
     private CancellationTokenSource? _authorizationCts;
     private bool _disposed;
 
@@ -154,6 +156,23 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     public string? Step1DependencyNotice => GetStep1DependencyNotice(SelectedPlatform);
 
     public bool HasStep1DependencyNotice => !string.IsNullOrWhiteSpace(Step1DependencyNotice);
+
+    public ICommand? SaveStep1Command { get; private set; }
+
+    public bool CanSaveStep1 => SaveStep1Command is not null && _hasUnsavedStep1Changes?.Invoke() == true;
+
+    internal void SetStep1Save(ICommand? saveCommand, Func<bool>? hasUnsavedChanges)
+    {
+        SaveStep1Command = saveCommand;
+        _hasUnsavedStep1Changes = hasUnsavedChanges;
+        OnPropertyChanged(nameof(SaveStep1Command));
+        OnPropertyChanged(nameof(CanSaveStep1));
+    }
+
+    internal void RefreshStep1SaveState()
+    {
+        OnPropertyChanged(nameof(CanSaveStep1));
+    }
 
     internal void SetCredentialDrafts(OAuthSettingsViewModel? twitch, YouTubeSettingsSectionViewModel? youtube)
     {
@@ -292,7 +311,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
         foreach (var account in platformAccounts)
         {
-            var grants = BuildGrantViewModels(platform, account, channels, now, canAuth, login);
+            var (grants, earliestRefreshExpiry) = BuildGrantViewModels(platform, account, channels, now, canAuth, login);
             foreach (var grant in grants)
             {
                 grant.IsPermissionsExpanded = expandedPermissions.Contains(new(grant.Platform, grant.Role, grant.ContextId));
@@ -301,6 +320,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             var assignedSummary = BuildAssignedChannelsSummary(account.Key.AccountId, channels);
             var hasWebChatSession = account.Authorizations.Any(static auth => auth.ChatBrowserProfile is not null);
             var (apiMethod, webChatMethod) = BuildAuthMethodDescriptors(grants, oauthMethodTitle, supportsWebChat, hasWebChatSession);
+            var testingOAuthNotice = FormatTestingOAuthNotice(earliestRefreshExpiry, now);
 
             var card = new PlatformAccountCardViewModel(
                 platform,
@@ -320,6 +340,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                 ResetWebChatAsync)
             {
                 CanRemove = directory.CanRemove,
+                TestingOAuthNotice = testingOAuthNotice,
             };
             Accounts.Add(card);
         }
@@ -963,7 +984,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     private bool IsAuthorizationPersisted(StreamingPlatform platform, PlatformAuthRole role, string contextId, string accountId) =>
         _accountDirectories.GetValueOrDefault(platform)?.VerifyPersistedAuthorization(role, contextId, accountId) == true;
 
-    private IReadOnlyList<PlatformAccountGrantViewModel> BuildGrantViewModels(
+    private (IReadOnlyList<PlatformAccountGrantViewModel> Grants, DateTimeOffset? EarliestRefreshExpiry) BuildGrantViewModels(
         StreamingPlatform platform,
         PlatformAccount account,
         IReadOnlyList<ChannelCatalogEntry> channels,
@@ -973,6 +994,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     {
         var directory = _accountDirectories[platform];
         var grants = new List<PlatformAccountGrantViewModel>();
+        DateTimeOffset? earliestRefreshExpiry = null;
         foreach (var role in PlatformAuthRoles.Active)
         {
             var roleAuthorizations = account.Authorizations
@@ -988,12 +1010,41 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
             if (directory.LoadAuthorization(role, summary.ContextId) is { } settings)
             {
+                if (settings is YouTubeAccountSettings { RefreshTokenExpiresAtUtc: { } refreshExpiry } yt
+                    && !string.IsNullOrWhiteSpace(yt.RefreshToken)
+                    && (earliestRefreshExpiry is null || refreshExpiry < earliestRefreshExpiry))
+                {
+                    earliestRefreshExpiry = refreshExpiry;
+                }
+
                 grants.Add(BuildGrantViewModel(platform, account.Key.AccountId, account.DisplayName, role, summary.ContextId,
                     summary.IsDefault, settings, now, canAuthorize, directory.GetPermissions(role), channels, login));
             }
         }
 
-        return grants;
+        return (grants, earliestRefreshExpiry);
+    }
+
+    private static string? FormatTestingOAuthNotice(DateTimeOffset? expiresAt, DateTimeOffset now)
+    {
+        if (expiresAt is not { } expiry)
+        {
+            return null;
+        }
+
+        var localText = TimeZoneInfo.ConvertTime(expiry, TimeZoneInfo.Local).ToString("dd.MM.yyyy HH:mm", UiCulture.Russian);
+        var remaining = expiry - now;
+        if (remaining <= TimeSpan.Zero)
+        {
+            return $"Срок refresh-токена Testing OAuth истёк {localText} – переведите проект Google Cloud в «In production» и переавторизуйтесь.";
+        }
+
+        var remainingText = remaining.Days >= 1
+            ? remaining.Hours > 0
+                ? $"{remaining.Days} дн. {remaining.Hours} ч."
+                : $"{remaining.Days} дн."
+            : $"{Math.Max(1, (int)Math.Ceiling(remaining.TotalHours))} ч.";
+        return $"Refresh-токен в режиме Testing действует до {localText} (осталось {remainingText}) – переведите проект Google Cloud в «In production» и переавторизуйтесь.";
     }
 
     private PlatformAccountGrantViewModel BuildGrantViewModel(
@@ -1286,6 +1337,10 @@ public sealed partial class PlatformAccountCardViewModel : ObservableObject
     public string? OAuthMethodLabel { get; }
 
     public bool HasOAuthMethodLabel => !string.IsNullOrWhiteSpace(OAuthMethodLabel);
+
+    public string? TestingOAuthNotice { get; init; }
+
+    public bool HasTestingOAuthWarning => !string.IsNullOrWhiteSpace(TestingOAuthNotice);
 
     public string ApiAuthStatusText => $"API / OAuth: {ApiAuthMethod.StatusText}";
 

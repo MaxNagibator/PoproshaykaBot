@@ -227,6 +227,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         if (multistreamPage is not null)
         {
             _multistreamSection = new("Каналы и профили", PackIconLucideKind.Layers, multistreamPage, key: SectionKeys.Multistream);
+            multistreamPage.OverviewRequested += OnMultistreamOverviewRequested;
             Sections.Add(_multistreamSection);
         }
 
@@ -394,6 +395,11 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     {
         _disposed = true;
         _disconnectConfirmation.Dispose();
+        if (_multistreamSection?.Content is MultistreamPageViewModel multistreamPage)
+        {
+            multistreamPage.OverviewRequested -= OnMultistreamOverviewRequested;
+        }
+
         _uiSettings.WriteFailed -= OnUiSettingsWriteFailed;
         _settingsPage.SettingsSaved -= OnSettingsSaved;
         if (_botMessagingNavigation is not null)
@@ -467,6 +473,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             Selected = _overviewSection;
         }
     }
+
+    private void OnMultistreamOverviewRequested(object? sender, EventArgs e) => OpenOverview();
 
     private void OnOverviewPlatformRequested(object? sender, StreamingPlatform platform) => OpenMultistream(platform, fromOverview: true);
 

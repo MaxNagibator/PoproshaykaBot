@@ -281,7 +281,7 @@ public sealed class Stage3MultiChannelWpfTests
             settings.Platforms = [new() { Platform = platform, ActiveChannelId = "a" }];
         });
         var coordinator = new StubSwitchCoordinator(catalog);
-        var vm = new ChannelCatalogSettingsSectionViewModel(catalog) { SelectedPlatform = platform };
+        var vm = new ChannelCatalogSettingsSectionViewModel(catalog, switchCoordinator: coordinator) { SelectedPlatform = platform };
         var contributor = new ChannelsSettingsSectionContributor(
             vm, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog, coordinator);
         var session = new SettingsSessionState { Settings = new() };
@@ -301,18 +301,16 @@ public sealed class Stage3MultiChannelWpfTests
             return new(ChannelSwitchOutcome.Switched, target);
         };
 
-        vm.VisibleChannels.First().RemoveCommand.Execute(null);
-        var result = await contributor.SaveAsync(new(), appSettingsWritten: true);
+        await vm.VisibleChannels.First().RemoveCommand.ExecuteAsync(null);
         Assert.Multiple(() =>
         {
-            Assert.That(result.Written, Is.False);
-            Assert.That(result.FailureMessage, Is.EqualTo("Отказ переключения"));
+            Assert.That(vm.StatusNotice, Is.EqualTo("Отказ переключения"));
             Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.EqualTo("a"));
-            Assert.That(vm.SelectedChannel?.ChannelId, Is.EqualTo("b"));
+            Assert.That(vm.VisibleChannels.First().ChannelId, Is.EqualTo("a"));
         });
 
         refuse = false;
-        Assert.That((await contributor.SaveAsync(new(), appSettingsWritten: true)).Written, Is.True);
+        await vm.VisibleChannels.First().RemoveCommand.ExecuteAsync(null);
         Assert.Multiple(() =>
         {
             Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.EqualTo("b"));
@@ -326,7 +324,6 @@ public sealed class Stage3MultiChannelWpfTests
             settings.Platforms.Single().ActiveChannelId = "c";
         });
         vm.SelectedChannel!.DisplayName = "Правка после сохранения";
-        Assert.That((await contributor.SaveAsync(new(), appSettingsWritten: true)).Written, Is.True);
         Assert.Multiple(() =>
         {
             Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.EqualTo("c"));
@@ -473,8 +470,8 @@ public sealed class Stage3MultiChannelWpfTests
                     [new("vk-bot-grant", PlatformAuthRole.Bot, "Бот", "vk-bot", "Бот VK", HasToken: true, IsDefault: false)]),
             ]);
 
-        var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter]) { SelectedPlatform = platform };
         var coordinator = new StubSwitchCoordinator(catalog);
+        var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], switchCoordinator: coordinator) { SelectedPlatform = platform };
         var contributor = new ChannelsSettingsSectionContributor(
             catalogVm, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog, coordinator);
         var session = new SettingsSessionState { Settings = new() };
@@ -503,7 +500,7 @@ public sealed class Stage3MultiChannelWpfTests
         await bot.VerifyCommand.ExecuteAsync(null);
         Assert.That(contributor.ValidateBeforeSave(), Is.Null);
         channel.MonitoringEnabled = false;
-        channel.MakeActiveCommand.Execute(null);
+        await channel.MakeActiveCommand.ExecuteAsync(null);
         catalogVm.SelectedSwitchModeOption = catalogVm.SwitchModeOptions.Single(option => option.Mode == ChannelSwitchMode.PreselectedNext);
         catalogVm.SelectedPreselectedNextOption = catalogVm.PreselectedNextOptions.Single(option => option.ChannelId == "vk-b");
 
@@ -512,7 +509,6 @@ public sealed class Stage3MultiChannelWpfTests
             settings.Channels.Add(new() { Platform = StreamingPlatform.YouTube, ChannelId = "yt-external", IsConfigured = true });
             settings.Platforms.Add(new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = "yt-external" });
         });
-        Assert.That((await contributor.SaveAsync(new(), appSettingsWritten: true)).Written, Is.True);
         Assert.That(coordinator.Switched, Is.EqualTo(new[] { (platform, target, true) }));
 
         catalogVm.Load();

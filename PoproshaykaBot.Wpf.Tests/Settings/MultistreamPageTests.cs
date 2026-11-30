@@ -1,4 +1,5 @@
-﻿using KeepShell.Services;
+﻿using CommunityToolkit.Mvvm.Input;
+using KeepShell.Services;
 using KeepShell.Services.Modal;
 using KeepShell.Services.Platform;
 using KeepShell.Testing;
@@ -1001,6 +1002,150 @@ public sealed class MultistreamPageTests
         }
     }
 
+    [Test]
+    public async Task Step1_dependency_save_button_saves_valid_step1_keeps_validation_errors_and_step3_saves_without_losing_step1_draft()
+    {
+        var data = Directory.CreateTempSubdirectory("poproshayka-multistream-ftue-");
+        try
+        {
+            var registry = new ChatPlatformRegistry([new FakePlatform(StreamingPlatform.YouTube, "YouTube")]);
+            var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+            var catalog = new ChannelCatalogStore(filePath: Path.Combine(data.FullName, "channels.json"));
+            var accounts = new AccountsStore(filePath: Path.Combine(data.FullName, "accounts.json"));
+            var ytSettingsStore = new YouTubeSettingsStore(filePath: Path.Combine(data.FullName, "youtube.json"));
+            var ytAccountsStore = new YouTubeAccountsStore(filePath: Path.Combine(data.FullName, "youtube-accounts.json"));
+            var manager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(data.FullName, "settings.json"));
+            var server = new KestrelHttpServer(null!, manager, [], NullLogger<KestrelHttpServer>.Instance, NullLoggerFactory.Instance);
+            var dispatcher = new ManualUiDispatcher();
+            var dialogs = new RecordingDialogService();
+
+            ytAccountsStore.UpsertContext(PlatformAuthRole.Bot, AuthContextIds.Default, "BotYT",
+                new YouTubeAccountSettings { ChannelId = "UC_BOT", ChannelTitle = "BotYT", AccessToken = "at", RefreshToken = "rt" });
+
+            var ytVm = new YouTubeSettingsSectionViewModel(
+                DispatchProxy.Create<IYouTubeOAuthService, InertProxy>(),
+                DispatchProxy.Create<IShellLauncher, InertProxy>(),
+                dialogs, dispatcher, TimeProvider.System, NullLoggerFactory.Instance);
+            var adapter = new MultiChannelFakeAdapter(
+                StreamingPlatform.YouTube,
+                ytAccountsStore,
+                resolve: (raw, _, _) => Task.FromResult<ResolvedChannelIdentity?>(
+                    new(new(StreamingPlatform.YouTube, "UC_NEW"), raw, "@new", "https://youtube.com/@new")),
+                verify: (_, _, _) => new(true, "UC_BOT"));
+            var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], youtubeAccountsStore: ytAccountsStore, platformRegistry: registry);
+            var groups = new ChannelGroupsSettingsSectionViewModel(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance));
+            var platformAccounts = new PlatformAccountsSectionViewModel(
+                catalog, accounts, ytAccountsStore,
+                youtubeOAuth: DispatchProxy.Create<IYouTubeOAuthService, InertProxy>(),
+                youtubeSettingsStore: ytSettingsStore,
+                shellLauncher: DispatchProxy.Create<IShellLauncher, InertProxy>(),
+                dialogService: dialogs,
+                platformRegistry: registry);
+
+            using var settings = new SettingsPageViewModel(
+                [
+                    new YouTubeConnectionSettingsContributor(ytVm, ytSettingsStore, ytAccountsStore),
+                    new ChannelsSettingsSectionContributor(editor, groups, catalog),
+                ],
+                manager, server, bus, NullLogger<SettingsPageViewModel>.Instance, dialogs, new MemorySettings(),
+                platformRegistry: registry);
+            await using var connection = new BotConnectionManager(new AppHost([], NullLogger<AppHost>.Instance), [], null, bus, NullLogger<BotConnectionManager>.Instance);
+            using var status = new MultistreamTileViewModel(registry, catalog, connection, new PlatformAuthRegistry([]),
+                [], bus, dispatcher, ytSettingsStore);
+            var page = new MultistreamPageViewModel(settings, status, [new YouTubeMultistreamPlatformControls(settings)], platformAccounts, ytSettingsStore, catalog);
+            page.OnEnter();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ytVm.IsGuideExpanded, Is.True);
+                Assert.That(platformAccounts.HasStep1DependencyNotice, Is.True);
+                Assert.That(platformAccounts.CanSaveStep1, Is.False);
+                Assert.That(page.IsPlatformReadyBannerVisible, Is.False);
+            });
+
+            ytVm.Enabled = true;
+            ytVm.ClientId = "yt-client";
+            ytVm.ClientSecret = "yt-secret";
+            ytVm.DailyQuotaBudgetText = "0";
+            Assert.That(platformAccounts.CanSaveStep1, Is.True);
+
+            await ((IAsyncRelayCommand)platformAccounts.SaveStep1Command!).ExecuteAsync(null);
+            Assert.Multiple(() =>
+            {
+                Assert.That(dialogs.Warnings, Has.Count.EqualTo(1));
+                Assert.That(ytVm.HasQuotaBudgetError, Is.True);
+                Assert.That(platformAccounts.HasStep1DependencyNotice, Is.True);
+                Assert.That(page.HasUnsavedChanges, Is.True);
+            });
+
+            ytVm.DailyQuotaBudgetText = "10000";
+            await ((IAsyncRelayCommand)platformAccounts.SaveStep1Command!).ExecuteAsync(null);
+            Assert.Multiple(() =>
+            {
+                Assert.That(page.IsStep1Complete, Is.True);
+                Assert.That(platformAccounts.HasStep1DependencyNotice, Is.False);
+                Assert.That(page.HasUnsavedChanges, Is.False);
+            });
+
+            ytVm.ClientId = "yt-client-unsaved";
+            Assert.That(page.HasUnsavedChanges, Is.True);
+
+            editor.NewChannelInput = "@new";
+            await editor.AddChannelCommand.ExecuteAsync(null);
+            var added = editor.VisibleChannels.Single(c => c.ChannelId == "UC_NEW");
+            var botRole = added.Roles.Single(r => r.Role == PlatformAuthRole.Bot);
+            await botRole.VerifyCommand.ExecuteAsync(null);
+            editor.SelectedSwitchModeOption = editor.SwitchModeOptions.Single(o => o.Mode == ChannelSwitchMode.AutoDiscover);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(catalog.FindEntry(new(StreamingPlatform.YouTube, "UC_NEW"))?.BotVerifiedSubjectId, Is.EqualTo("UC_BOT"));
+                Assert.That(catalog.GetPlatformSettings(StreamingPlatform.YouTube).SwitchMode, Is.EqualTo(ChannelSwitchMode.AutoDiscover));
+                Assert.That(page.HasUnsavedChanges, Is.True, "Операции Шага 3 не должны сбрасывать черновик Шага 1");
+                Assert.That(ytVm.ClientId, Is.EqualTo("yt-client-unsaved"));
+            });
+
+            page.DiscardUnsavedChangesCommand.Execute(null);
+            Assert.Multiple(() =>
+            {
+                Assert.That(ytVm.ClientId, Is.EqualTo("yt-client"));
+                Assert.That(ytVm.IsGuideExpanded, Is.False);
+                Assert.That(page.HasUnsavedChanges, Is.False);
+                Assert.That(catalog.FindEntry(new(StreamingPlatform.YouTube, "UC_NEW"))?.BotVerifiedSubjectId, Is.EqualTo("UC_BOT"));
+                Assert.That(page.IsPlatformReadyBannerVisible, Is.True);
+            });
+
+            var overviewRequested = 0;
+            page.OverviewRequested += (_, _) => overviewRequested++;
+            page.OpenOverviewCommand.Execute(null);
+            Assert.That(overviewRequested, Is.EqualTo(1));
+
+            await editor.VisibleChannels.Single().RemoveCommand.ExecuteAsync(null);
+            Assert.Multiple(() =>
+            {
+                Assert.That(catalog.FindEntry(new(StreamingPlatform.YouTube, "UC_NEW")), Is.Null);
+                Assert.That(page.IsPlatformReadyBannerVisible, Is.False);
+                Assert.That(page.HasUnsavedChanges, Is.False);
+            });
+        }
+        finally
+        {
+            data.Delete(recursive: true);
+        }
+    }
+
+    private sealed class RecordingDialogService : IDialogService
+    {
+        public List<(string Title, string Message)> Warnings { get; } = [];
+        public Task<bool> ShowAsync(IDialogViewModel viewModel) => Task.FromResult(false);
+        public Task<bool> ReplaceAsync(IDialogViewModel viewModel) => Task.FromResult(false);
+        public bool Confirm(string title, string message, bool defaultYes = false) => defaultYes;
+        public bool ConfirmWarning(string title, string message, bool defaultYes = false) => defaultYes;
+        public void Info(string title, string message) { }
+        public void Warning(string title, string message) => Warnings.Add((title, message));
+        public void Error(string title, string message) { }
+    }
+
     public sealed class CapturingDialogService : IDialogService
     {
         public IDialogViewModel? LastDialog { get; private set; }
@@ -1048,7 +1193,8 @@ public sealed class MultistreamPageTests
     private sealed class MultiChannelFakeAdapter(
         StreamingPlatform platform,
         YouTubeAccountsStore accounts,
-        Func<string, string?, CancellationToken, Task<ResolvedChannelIdentity?>>? resolve = null) : IPlatformChannelAdapter
+        Func<string, string?, CancellationToken, Task<ResolvedChannelIdentity?>>? resolve = null,
+        Func<ChannelKey, PlatformAuthRole, string, ChannelAccessVerification>? verify = null) : IPlatformChannelAdapter
     {
         public StreamingPlatform Platform => platform;
         public PlatformCapabilities Capabilities => PlatformCapabilities.MultiChannelMonitoring | PlatformCapabilities.BackgroundStreamMonitoring;
@@ -1056,7 +1202,7 @@ public sealed class MultistreamPageTests
         public Task<ResolvedChannelIdentity?> ResolveChannelIdentityAsync(string rawInput, string? preferredContextId, CancellationToken cancellationToken) =>
             resolve is not null ? resolve(rawInput, preferredContextId, cancellationToken) : Task.FromResult<ResolvedChannelIdentity?>(null);
         public Task<ChannelAccessVerification> VerifyChannelAccessAsync(ChannelKey channel, PlatformAuthRole role, string contextId, CancellationToken cancellationToken) =>
-            Task.FromResult(new ChannelAccessVerification(true, "id"));
+            Task.FromResult(verify is not null ? verify(channel, role, contextId) : new ChannelAccessVerification(true, "id"));
         public Task<ChannelLiveProbeResult> ProbeChannelLiveAsync(ChannelCatalogEntry channel, CancellationToken cancellationToken) =>
             Task.FromResult(new ChannelLiveProbeResult(false, false, null));
     }

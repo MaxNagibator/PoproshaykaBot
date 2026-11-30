@@ -186,6 +186,7 @@ public sealed class YouTubeAccountsStore : RoleAccountsStoreBase<YouTubeAccounts
             && string.IsNullOrWhiteSpace(next.ChannelTitle)
             && next.StoredScopes.Length == 0
             && next.AccessTokenExpiresAt is null
+            && next.RefreshTokenExpiresAtUtc is null
             && string.IsNullOrWhiteSpace(next.BrowserProfileName);
 
         if (isEmpty)
@@ -305,6 +306,7 @@ public sealed class YouTubeAccountsStore : RoleAccountsStoreBase<YouTubeAccounts
         base.CopyAccountFields(source, target);
         target.ChannelId = source.ChannelId;
         target.ChannelTitle = source.ChannelTitle;
+        target.RefreshTokenExpiresAtUtc = source.RefreshTokenExpiresAtUtc;
         target.BrowserProfileName = source.BrowserProfileName
             ?? (string.Equals(source.ChannelId, previousChannelId, StringComparison.Ordinal) ? target.BrowserProfileName : null);
     }

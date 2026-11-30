@@ -332,6 +332,7 @@ public sealed class YouTubeAccountLogin(
             if (edits.RefreshTokenEdited)
             {
                 account.RefreshToken = edits.RefreshToken.Trim();
+                account.RefreshTokenExpiresAtUtc = null;
             }
 
             return edits.AccessTokenEdited || edits.RefreshTokenEdited;

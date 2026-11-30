@@ -34,6 +34,7 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
     private bool _supportsAccounts;
     private bool _canVerify;
     private bool _hasRoleGrant = true;
+    private bool _hasPendingVerificationInSession;
 
     [ObservableProperty]
     private IReadOnlyList<ChannelAccountOption> _accounts = [];
@@ -104,6 +105,8 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
     public bool NeedsVerification => HasAssignedAccount && (_verifiedId != AccountId || !_hasRoleGrant);
 
     internal bool IsEdited => _saved != (AccountId, ContextId, _verifiedId);
+
+    internal bool HasPendingVerificationInSession => _hasPendingVerificationInSession;
 
     internal void AcceptEdits()
     {
@@ -276,6 +279,7 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
         ContextId = contextId;
         _verifiedId = null;
         _hasRoleGrant = hasRoleGrant;
+        _hasPendingVerificationInSession = true;
 
         if (!hasRoleGrant)
         {
@@ -302,9 +306,10 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
         var verifiedId = verified ? result.SubjectId : null;
         SetStatus(verified ? "Доступ подтверждён" : result.FailureReason ?? "Площадка не подтвердила доступ назначенного аккаунта",
             verified ? StatusSeverity.Success : StatusSeverity.Error);
-        if (_verifiedId != verifiedId)
+        if (_verifiedId != verifiedId || _hasPendingVerificationInSession != !verified)
         {
             _verifiedId = verifiedId;
+            _hasPendingVerificationInSession = !verified && HasAssignedAccount;
             OnPropertyChanged(nameof(NeedsVerification));
             OnPropertyChanged(nameof(AccountDisplayName));
             OnPropertyChanged(nameof(SelectedAccount));
@@ -378,6 +383,7 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
         ContextId = AuthContextIds.Default;
         _verifiedId = null;
         _hasRoleGrant = true;
+        _hasPendingVerificationInSession = false;
         SetStatus(DefaultUnassignedNotice(),
             Role == PlatformAuthRole.Bot ? StatusSeverity.Warning : StatusSeverity.None);
         NotifyAccountOptionsChanged();
