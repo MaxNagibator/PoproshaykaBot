@@ -7,6 +7,7 @@ using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Chat.History;
+using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Chat;
@@ -82,13 +83,20 @@ internal sealed class Stage8Layer2Tests
     }
 
     [Test]
-    public async Task StreamMonitoring_YouTube_ResetsSupersededRole_WhenSwitchingFromBotToBroadcaster()
+    public async Task StreamMonitoring_YouTube_UsesChatStatusForBotAndMonitoringForBroadcaster()
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var twitch = new StubPlatform(StreamingPlatform.Twitch, "Twitch", PlatformCapabilities.ChannelMetadataEdit, true, StreamStatus.Offline, null, "streamer");
+        var chatStatus = new PoproshaykaBot.Core.Diagnostics.ChatConnectionStatus(
+            ConnectionState.Connecting,
+            "UC_MAIN",
+            null,
+            null,
+            PoproshaykaBot.Core.Diagnostics.ChatReadIssue.WaitingForActiveBroadcast);
         var youtube = new StubPlatform(StreamingPlatform.YouTube, "YouTube", PlatformCapabilities.None, true, StreamStatus.Offline, null, "UC_MAIN")
         {
-            UsesSingleMonitoringRole = true,
+            UsesChatStatusForBotIndicator = true,
+            ChatStatusProvider = _ => chatStatus,
         };
         var registry = new StubPlatformRegistry(twitch, youtube);
 
@@ -100,20 +108,21 @@ internal sealed class Stage8Layer2Tests
 
         Assert.Multiple(() =>
         {
-            Assert.That(vm.Groups[1].Bot.IsReported, Is.False);
+            Assert.That(vm.Groups[1].Bot.IsReported, Is.True);
+            Assert.That(vm.Groups[1].Bot.Text, Is.EqualTo("Бот: ждёт эфир"));
             Assert.That(vm.Groups[1].Broadcaster.IsReported, Is.True);
-            Assert.That(vm.Groups[1].Broadcaster.Text, Is.EqualTo("Стример: работает"));
+            Assert.That(vm.Groups[1].Broadcaster.Text, Is.EqualTo("Стример"));
+            Assert.That(vm.Groups[1].Broadcaster.Severity, Is.EqualTo(StatusSeverity.Success));
         });
 
-        await bus.PublishAsync(new StreamMonitoringStatusChanged(StreamingPlatform.YouTube, PlatformAuthRole.Bot, StreamMonitoringStatus.Connected));
-        await bus.PublishAsync(new StreamMonitoringStatusChanged(StreamingPlatform.YouTube, PlatformAuthRole.Broadcaster, StreamMonitoringStatus.Connected));
-        await bus.PublishAsync(new StreamMonitoringStatusChanged(StreamingPlatform.YouTube, PlatformAuthRole.Bot, StreamMonitoringStatus.Disconnected));
+        chatStatus = new(ConnectionState.Connected, "UC_MAIN", DateTimeOffset.UtcNow, null, PoproshaykaBot.Core.Diagnostics.ChatReadIssue.None);
+        await bus.PublishAsync(new PlatformChatStatusChanged(StreamingPlatform.YouTube, ConnectionState.Connected, PoproshaykaBot.Core.Diagnostics.ChatReadIssue.None));
 
         Assert.Multiple(() =>
         {
-            Assert.That(vm.Groups[1].Bot.IsReported, Is.False);
-            Assert.That(vm.Groups[1].Broadcaster.IsReported, Is.True);
-            Assert.That(vm.Groups[1].Broadcaster.Text, Is.EqualTo("Стример: работает"));
+            Assert.That(vm.Groups[1].Bot.Text, Is.EqualTo("Бот"));
+            Assert.That(vm.Groups[1].Bot.Severity, Is.EqualTo(StatusSeverity.Success));
+            Assert.That(vm.Groups[1].Broadcaster.Text, Is.EqualTo("Стример"));
         });
     }
 
@@ -646,6 +655,13 @@ internal sealed class Stage8Layer2Tests
         public bool IsConnected => false;
 
         public bool UsesSingleMonitoringRole { get; init; }
+
+        public bool UsesChatStatusForBotIndicator { get; init; }
+
+        public Func<BotLifecyclePhase, PoproshaykaBot.Core.Diagnostics.ChatConnectionStatus?>? ChatStatusProvider { get; init; }
+
+        public PoproshaykaBot.Core.Diagnostics.ChatConnectionStatus? CaptureChatStatus(BotLifecyclePhase phase) =>
+            ChatStatusProvider?.Invoke(phase);
 
         public MutableStreamStatus MutableStream { get; }
 

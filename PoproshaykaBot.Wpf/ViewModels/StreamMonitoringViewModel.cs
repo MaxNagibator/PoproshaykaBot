@@ -1,11 +1,17 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Chat;
+using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
+using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.Settings;
+using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Wpf.Infrastructure;
+using PoproshaykaBot.Wpf.Infrastructure.Platforms;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
 
 namespace PoproshaykaBot.Wpf.ViewModels;
@@ -15,9 +21,14 @@ public sealed partial class StreamMonitoringViewModel : ObservableObject, IDispo
     private readonly IChatPlatformRegistry _platformRegistry;
     private readonly IYouTubeMonitorDiagnostics? _youtubeMonitorDiagnostics;
     private readonly IYouTubeChatDiagnostics? _youtubeChatDiagnostics;
+    private readonly IBotConnectionController? _connectionController;
+    private readonly IPlatformAuthRegistry? _authRegistry;
+    private readonly ChannelCatalogStore? _catalogStore;
+    private readonly IUiDispatcher? _uiDispatcher;
+    private readonly IReadOnlyList<IPlatformEnablementSource> _enablementSources;
     private readonly Dictionary<StreamingPlatform, PlatformMonitoringGroupViewModel> _groupsByPlatform;
-    private readonly IDisposable _subscription;
-    private readonly IDisposable _channelSubscription;
+    private readonly List<IDisposable> _subscriptions = [];
+    private bool _disposed;
 
     [ObservableProperty]
     private bool _isVisible;
@@ -28,12 +39,24 @@ public sealed partial class StreamMonitoringViewModel : ObservableObject, IDispo
     public StreamMonitoringViewModel(
         IEventBus eventBus,
         IChatPlatformRegistry platformRegistry,
+        IBotConnectionController? connectionController = null,
+        IPlatformAuthRegistry? authRegistry = null,
+        ChannelCatalogStore? catalogStore = null,
+        IUiDispatcher? uiDispatcher = null,
+        YouTubeSettingsStore? youtubeSettings = null,
+        IEnumerable<IPlatformEnablementSource>? enablementSources = null,
         IYouTubeMonitorDiagnostics? youtubeMonitorDiagnostics = null,
         IYouTubeChatDiagnostics? youtubeChatDiagnostics = null)
     {
         ArgumentNullException.ThrowIfNull(eventBus);
+        ArgumentNullException.ThrowIfNull(platformRegistry);
 
         _platformRegistry = platformRegistry;
+        _connectionController = connectionController;
+        _authRegistry = authRegistry;
+        _catalogStore = catalogStore;
+        _uiDispatcher = uiDispatcher;
+        _enablementSources = PlatformEnablementSources.BuildList(enablementSources, youtubeSettings);
         _youtubeMonitorDiagnostics = youtubeMonitorDiagnostics;
         _youtubeChatDiagnostics = youtubeChatDiagnostics;
 
@@ -41,21 +64,193 @@ public sealed partial class StreamMonitoringViewModel : ObservableObject, IDispo
             .Select(static platform => new PlatformMonitoringGroupViewModel(
                 platform.Id,
                 platform.DisplayName,
-                platform.UsesSingleMonitoringRole))
+                platform.UsesSingleMonitoringRole,
+                platform.UsesChatStatusForBotIndicator))
             .ToArray();
 
         Groups = groups;
         _groupsByPlatform = groups.ToDictionary(static group => group.Platform);
-        _subscription = eventBus.SubscribeOnUi<StreamMonitoringStatusChanged>(Apply);
-        _channelSubscription = eventBus.SubscribeOnUi<ChannelMonitoringStateChanged>(ApplyChannelState);
+
+        _subscriptions.Add(eventBus.SubscribeOnUi<StreamMonitoringStatusChanged>(Apply));
+        _subscriptions.Add(eventBus.SubscribeOnUi<ChannelMonitoringStateChanged>(ApplyChannelState));
+        _subscriptions.Add(eventBus.SubscribeOnUi<BotLifecyclePhaseChanged>(_ => RefreshChatBotStatuses()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<PlatformConnectionChanged>(e => RefreshChatBotStatus(e.Platform)));
+        _subscriptions.Add(eventBus.SubscribeOnUi<ChatIngestionStarted>(e => RefreshChatBotStatus(e.Platform)));
+        _subscriptions.Add(eventBus.SubscribeOnUi<ChatIngestionStopped>(e => RefreshChatBotStatus(e.Platform)));
+        _subscriptions.Add(eventBus.SubscribeOnUi<PlatformChatStatusChanged>(e => RefreshChatBotStatus(e.Platform)));
+        _subscriptions.Add(eventBus.SubscribeOnUi<PlatformChatAvailabilityChanged>(e => RefreshChatBotStatus(e.Platform)));
+        _subscriptions.Add(eventBus.SubscribeOnUi<PlatformAuthorizationRefreshed>(e => RefreshChatBotStatus(e.Platform)));
+        _subscriptions.Add(eventBus.SubscribeOnUi<ActiveChannelChanged>(e => RefreshChatBotStatus(e.Platform)));
+        _subscriptions.Add(eventBus.SubscribeOnUi<YouTubeActiveBroadcastChanged>(e => RefreshChatBotStatus(e.Platform)));
+
+        if (_catalogStore is not null)
+        {
+            _catalogStore.Changed += OnCatalogChanged;
+        }
+
+        foreach (var source in _enablementSources)
+        {
+            source.Changed += OnEnablementSourceChanged;
+        }
+
+        RefreshChatBotStatuses();
     }
 
     public IReadOnlyList<PlatformMonitoringGroupViewModel> Groups { get; }
 
     public void Dispose()
     {
-        _subscription.Dispose();
-        _channelSubscription.Dispose();
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        if (_catalogStore is not null)
+        {
+            _catalogStore.Changed -= OnCatalogChanged;
+        }
+
+        foreach (var source in _enablementSources)
+        {
+            source.Changed -= OnEnablementSourceChanged;
+        }
+
+        foreach (var subscription in _subscriptions)
+        {
+            subscription.Dispose();
+        }
+
+        _subscriptions.Clear();
+    }
+
+    private void OnCatalogChanged(object? sender, EventArgs e) => DispatchRefreshChatBotStatuses();
+
+    private void OnEnablementSourceChanged() => DispatchRefreshChatBotStatuses();
+
+    private void DispatchRefreshChatBotStatuses()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_uiDispatcher is not null)
+        {
+            _uiDispatcher.Invoke(RefreshChatBotStatuses);
+        }
+        else
+        {
+            RefreshChatBotStatuses();
+        }
+    }
+
+    private void RefreshChatBotStatuses()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (var platform in _platformRegistry.All)
+        {
+            ApplyChatBotStatus(platform);
+        }
+
+        RefreshVisibility();
+    }
+
+    private void RefreshChatBotStatus(StreamingPlatform platformId)
+    {
+        if (_disposed || _platformRegistry.Find(platformId) is not { } platform)
+        {
+            return;
+        }
+
+        ApplyChatBotStatus(platform);
+        RefreshVisibility();
+    }
+
+    private void ApplyChatBotStatus(IChatPlatform platform)
+    {
+        if (!platform.UsesChatStatusForBotIndicator || !_groupsByPlatform.TryGetValue(platform.Id, out var group))
+        {
+            return;
+        }
+
+        if (!platform.IsEnabled)
+        {
+            group.Bot.Reset();
+            group.UpdateVisibility();
+            return;
+        }
+
+        var phase = _connectionController?.GetPhase(platform.Id) ?? BotLifecyclePhase.Idle;
+        var chat = platform.CaptureChatStatus(phase);
+        var active = platform.UsesChannelCatalog ? _catalogStore?.GetActiveChannel(platform.Id) : null;
+        var lacksBotAuth = _authRegistry is not null
+            && _authRegistry.TryGet(platform.Id, out var auth)
+            && auth!.HasAuthorizationMaterial(PlatformAuthRole.Bot, active?.BotContextId) is false;
+
+        var (text, severity, tooltip) = DescribeChatBotIndicator(platform.DisplayName, phase, chat, lacksBotAuth);
+        group.Bot.ApplyCustom(text, severity, tooltip);
+        group.UpdateVisibility();
+    }
+
+    private static (string Text, StatusSeverity Severity, string Tooltip) DescribeChatBotIndicator(
+        string platformName,
+        BotLifecyclePhase phase,
+        ChatConnectionStatus? chat,
+        bool lacksBotAuthorization)
+    {
+        if (chat?.State == ConnectionState.Connected && chat.Issue == ChatReadIssue.None)
+        {
+            return ("Бот", StatusSeverity.Success, $"Чат {platformName}, бот: подключён");
+        }
+
+        if (phase == BotLifecyclePhase.Disconnecting)
+        {
+            return ("Бот: откл…", StatusSeverity.Info, $"Чат {platformName}, бот: отключение");
+        }
+
+        if (chat?.Issue == ChatReadIssue.MissingBotAuth
+            || (chat?.State != ConnectionState.Connected && lacksBotAuthorization))
+        {
+            return ("Бот: вход", StatusSeverity.Warning, $"Чат {platformName}, бот: нужна авторизация бота");
+        }
+
+        if (chat?.Issue == ChatReadIssue.QuotaExhausted)
+        {
+            return ("Бот: квота", StatusSeverity.Warning, $"Чат {platformName}, бот: исчерпана квота API");
+        }
+
+        if (chat?.Issue == ChatReadIssue.ChatDisabled)
+        {
+            return ("Бот: чат выкл.", StatusSeverity.None, $"Чат {platformName}, бот: чат отключён на трансляции");
+        }
+
+        if (chat?.Issue == ChatReadIssue.WaitingForActiveBroadcast)
+        {
+            return ("Бот: ждёт эфир", StatusSeverity.Info, $"Чат {platformName}, бот: ждёт начала эфира");
+        }
+
+        if (chat?.Issue == ChatReadIssue.TransientError || chat?.State == ConnectionState.Reconnecting)
+        {
+            return ("Бот: повтор", StatusSeverity.Warning, $"Чат {platformName}, бот: сбой чтения, повтор подключения");
+        }
+
+        if (phase == BotLifecyclePhase.Connecting || chat?.State == ConnectionState.Connecting)
+        {
+            return ("Бот: …", StatusSeverity.Info, $"Чат {platformName}, бот: подключение");
+        }
+
+        if (phase == BotLifecyclePhase.Failed || chat?.State == ConnectionState.Failed)
+        {
+            return ("Бот: ошибка", StatusSeverity.Error, $"Чат {platformName}, бот: ошибка подключения");
+        }
+
+        return ("Бот", StatusSeverity.None, $"Чат {platformName}, бот: отключён");
     }
 
     private void Apply(StreamMonitoringStatusChanged statusEvent)
@@ -140,6 +335,8 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
 {
     private readonly Dictionary<ChannelKey, ChannelMonitoringSnapshot> _channelSnapshots = [];
     private readonly bool _singleActiveRole;
+    private readonly bool _usesChatStatusForBotIndicator;
+    private PlatformAuthRole? _activeMonitoringRole;
 
     [ObservableProperty]
     private bool _isVisible;
@@ -147,11 +344,13 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
     public PlatformMonitoringGroupViewModel(
         StreamingPlatform platform,
         string displayName,
-        bool singleActiveRole = false)
+        bool singleActiveRole = false,
+        bool usesChatStatusForBotIndicator = false)
     {
         Platform = platform;
         DisplayName = displayName;
         _singleActiveRole = singleActiveRole;
+        _usesChatStatusForBotIndicator = usesChatStatusForBotIndicator;
     }
 
     public StreamingPlatform Platform { get; }
@@ -164,6 +363,11 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
 
     public StreamMonitoringIndicatorViewModel Channels { get; } = new("Каналы");
 
+    public void UpdateVisibility()
+    {
+        IsVisible = Bot.IsReported || Broadcaster.IsReported || Channels.IsReported;
+    }
+
     public void Apply(
         PlatformAuthRole role,
         StreamMonitoringStatus status,
@@ -171,6 +375,27 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
         bool resetWhenDisconnected = false,
         string? tooltipSuffix = null)
     {
+        if (_usesChatStatusForBotIndicator)
+        {
+            if (status != StreamMonitoringStatus.Disconnected)
+            {
+                _activeMonitoringRole = role;
+                Broadcaster.Apply(status, detail);
+            }
+            else if (resetWhenDisconnected)
+            {
+                Broadcaster.Reset();
+                _activeMonitoringRole = null;
+            }
+            else if (_activeMonitoringRole is null || _activeMonitoringRole == role)
+            {
+                Broadcaster.Apply(status, detail);
+            }
+
+            UpdateVisibility();
+            return;
+        }
+
         var indicator = role switch
         {
             PlatformAuthRole.Broadcaster => Broadcaster,
@@ -196,7 +421,7 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
             }
         }
 
-        IsVisible = Bot.IsReported || Broadcaster.IsReported || Channels.IsReported;
+        UpdateVisibility();
     }
 
     public void ApplyChannelSnapshot(ChannelMonitoringSnapshot snapshot, string? tooltipSuffix = null)
@@ -244,7 +469,7 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
             Channels.Reset();
         }
 
-        IsVisible = Bot.IsReported || Broadcaster.IsReported || Channels.IsReported;
+        UpdateVisibility();
     }
 
     private static string AppendSuffix(string text, string? suffix) =>
@@ -284,20 +509,20 @@ public sealed partial class StreamMonitoringIndicatorViewModel : ObservableObjec
     {
         IsReported = true;
 
-        var (label, severity) = status switch
+        var (shortText, tooltipLabel, severity) = status switch
         {
-            StreamMonitoringStatus.Connecting => ("подключение", StatusSeverity.Info),
-            StreamMonitoringStatus.Connected => ("работает", StatusSeverity.Success),
-            StreamMonitoringStatus.Reconnecting => ("переподключение", StatusSeverity.Warning),
-            StreamMonitoringStatus.Failed => ("ошибка", StatusSeverity.Error),
-            _ => ("остановлен", StatusSeverity.None),
+            StreamMonitoringStatus.Connecting => ($"{Role}: …", "подключение", StatusSeverity.Info),
+            StreamMonitoringStatus.Connected => (Role, "подключён", StatusSeverity.Success),
+            StreamMonitoringStatus.Reconnecting => ($"{Role}: повтор", "переподключение", StatusSeverity.Warning),
+            StreamMonitoringStatus.Failed => ($"{Role}: ошибка", "ошибка", StatusSeverity.Error),
+            _ => (Role, "остановлен", StatusSeverity.None),
         };
 
-        Text = $"{Role}: {label}";
+        Text = shortText;
         Severity = severity;
         var baseTooltip = string.IsNullOrWhiteSpace(detail)
-            ? $"Мониторинг стрима, {Role.ToLowerInvariant()}: {label}"
-            : $"Мониторинг стрима, {Role.ToLowerInvariant()}: {label} ({detail})";
+            ? $"Мониторинг стрима, {Role.ToLowerInvariant()}: {tooltipLabel}"
+            : $"Мониторинг стрима, {Role.ToLowerInvariant()}: {tooltipLabel} ({detail})";
         Tooltip = string.IsNullOrWhiteSpace(tooltipSuffix)
             ? baseTooltip
             : $"{baseTooltip} – {tooltipSuffix}";

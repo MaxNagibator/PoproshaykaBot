@@ -150,7 +150,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         BotPageViewModel? botPage = null,
         BotMessagingNavigation? botMessagingNavigation = null,
         AutoBroadcastIndicatorViewModel? autoBroadcastIndicator = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        LiveViewersIndicatorViewModel? liveViewers = null)
         : base(modal)
     {
         _unsavedChangesPrompt = unsavedChangesPrompt;
@@ -173,6 +174,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         ChannelSwitchBanner = channelSwitchBanner;
         DebugBanner = debugBanner;
         StreamMonitoring = streamMonitoring;
+        LiveViewers = liveViewers;
         AutoBroadcastIndicator = autoBroadcastIndicator;
 
         Overview = overview;
@@ -268,6 +270,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     public DebugBannerViewModel DebugBanner { get; }
 
     public StreamMonitoringViewModel StreamMonitoring { get; }
+
+    public LiveViewersIndicatorViewModel? LiveViewers { get; }
 
     public AutoBroadcastIndicatorViewModel? AutoBroadcastIndicator { get; }
 

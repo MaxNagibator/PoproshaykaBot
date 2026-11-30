@@ -21,6 +21,8 @@ public interface IChatPlatform
 
     bool UsesSingleMonitoringRole => false;
 
+    bool UsesChatStatusForBotIndicator => false;
+
     bool? HasWhisperPermission => null;
 
     IStreamStatus StreamStatus { get; }

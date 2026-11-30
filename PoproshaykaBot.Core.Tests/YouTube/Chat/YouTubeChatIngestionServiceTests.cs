@@ -1580,6 +1580,68 @@ public class YouTubeChatIngestionServiceTests
         }
     }
 
+    [Test]
+    public async Task ChatPlatform_flags_and_ingestion_publishes_PlatformChatStatusChanged()
+    {
+        var youtubePlatform = new YouTubeChatPlatform(
+            _streamMonitor,
+            _sessionContext,
+            _streamMonitor,
+            Substitute.For<IPlatformMessenger>(),
+            _settingsStore,
+            _accountsStore,
+            new FakeTargetChannelProvider(ChannelId));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(youtubePlatform.UsesSingleMonitoringRole, Is.False);
+            Assert.That(youtubePlatform.UsesChatStatusForBotIndicator, Is.True);
+        });
+
+        var events = new List<PlatformChatStatusChanged>();
+        using var sub = _eventBus.Subscribe<PlatformChatStatusChanged>(e => events.Add(e));
+
+        var broadcastSource = new MutableBroadcastSource();
+
+        using var service = CreateIngestion(
+            new FakeStreamClient(_ => []),
+            new FakePollingClient((_, _) => Task.FromResult(new YouTubeLiveChatBatch([], null, TimeSpan.FromSeconds(5), null))),
+            broadcastSource);
+
+        await service.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(events, Has.Count.EqualTo(1));
+        Assert.Multiple(() =>
+        {
+            Assert.That(events[^1].State, Is.EqualTo(ConnectionState.Connecting));
+            Assert.That(events[^1].Issue, Is.EqualTo(ChatReadIssue.WaitingForActiveBroadcast));
+        });
+
+        _authService.BotToken = null;
+        broadcastSource.CurrentBroadcast = new YouTubeBroadcastSummary("v1", ChannelId, "Chan", "chat1", "Live", _clock.GetUtcNow());
+
+        await service.RunSingleIterationAsync(CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(events[^1].State, Is.EqualTo(ConnectionState.Disconnected));
+            Assert.That(events[^1].Issue, Is.EqualTo(ChatReadIssue.MissingBotAuth));
+        });
+
+        _authService.BotToken = "bot-token";
+        await service.RunSingleIterationAsync(CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(events[^1].State, Is.EqualTo(ConnectionState.Connected));
+            Assert.That(events[^1].Issue, Is.EqualTo(ChatReadIssue.None));
+        });
+
+        await service.StopAsync(new Progress<string>(), CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(events[^1].State, Is.EqualTo(ConnectionState.Disconnected));
+            Assert.That(events[^1].Issue, Is.EqualTo(ChatReadIssue.None));
+        });
+    }
+
     private PipelineHarness CreatePipelineHarness(
         YouTubeChatIngestionService ingestion,
         YouTubeStreamMonitor monitor)
@@ -1788,12 +1850,14 @@ public class YouTubeChatIngestionServiceTests
 
     private sealed class StubAuthService : IPlatformAuthService
     {
+        public string? BotToken { get; set; } = "bot-token";
+
         public StreamingPlatform Platform => StreamingPlatform.YouTube;
 
-        public bool HasUsableAccessToken(PlatformAuthRole role) => true;
+        public bool HasUsableAccessToken(PlatformAuthRole role) => role != PlatformAuthRole.Bot || !string.IsNullOrWhiteSpace(BotToken);
 
         public ValueTask<string?> GetAccessTokenAsync(PlatformAuthRole role, bool forceRefresh = false, CancellationToken ct = default)
-            => ValueTask.FromResult<string?>(role == PlatformAuthRole.Bot ? "bot-token" : "broadcaster-token");
+            => ValueTask.FromResult<string?>(role == PlatformAuthRole.Bot ? BotToken : "broadcaster-token");
 
         public bool TryClearAccessToken(PlatformAuthRole role, string failedAccessToken) => false;
 

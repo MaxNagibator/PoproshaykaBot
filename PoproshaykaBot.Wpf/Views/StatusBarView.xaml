@@ -14,40 +14,58 @@
     <UserControl.Resources>
         <DataTemplate x:Key="MonitoringIndicator" DataType="{x:Type vm:StreamMonitoringIndicatorViewModel}">
             <StackPanel Orientation="Horizontal"
-                        Margin="10,0,0,0"
+                        Margin="4,0"
                         ToolTip="{Binding Tooltip}"
                         Visibility="{Binding IsReported, Converter={StaticResource BoolToVisibility}}">
-                <Ellipse Width="8"
-                         Height="8"
+                <Ellipse Width="7"
+                         Height="7"
                          VerticalAlignment="Center"
                          keepshell:SeverityBrushBehavior.Fill="{Binding Severity}" />
                 <TextBlock Text="{Binding Text}"
-                           Margin="6,0,0,0"
+                           Margin="5,0,0,0"
                            VerticalAlignment="Center"
+                           FontSize="{DynamicResource Font.Size.S}"
+                           TextWrapping="NoWrap"
                            Foreground="{DynamicResource Fg.Secondary}" />
             </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="MonitoringGroup" DataType="{x:Type vm:PlatformMonitoringGroupViewModel}">
-            <StackPanel Orientation="Horizontal"
-                        Margin="12,0,0,0"
-                        Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
-                <Border Background="Transparent"
-                        VerticalAlignment="Center"
-                        Margin="0,0,2,0"
-                        ToolTip="{Binding DisplayName}"
-                        Visibility="{Binding DataContext.StreamMonitoring.ShowPlatformIcons, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}">
-                    <controls:PlatformIconView Platform="{Binding Platform}"
-                                               AutomationProperties.Name="{Binding DisplayName}"
-                                               Width="12"
-                                               Height="12" />
-                </Border>
-                <ContentPresenter Content="{Binding Bot}"
-                                  ContentTemplate="{StaticResource MonitoringIndicator}" />
-                <ContentPresenter Content="{Binding Broadcaster}"
-                                  ContentTemplate="{StaticResource MonitoringIndicator}" />
-                <ContentPresenter Content="{Binding Channels}"
-                                  ContentTemplate="{StaticResource MonitoringIndicator}" />
-            </StackPanel>
+            <Border Margin="8,0,0,0"
+                    Padding="4,2"
+                    CornerRadius="{DynamicResource Radius.S}"
+                    Background="{DynamicResource Bg.SurfaceAlt}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="1"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="{Binding DisplayName}"
+                    Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal"
+                                Margin="4,0"
+                                VerticalAlignment="Center"
+                                ToolTip="{Binding DisplayName}"
+                                Visibility="{Binding DataContext.StreamMonitoring.ShowPlatformIcons, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}">
+                        <controls:PlatformIconView Platform="{Binding Platform}"
+                                                   AutomationProperties.Name="{Binding DisplayName}"
+                                                   Width="12"
+                                                   Height="12"
+                                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding DisplayName}"
+                                   Margin="4,0,0,0"
+                                   VerticalAlignment="Center"
+                                   FontSize="{DynamicResource Font.Size.S}"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="NoWrap"
+                                   Foreground="{DynamicResource Fg.Primary}" />
+                    </StackPanel>
+                    <ContentPresenter Content="{Binding Bot}"
+                                      ContentTemplate="{StaticResource MonitoringIndicator}" />
+                    <ContentPresenter Content="{Binding Broadcaster}"
+                                      ContentTemplate="{StaticResource MonitoringIndicator}" />
+                    <ContentPresenter Content="{Binding Channels}"
+                                      ContentTemplate="{StaticResource MonitoringIndicator}" />
+                </StackPanel>
+            </Border>
         </DataTemplate>
     </UserControl.Resources>
 
@@ -94,18 +112,43 @@
                            TextWrapping="NoWrap" />
             </StackPanel>
 
+            <Border DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    Padding="7,2"
+                    CornerRadius="{DynamicResource Radius.S}"
+                    Background="{DynamicResource Bg.SurfaceAlt}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="1"
+                    VerticalAlignment="Center"
+                    DataContext="{Binding LiveViewers}"
+                    ToolTip="{Binding Tooltip}"
+                    AutomationProperties.Name="Сводка зрителей"
+                    Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse Width="7"
+                             Height="7"
+                             VerticalAlignment="Center"
+                             keepshell:SeverityBrushBehavior.Fill="{Binding Severity}" />
+                    <TextBlock Text="{Binding ShortText}"
+                               Margin="5,0,0,0"
+                               VerticalAlignment="Center"
+                               FontSize="{DynamicResource Font.Size.S}"
+                               TextWrapping="NoWrap"
+                               Foreground="{DynamicResource Fg.Secondary}" />
+                </StackPanel>
+            </Border>
+
             <DockPanel DockPanel.Dock="Right"
                        LastChildFill="True"
                        ClipToBounds="True"
                        DataContext="{Binding StreamMonitoring}"
-                       Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
+                       Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                 <Border DockPanel.Dock="Left"
                         Width="1"
-                        Margin="14,1,0,1"
+                        Margin="14,1,4,1"
                         Background="{DynamicResource Border.Subtle}" />
 
-                <ItemsControl DockPanel.Dock="Right"
-                              ItemsSource="{Binding Groups}"
+                <ItemsControl ItemsSource="{Binding Groups}"
                               ItemTemplate="{StaticResource MonitoringGroup}"
                               Focusable="False">
                     <ItemsControl.ItemsPanel>
@@ -114,15 +157,6 @@
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                 </ItemsControl>
-
-                <TextBlock Text="Мониторинг стрима"
-                           Margin="14,0,0,0"
-                           VerticalAlignment="Center"
-                           TextWrapping="NoWrap"
-                           TextTrimming="CharacterEllipsis"
-                           ToolTip="Мониторинг стрима"
-                           Foreground="{DynamicResource Fg.Secondary}"
-                           Opacity="0.7" />
             </DockPanel>
 
             <DockPanel DockPanel.Dock="Right"

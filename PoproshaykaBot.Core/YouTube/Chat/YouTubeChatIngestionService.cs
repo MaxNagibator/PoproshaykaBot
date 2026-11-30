@@ -80,8 +80,10 @@ internal sealed class YouTubeChatIngestionService(
 
     private YouTubeChatSessionCursor? _cursor;
     private ConnectionState _state = ConnectionState.Disconnected;
+    private ConnectionState _publishedState = ConnectionState.Disconnected;
     private YouTubeChatTransport _transport;
     private ChatReadIssue _issue;
+    private ChatReadIssue _publishedIssue;
     private string? _channel;
     private string? _liveChatId;
     private ChatOrigin? _origin;
@@ -234,6 +236,7 @@ internal sealed class YouTubeChatIngestionService(
         runCts?.Dispose();
         await ClearAndAwaitHoldDrainAsync().ConfigureAwait(false);
         await MarkIngestionStoppedAsync(timeProvider.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+        await PublishChatStatusIfChangedAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     public YouTubeChatStatus CaptureDiagnostics()
@@ -355,6 +358,13 @@ internal sealed class YouTubeChatIngestionService(
     }
 
     internal async Task<TimeSpan> RunSingleIterationAsync(CancellationToken ct)
+    {
+        var delay = await RunSingleIterationCoreAsync(ct).ConfigureAwait(false);
+        await PublishChatStatusIfChangedAsync(ct).ConfigureAwait(false);
+        return delay;
+    }
+
+    private async Task<TimeSpan> RunSingleIterationCoreAsync(CancellationToken ct)
     {
         var broadcast = streamMonitor.CurrentBroadcast;
         var broadcastKey = GetBroadcastKey(broadcast);
@@ -704,6 +714,8 @@ internal sealed class YouTubeChatIngestionService(
             _connectedSince ??= openedAt;
             _pollingInterval = null;
         }
+
+        await PublishChatStatusIfChangedAsync(loopCt).ConfigureAwait(false);
 
         var maxBatches = selectedTransport == YouTubeChatTransportKind.OfficialGrpc
             || (_compositeReader is null && chatReader.IsServerStream)
@@ -1433,6 +1445,31 @@ internal sealed class YouTubeChatIngestionService(
             _connectedSince = null;
             _pollingInterval = null;
         }
+
+        await PublishChatStatusIfChangedAsync(ct).ConfigureAwait(false);
+    }
+
+    private Task PublishChatStatusIfChangedAsync(CancellationToken ct)
+    {
+        ConnectionState state;
+        ChatReadIssue issue;
+
+        lock (_sync)
+        {
+            if (_disposed || (_publishedState == _state && _publishedIssue == _issue))
+            {
+                return Task.CompletedTask;
+            }
+
+            _publishedState = _state;
+            _publishedIssue = _issue;
+            state = _state;
+            issue = _issue;
+        }
+
+        return eventBus.PublishAsync(
+            new PlatformChatStatusChanged(StreamingPlatform.YouTube, state, issue),
+            ct);
     }
 
     private void OnAuthorizationRefreshed(PlatformAuthorizationRefreshed @event)

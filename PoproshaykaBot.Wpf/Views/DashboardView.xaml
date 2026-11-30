@@ -371,11 +371,32 @@
                                  DockPanel.Dock="Top"
                                  Width="7"
                                  Height="7"
-                                 Margin="0,0,0,8"
+                                 Margin="0,0,0,4"
                                  HorizontalAlignment="Center"
                                  ToolTip="{Binding HeaderStatus.Description}"
                                  keepshell:SeverityBrushBehavior.Fill="{Binding HeaderStatus.Severity}"
                                  Visibility="{Binding HeaderStatus, Converter={StaticResource NullToVisibility}}" />
+
+                        <Border x:Name="TileStripBadge"
+                                DockPanel.Dock="Top"
+                                HorizontalAlignment="Center"
+                                Margin="2,0,2,6"
+                                Padding="3,1"
+                                CornerRadius="{DynamicResource Radius.S}"
+                                Background="{DynamicResource Bg.Surface}"
+                                BorderBrush="{DynamicResource Border.Subtle}"
+                                BorderThickness="1"
+                                ToolTip="{Binding HeaderStatus.Description}"
+                                AutomationProperties.Name="{Binding HeaderStatus.Description}"
+                                Visibility="{Binding HeaderStatus.StripText, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
+                            <TextBlock Text="{Binding HeaderStatus.StripText}"
+                                       FontFamily="{DynamicResource Font.Sans}"
+                                       FontSize="{DynamicResource Font.Size.Caption}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Fg.Primary}"
+                                       TextWrapping="NoWrap"
+                                       HorizontalAlignment="Center" />
+                        </Border>
 
                         <TextBlock Text="{Binding Title}"
                                    ToolTip="{Binding Title}"

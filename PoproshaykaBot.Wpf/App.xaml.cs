@@ -716,6 +716,7 @@ public partial class App : Application
         services.AddSingleton<IPlatformAccountLogin, TwitchAccountLogin>();
         services.AddSingleton<IPlatformAccountLogin, YouTubeAccountLogin>();
         services.AddSingleton<StreamMonitoringViewModel>();
+        services.AddSingleton<LiveViewersIndicatorViewModel>();
         services.AddSingleton<AutoBroadcastIndicatorViewModel>();
         services.AddSingleton<IMainWindowController, MainWindowController>();
         services.AddSingleton<ShellViewModel>();
