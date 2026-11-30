@@ -98,6 +98,8 @@ public sealed class MultistreamPageTests
                 Assert.That(page.HasPlatformSettings, Is.False);
                 Assert.That(editor.SelectedPlatform, Is.EqualTo(platform));
                 Assert.That(editor.SelectedChannel?.ChannelId, Is.EqualTo("two"));
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Channels));
+                Assert.That(page.PlatformStepTabs.Select(t => t.Title), Is.EqualTo(new[] { "1. Каналы" }));
                 Assert.That(page.TakeSectionRequest(), Is.EqualTo(MultistreamSection.Channels));
             });
 
@@ -185,7 +187,8 @@ public sealed class MultistreamPageTests
                 Assert.That(page.SelectedPlatform, Is.EqualTo(StreamingPlatform.YouTube));
                 Assert.That(page.HasPlatformSettings, Is.True);
                 Assert.That(page.IsStep1Complete, Is.False);
-                Assert.That(page.IsStep1Expanded, Is.True);
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Access));
+                Assert.That(page.IsAccessTabSelected, Is.True);
                 Assert.That(page.TakeSectionRequest(), Is.EqualTo(MultistreamSection.Parameters));
             });
 
@@ -592,7 +595,7 @@ public sealed class MultistreamPageTests
     }
 
     [Test]
-    public async Task Vertical_123_route_collapses_ready_steps_explains_dependencies_and_prefills_account_on_add_channel()
+    public async Task Tabbed_123_route_selects_incomplete_step_updates_tab_badges_and_prefills_account_on_add_channel()
     {
         var data = Directory.CreateTempSubdirectory("poproshayka-multistream-123-");
         try
@@ -648,47 +651,57 @@ public sealed class MultistreamPageTests
             Assert.Multiple(() =>
             {
                 Assert.That(page.IsStep1Complete, Is.False);
-                Assert.That(page.IsStep1Expanded, Is.True);
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Access));
                 Assert.That(page.IsStep2Complete, Is.False);
-                Assert.That(page.IsStep2Expanded, Is.True);
+                Assert.That(page.PlatformStepTabs.Select(t => t.Title), Is.EqualTo(new[] { "1. Доступ", "2. Аккаунты", "3. Каналы" }));
+                Assert.That(page.PlatformStepTabs[0].IsComplete, Is.False);
+                Assert.That(page.PlatformStepTabs[0].HasUnsavedChanges, Is.False);
                 Assert.That(platformAccounts.CanAuthorize, Is.True, "Кнопки авторизации не должны скрываться молча при незаполненном Шаге 1");
-                Assert.That(platformAccounts.Step1DependencyNotice, Does.Contain("Шаг 1 («Доступ площадки»)"));
-                Assert.That(editor.StepDependencyNotice, Does.Contain("Шаг 1 («Доступ площадки»)"));
+                Assert.That(platformAccounts.Step1DependencyNotice, Does.Contain("вкладку «1. Доступ»"));
+                Assert.That(platformAccounts.Step1DependencyNotice, Does.Not.Contain("выше"));
+                Assert.That(platformAccounts.CanOpenStep1, Is.True);
+                Assert.That(editor.StepDependencyNotice, Does.Contain("вкладку «1. Доступ»"));
+                Assert.That(editor.StepDependencyNotice, Does.Not.Contain("выше"));
+                Assert.That(editor.PrerequisiteStepActionLabel, Is.EqualTo("Открыть «1. Доступ»"));
+                Assert.That(editor.CanOpenPrerequisiteStep, Is.True);
             });
 
             ytVm.Enabled = true;
             ytVm.ClientId = "yt-client";
             ytVm.ClientSecret = "secret";
             ytEnabled = true;
-            Assert.That(page.IsStep1Complete, Is.False, "Несохранённые изменения Шага 1 не должны сворачивать его как готовый");
-            Assert.That(platformAccounts.Step1DependencyNotice, Does.Contain("Шаг 1 («Доступ площадки»)"));
+            Assert.Multiple(() =>
+            {
+                Assert.That(page.IsStep1Complete, Is.False, "Несохранённые изменения Шага 1 не должны отмечать его готовым");
+                Assert.That(page.PlatformStepTabs[0].HasUnsavedChanges, Is.True);
+                Assert.That(platformAccounts.Step1DependencyNotice, Does.Contain("вкладку «1. Доступ»"));
+            });
 
-            await settings.SaveCommand.ExecuteAsync(null);
-            page.OnEnter();
+            page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
+            Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Channels));
+            editor.OpenPrerequisiteStepCommand!.Execute(null);
+            Assert.Multiple(() =>
+            {
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Access));
+                Assert.That(page.TakeSectionRequest(), Is.EqualTo(MultistreamSection.Parameters));
+            });
+
+            await page.SaveCommand.ExecuteAsync(null);
 
             Assert.Multiple(() =>
             {
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Access), "Успешное сохранение не должно уводить с текущей вкладки");
                 Assert.That(page.IsStep1Complete, Is.True);
-                Assert.That(page.IsStep1CollapsedSummaryVisible, Is.True);
-                Assert.That(page.IsStep1Expanded, Is.False);
+                Assert.That(page.PlatformStepTabs[0].IsComplete, Is.True);
+                Assert.That(page.PlatformStepTabs[0].HasUnsavedChanges, Is.False);
                 Assert.That(platformAccounts.Step1DependencyNotice, Is.Null);
                 Assert.That(page.IsStep2Complete, Is.True);
-                Assert.That(page.IsStep2CollapsedSummaryVisible, Is.True);
-                Assert.That(page.IsStep2Expanded, Is.False);
+                Assert.That(page.PlatformStepTabs[1].IsComplete, Is.True);
                 Assert.That(editor.StepDependencyNotice, Is.Null);
+                Assert.That(editor.CanOpenPrerequisiteStep, Is.False);
             });
 
-            page.ToggleStep1Command.Execute(null);
-            page.ToggleStep2Command.Execute(null);
-            Assert.Multiple(() =>
-            {
-                Assert.That(page.IsStep1Expanded, Is.True);
-                Assert.That(page.IsStep2Expanded, Is.True);
-            });
-
-            page.ToggleStep1Command.Execute(null);
-            page.ToggleStep2Command.Execute(null);
-
+            page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
             editor.NewChannelInput = "@main";
             await editor.AddChannelCommand.ExecuteAsync(null);
             var added = editor.SelectedChannel!;
@@ -697,6 +710,8 @@ public sealed class MultistreamPageTests
                 Assert.That(added.ChannelId, Is.EqualTo("UC_MAIN"));
                 Assert.That(added.Roles[0].AccountId, Is.EqualTo("UC_BOT"), "Роль бота должна автоподставляться из Шага 2");
                 Assert.That(added.Roles[1].AccountId, Is.EqualTo("UC_MAIN"), "Роль стримера должна автоподставляться из Шага 2");
+                Assert.That(page.PlatformStepTabs[2].BadgeCount, Is.EqualTo(1));
+                Assert.That(page.PlatformStepTabs[2].HasBadgeCount, Is.True);
             });
         }
         finally
@@ -706,7 +721,7 @@ public sealed class MultistreamPageTests
     }
 
     [Test]
-    public async Task Switching_unconfigured_to_no_step_platform_then_configured_notifies_green_step_summaries()
+    public async Task Switching_unconfigured_to_no_step_platform_then_configured_notifies_tab_completion_and_numbering()
     {
         var data = Directory.CreateTempSubdirectory("poproshayka-multistream-b1-");
         try
@@ -771,6 +786,7 @@ public sealed class MultistreamPageTests
                 Assert.That(page.SelectedPlatform, Is.EqualTo(StreamingPlatform.Twitch));
                 Assert.That(page.IsStep1Complete, Is.False);
                 Assert.That(page.IsStep2Complete, Is.False);
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Access));
             });
 
             page.SelectPlatformCommand.Execute(page.Cards.Single(c => c.Status.Platform == StreamingPlatform.VkLive));
@@ -778,8 +794,9 @@ public sealed class MultistreamPageTests
             {
                 Assert.That(page.HasStep1, Is.False);
                 Assert.That(page.HasStep2, Is.False);
-                Assert.That(page.IsStep1CollapsedSummaryVisible, Is.False);
-                Assert.That(page.IsStep2CollapsedSummaryVisible, Is.False);
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Channels));
+                Assert.That(page.IsChannelsTabSelected, Is.True);
+                Assert.That(page.PlatformStepTabs.Select(t => t.Title), Is.EqualTo(new[] { "1. Каналы" }));
             });
 
             var notified = new List<string?>();
@@ -790,12 +807,13 @@ public sealed class MultistreamPageTests
             Assert.Multiple(() =>
             {
                 Assert.That(page.SelectedPlatform, Is.EqualTo(StreamingPlatform.YouTube));
-                Assert.That(page.IsStep1CollapsedSummaryVisible, Is.True);
-                Assert.That(page.IsStep2CollapsedSummaryVisible, Is.True);
-                Assert.That(notified, Does.Contain(nameof(MultistreamPageViewModel.IsStep1CollapsedSummaryVisible)));
-                Assert.That(notified, Does.Contain(nameof(MultistreamPageViewModel.IsStep2CollapsedSummaryVisible)));
-                Assert.That(notified, Does.Contain(nameof(MultistreamPageViewModel.IsStep1BodyVisible)));
-                Assert.That(notified, Does.Contain(nameof(MultistreamPageViewModel.IsStep2BodyVisible)));
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Channels));
+                Assert.That(page.PlatformStepTabs.Select(t => t.Title), Is.EqualTo(new[] { "1. Доступ", "2. Аккаунты", "3. Каналы" }));
+                Assert.That(page.PlatformStepTabs[0].IsComplete, Is.True);
+                Assert.That(page.PlatformStepTabs[1].IsComplete, Is.True);
+                Assert.That(notified, Does.Contain(nameof(MultistreamPageViewModel.HasStep1)));
+                Assert.That(notified, Does.Contain(nameof(MultistreamPageViewModel.HasStep2)));
+                Assert.That(notified, Does.Contain(nameof(MultistreamPageViewModel.IsChannelsTabSelected)));
             });
         }
         finally
@@ -876,7 +894,7 @@ public sealed class MultistreamPageTests
     }
 
     [Test]
-    public async Task OpenPlatform_revealing_incomplete_step2_auto_collapses_after_sign_in()
+    public async Task OpenPlatform_selecting_incomplete_step2_marks_tab_complete_after_sign_in()
     {
         var data = Directory.CreateTempSubdirectory("poproshayka-multistream-b3-");
         try
@@ -940,8 +958,8 @@ public sealed class MultistreamPageTests
             {
                 Assert.That(page.IsStep1Complete, Is.True);
                 Assert.That(page.IsStep2Complete, Is.False);
-                Assert.That(page.IsStep2Expanded, Is.True);
-                Assert.That(page.IsStep2UserExpanded, Is.False);
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Accounts));
+                Assert.That(page.IsAccountsTabSelected, Is.True);
                 Assert.That(page.TakeSectionRequest(), Is.EqualTo(MultistreamSection.Accounts));
             });
 
@@ -950,8 +968,8 @@ public sealed class MultistreamPageTests
             Assert.Multiple(() =>
             {
                 Assert.That(page.IsStep2Complete, Is.True);
-                Assert.That(page.IsStep2Expanded, Is.False);
-                Assert.That(page.IsStep2CollapsedSummaryVisible, Is.True);
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Accounts));
+                Assert.That(page.PlatformStepTabs[1].IsComplete, Is.True);
             });
         }
         finally
@@ -1067,7 +1085,13 @@ public sealed class MultistreamPageTests
             ytVm.ClientId = "yt-client";
             ytVm.ClientSecret = "yt-secret";
             ytVm.DailyQuotaBudgetText = "0";
-            Assert.That(platformAccounts.CanSaveStep1, Is.True);
+            page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Accounts);
+            Assert.Multiple(() =>
+            {
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Accounts));
+                Assert.That(platformAccounts.CanSaveStep1, Is.True);
+                Assert.That(platformAccounts.CanOpenStep1, Is.True);
+            });
 
             await ((IAsyncRelayCommand)platformAccounts.SaveStep1Command!).ExecuteAsync(null);
             Assert.Multiple(() =>
@@ -1076,20 +1100,48 @@ public sealed class MultistreamPageTests
                 Assert.That(ytVm.HasQuotaBudgetError, Is.True);
                 Assert.That(platformAccounts.HasStep1DependencyNotice, Is.True);
                 Assert.That(page.HasUnsavedChanges, Is.True);
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Access),
+                    "Ошибка валидации Шага 1 при сохранении с другого таба должна переводить на вкладку «1. Доступ»");
+                Assert.That(page.TakeSectionRequest(), Is.EqualTo(MultistreamSection.Parameters));
             });
 
             ytVm.DailyQuotaBudgetText = "10000";
+            page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Accounts);
             await ((IAsyncRelayCommand)platformAccounts.SaveStep1Command!).ExecuteAsync(null);
             Assert.Multiple(() =>
             {
                 Assert.That(page.IsStep1Complete, Is.True);
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Accounts),
+                    "Успешное сохранение должно оставлять пользователя на текущей вкладке");
+                Assert.That(page.PlatformStepTabs[0].IsComplete, Is.True);
                 Assert.That(platformAccounts.HasStep1DependencyNotice, Is.False);
                 Assert.That(page.HasUnsavedChanges, Is.False);
             });
 
             ytVm.ClientId = "yt-client-unsaved";
             Assert.That(page.HasUnsavedChanges, Is.True);
+            Assert.That(page.PlatformStepTabs[0].HasUnsavedChanges, Is.True);
 
+            page.DiscardUnsavedChangesCommand.Execute(null);
+            groups.AddGroupCommand.Execute(null);
+            Assert.Multiple(() =>
+            {
+                Assert.That(page.HasUnsavedChanges, Is.True);
+                Assert.That(page.PlatformStepTabs[0].HasUnsavedChanges, Is.False,
+                    "Несохранённые изменения групп каналов не должны включать индикатор на вкладке «1. Доступ»");
+            });
+
+            page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
+            await page.SaveCommand.ExecuteAsync(null);
+            Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Channels),
+                "Ошибка валидации другого раздела не должна переключать вкладку на «1. Доступ»");
+
+            page.DiscardUnsavedChangesCommand.Execute(null);
+            ytVm.ClientId = "yt-client-unsaved";
+            Assert.That(page.HasUnsavedChanges, Is.True);
+            Assert.That(page.PlatformStepTabs[0].HasUnsavedChanges, Is.True);
+
+            page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
             editor.NewChannelInput = "@new";
             await editor.AddChannelCommand.ExecuteAsync(null);
             var added = editor.VisibleChannels.Single(c => c.ChannelId == "UC_NEW");
@@ -1111,6 +1163,9 @@ public sealed class MultistreamPageTests
                 Assert.That(ytVm.ClientId, Is.EqualTo("yt-client"));
                 Assert.That(ytVm.IsGuideExpanded, Is.False);
                 Assert.That(page.HasUnsavedChanges, Is.False);
+                Assert.That(page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Channels));
+                Assert.That(page.IsStep3Complete, Is.True);
+                Assert.That(page.PlatformStepTabs[2].IsComplete, Is.True);
                 Assert.That(catalog.FindEntry(new(StreamingPlatform.YouTube, "UC_NEW"))?.BotVerifiedSubjectId, Is.EqualTo("UC_BOT"));
                 Assert.That(page.IsPlatformReadyBannerVisible, Is.True);
             });

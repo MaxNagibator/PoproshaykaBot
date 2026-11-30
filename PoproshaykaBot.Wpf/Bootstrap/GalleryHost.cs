@@ -492,20 +492,24 @@ public sealed class GalleryHost : IGalleryHost
         Navigate(SectionKeys.Multistream);
 
         var page = _services.GetRequiredService<MultistreamPageViewModel>();
+        var previousStep = page.SelectedPlatformStep;
         var previousStep1Complete = page.IsStep1Complete;
         var previousStep1Summary = page.Step1SummaryText;
         var previousStep2Complete = page.IsStep2Complete;
         var previousStep2Summary = page.Step2SummaryText;
+        var previousStep3Complete = page.IsStep3Complete;
         var previousCatalogNotice = page.Catalog?.StepDependencyNotice;
 
         page.IsStep1Complete = true;
         page.Step1SummaryText = "Ключи приложения и Redirect URI настроены";
         page.IsStep2Complete = true;
         page.Step2SummaryText = "Бот и стример готовы";
+        page.IsStep3Complete = true;
         if (page.Catalog is not null)
         {
             page.Catalog.StepDependencyNotice = null;
         }
+        page.SelectPlatformStep(MultistreamPlatformStep.Channels);
 
         try
         {
@@ -519,10 +523,12 @@ public sealed class GalleryHost : IGalleryHost
             page.Step1SummaryText = previousStep1Summary;
             page.IsStep2Complete = previousStep2Complete;
             page.Step2SummaryText = previousStep2Summary;
+            page.IsStep3Complete = previousStep3Complete;
             if (page.Catalog is not null)
             {
                 page.Catalog.StepDependencyNotice = previousCatalogNotice;
             }
+            page.SelectPlatformStep(previousStep);
 
             await context.SettleAsync().ConfigureAwait(true);
         }

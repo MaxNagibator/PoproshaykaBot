@@ -1,4 +1,5 @@
-﻿using System.ComponentModel;
+﻿using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KeepShell.ViewModels;
@@ -29,6 +30,73 @@ internal enum MultistreamSection
     BotAuthorization = 4,
     Parameters = 5,
     Accounts = 6,
+}
+
+public enum MultistreamPlatformStep
+{
+    None = 0,
+    Access = 1,
+    Accounts = 2,
+    Channels = 3,
+}
+
+public sealed partial class MultistreamPlatformStepOption : ObservableObject
+{
+    public MultistreamPlatformStepOption(MultistreamPlatformStep step, string automationId)
+    {
+        Step = step;
+        AutomationId = automationId;
+    }
+
+    public MultistreamPlatformStep Step { get; }
+
+    public string AutomationId { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AccessibleName))]
+    private string _title = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AccessibleName))]
+    private bool _isComplete;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AccessibleName))]
+    private bool _hasUnsavedChanges;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasBadgeCount), nameof(AccessibleName))]
+    private int _badgeCount;
+
+    [ObservableProperty]
+    private string? _tooltip;
+
+    public bool HasBadgeCount => BadgeCount > 0;
+
+    public string AccessibleName
+    {
+        get
+        {
+            List<string> parts = [Title];
+            if (HasBadgeCount)
+            {
+                parts.Add($"каналов: {BadgeCount}");
+            }
+
+            if (HasUnsavedChanges)
+            {
+                parts.Add("есть несохранённые изменения");
+            }
+            else if (IsComplete)
+            {
+                parts.Add("настроено");
+            }
+
+            return string.Join(", ", parts);
+        }
+    }
+
+    public override string ToString() => Title;
 }
 
 public sealed record MultistreamAutomationTabOption(
@@ -75,14 +143,16 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
 {
     private readonly IReadOnlyDictionary<StreamingPlatform, IReadOnlyList<SettingsSectionBlockDescriptor>> _platformSettings;
     private readonly ChannelCatalogStore? _catalogStore;
+    private readonly HashSet<StreamingPlatform> _dirtyStep1Platforms = [];
     private MultistreamSection _requestedSection;
+    private MultistreamPlatformStep _selectedPlatformStep;
+    private bool _suppressStep1DirtyTracking;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedPlatform), nameof(HasSelectedPlatform), nameof(IsPlatformSelected),
         nameof(SelectedPlatformCard), nameof(PlatformSettings), nameof(HasPlatformSettings),
         nameof(HasPlatformAccounts), nameof(HasStep1), nameof(HasStep2),
-        nameof(IsStep1Expanded), nameof(IsStep1CollapsedSummaryVisible), nameof(IsStep1BodyVisible), nameof(Step1HeaderActionLabel),
-        nameof(IsStep2Expanded), nameof(IsStep2CollapsedSummaryVisible), nameof(IsStep2BodyVisible), nameof(Step2HeaderActionLabel),
+        nameof(IsAccessTabSelected), nameof(IsAccountsTabSelected), nameof(IsChannelsTabSelected),
         nameof(PlatformSettingsTitle), nameof(EditorTitle), nameof(ShowParametersButtonInHeader),
         nameof(ShowBotAuthButtonInHeader), nameof(HeaderSetupActionLabel),
         nameof(SelectedPlatformChannelCount), nameof(HasSelectedPlatformChannels),
@@ -98,26 +168,22 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     private MultistreamAutomationTab _selectedAutomationTab = MultistreamAutomationTab.Profiles;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsStep1Expanded), nameof(IsStep1CollapsedSummaryVisible), nameof(IsStep1BodyVisible), nameof(Step1HeaderActionLabel))]
+    [NotifyPropertyChangedFor(nameof(IsPlatformReadyBannerVisible))]
     private bool _isStep1Complete;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsStep1Expanded), nameof(IsStep1CollapsedSummaryVisible), nameof(IsStep1BodyVisible), nameof(Step1HeaderActionLabel))]
-    private bool _isStep1UserExpanded;
 
     [ObservableProperty]
     private string _step1SummaryText = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsStep2Expanded), nameof(IsStep2CollapsedSummaryVisible), nameof(IsStep2BodyVisible), nameof(Step2HeaderActionLabel))]
+    [NotifyPropertyChangedFor(nameof(IsPlatformReadyBannerVisible))]
     private bool _isStep2Complete;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsStep2Expanded), nameof(IsStep2CollapsedSummaryVisible), nameof(IsStep2BodyVisible), nameof(Step2HeaderActionLabel))]
-    private bool _isStep2UserExpanded;
+    private string _step2SummaryText = string.Empty;
 
     [ObservableProperty]
-    private string _step2SummaryText = string.Empty;
+    [NotifyPropertyChangedFor(nameof(IsPlatformReadyBannerVisible))]
+    private bool _isStep3Complete;
 
     public MultistreamPageViewModel(
         SettingsPageViewModel settingsPage,
@@ -163,7 +229,8 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         if (Accounts is not null)
         {
             Accounts.SetCredentialDrafts(twitchDraft, youtubeDraft);
-            Accounts.SetStep1Save(settingsPage.SaveCommand, () => settingsPage.HasChanges);
+            Accounts.SetStep1Save(SaveCommand, () => settingsPage.HasChanges);
+            Accounts.SetStep1Navigation(OpenAccessTabCommand);
             Accounts.PropertyChanged += OnAccountsPropertyChanged;
             Accounts.AccountsChanged += OnAccountsSectionChanged;
         }
@@ -175,15 +242,22 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             .ToDictionary(
                 presentation => presentation.Platform.GetValueOrDefault(),
                 presentation => WithoutCatalog(presentation.Blocks));
+        foreach (var (platform, blocks) in _platformSettings)
+        {
+            SubscribeStep1DirtyTracking(platform, blocks);
+        }
         AutomationSettings = presentations.FirstOrDefault(p => p.Group?.Key == PlatformSettingsPages.MultistreamKey)?.Blocks ?? [];
         ProfilesBlocks = [.. AutomationSettings.Where(b => b.Key == "platforms/profiles")];
         LifecycleAndBroadcastBlocks = [.. AutomationSettings.Where(b => b.Key is "stream/lifecycle" or "stream/auto")];
         ChannelGroupsBlocks = [.. AutomationSettings.Where(b => b.Key == "channels/groups")];
         SelectedCard = Cards.Count > 0 ? Cards[0] : null;
         RefreshStepStates();
+        SelectDefaultStepForSelectedPlatform();
     }
 
     internal event EventHandler? SectionRequested;
+
+    internal event EventHandler? PlatformStepChanged;
 
     public event EventHandler? OverviewRequested;
 
@@ -200,6 +274,47 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     public PlatformAccountsSectionViewModel? Accounts { get; }
 
     public IReadOnlyList<MultistreamPlatformCard> Cards { get; }
+
+    public ObservableCollection<MultistreamPlatformStepOption> PlatformStepTabs { get; } = [];
+
+    public bool CanSwitchPlatformStep => !Settings.IsSaving;
+
+    public MultistreamPlatformStep SelectedPlatformStep
+    {
+        get => _selectedPlatformStep;
+        set
+        {
+            if (Settings.IsSaving && _selectedPlatformStep != MultistreamPlatformStep.None)
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            var resolved = value == MultistreamPlatformStep.None && SelectedCard is not null
+                ? _selectedPlatformStep != MultistreamPlatformStep.None
+                    ? ResolveAvailableStep(_selectedPlatformStep)
+                    : GetDefaultStepForSelectedPlatform()
+                : ResolveAvailableStep(value);
+            if (_selectedPlatformStep == resolved)
+            {
+                return;
+            }
+
+            _selectedPlatformStep = resolved;
+            OnPropertyChanged();
+            NotifyStepTabSelectionProperties();
+            if (resolved != MultistreamPlatformStep.None)
+            {
+                PlatformStepChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    public bool IsAccessTabSelected => HasStep1 && SelectedPlatformStep == MultistreamPlatformStep.Access;
+
+    public bool IsAccountsTabSelected => HasStep2 && SelectedPlatformStep == MultistreamPlatformStep.Accounts;
+
+    public bool IsChannelsTabSelected => HasSelectedPlatform && SelectedPlatformStep == MultistreamPlatformStep.Channels;
 
     public IReadOnlyList<MultistreamAutomationTabOption> AutomationTabOptions { get; } =
     [
@@ -293,22 +408,6 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
 
     public bool HasStep2 => HasPlatformAccounts;
 
-    public bool IsStep1Expanded => HasStep1 && (!IsStep1Complete || IsStep1UserExpanded);
-
-    public bool IsStep1CollapsedSummaryVisible => HasStep1 && IsStep1Complete && !IsStep1Expanded;
-
-    public bool IsStep1BodyVisible => HasStep1 && IsStep1Expanded;
-
-    public string Step1HeaderActionLabel => IsStep1Expanded ? "Свернуть" : "Изменить";
-
-    public bool IsStep2Expanded => HasStep2 && (!IsStep2Complete || IsStep2UserExpanded);
-
-    public bool IsStep2CollapsedSummaryVisible => HasStep2 && IsStep2Complete && !IsStep2Expanded;
-
-    public bool IsStep2BodyVisible => HasStep2 && IsStep2Expanded;
-
-    public string Step2HeaderActionLabel => IsStep2Expanded ? "Свернуть" : "Изменить";
-
     public IReadOnlyList<SettingsSectionBlockDescriptor> AutomationSettings { get; }
 
     public IReadOnlyList<SettingsSectionBlockDescriptor> ProfilesBlocks { get; }
@@ -335,7 +434,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         IsPlatformSelected
         && (!HasStep1 || IsStep1Complete)
         && (!HasStep2 || IsStep2Complete)
-        && HasVerifiedBotChannel();
+        && IsStep3Complete;
 
     public string PlatformReadyBannerText => SelectedCard is { } card
         ? $"Площадка {card.Status.DisplayName} готова к работе – можно вернуться на «Обзор»."
@@ -363,11 +462,20 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             Accounts.Load();
         }
 
-        Settings.ReloadDraft();
+        _suppressStep1DirtyTracking = true;
+        try
+        {
+            Settings.ReloadDraft();
+        }
+        finally
+        {
+            _suppressStep1DirtyTracking = false;
+        }
+
+        _dirtyStep1Platforms.Clear();
         Accounts?.RefreshCredentialDependency();
-        IsStep1UserExpanded = false;
-        IsStep2UserExpanded = false;
         RefreshStepStates();
+        SelectDefaultStepForSelectedPlatform();
     }
 
     [RelayCommand]
@@ -379,25 +487,46 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         }
 
         IsAutomationSelected = false;
+        if (ReferenceEquals(SelectedCard, card))
+        {
+            SelectDefaultStepForSelectedPlatform();
+            PlatformStepChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
         SelectedCard = card;
     }
 
-    [RelayCommand]
-    public void ToggleStep1()
+    [RelayCommand(CanExecute = nameof(CanSwitchPlatformStep))]
+    public void SelectPlatformStep(MultistreamPlatformStep step)
     {
-        if (IsStep1Complete)
-        {
-            IsStep1UserExpanded = !IsStep1UserExpanded;
-        }
+        SelectedPlatformStep = step;
     }
 
     [RelayCommand]
-    public void ToggleStep2()
+    private void OpenAccessTab()
     {
-        if (IsStep2Complete)
+        if (Settings.IsSaving || !HasStep1)
         {
-            IsStep2UserExpanded = !IsStep2UserExpanded;
+            return;
         }
+
+        IsAutomationSelected = false;
+        SelectedPlatformStep = MultistreamPlatformStep.Access;
+        Reveal(MultistreamSection.Parameters);
+    }
+
+    [RelayCommand]
+    private void OpenAccountsTab()
+    {
+        if (Settings.IsSaving || !HasStep2)
+        {
+            return;
+        }
+
+        IsAutomationSelected = false;
+        SelectedPlatformStep = MultistreamPlatformStep.Accounts;
+        Reveal(MultistreamSection.Accounts);
     }
 
     [RelayCommand]
@@ -412,11 +541,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         }
 
         IsAutomationSelected = false;
-        if (IsStep1Complete)
-        {
-            IsStep1UserExpanded = true;
-        }
-
+        SelectedPlatformStep = MultistreamPlatformStep.Access;
         Reveal(MultistreamSection.Parameters);
     }
 
@@ -431,15 +556,12 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         IsAutomationSelected = false;
         if (HasPlatformAccounts)
         {
-            if (IsStep2Complete)
-            {
-                IsStep2UserExpanded = true;
-            }
-
+            SelectedPlatformStep = MultistreamPlatformStep.Accounts;
             Reveal(MultistreamSection.Accounts);
         }
         else
         {
+            SelectedPlatformStep = MultistreamPlatformStep.Channels;
             Reveal(MultistreamSection.BotAuthorization);
         }
     }
@@ -458,29 +580,30 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             IsAutomationSelected = false;
             SelectedCard = card;
             Catalog?.SelectActiveChannel();
+            RefreshStepStates();
             if (HasStep1 && !IsStep1Complete)
             {
+                SelectedPlatformStep = MultistreamPlatformStep.Access;
                 Reveal(MultistreamSection.Parameters);
             }
             else if (card.Status.IsBlockedByDebugSession)
             {
+                SelectDefaultStepForSelectedPlatform();
                 Reveal(MultistreamSection.Platforms);
             }
             else if (HasStep2 && (!IsStep2Complete || card.Status.NeedsBotAuthorization))
             {
-                if (IsStep2Complete)
-                {
-                    IsStep2UserExpanded = true;
-                }
-
+                SelectedPlatformStep = MultistreamPlatformStep.Accounts;
                 Reveal(MultistreamSection.Accounts);
             }
             else if (card.Status.NeedsBotAuthorization)
             {
+                SelectedPlatformStep = MultistreamPlatformStep.Channels;
                 Reveal(MultistreamSection.BotAuthorization);
             }
             else
             {
+                SelectedPlatformStep = MultistreamPlatformStep.Channels;
                 Reveal(MultistreamSection.Channels);
             }
         }
@@ -541,9 +664,6 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             }
         }
 
-        IsStep1UserExpanded = false;
-        IsStep2UserExpanded = false;
-
         if (newValue is not null)
         {
             newValue.Status.PropertyChanged += OnSelectedCardStatusChanged;
@@ -566,12 +686,23 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
 
         SyncCardSelection();
         RefreshStepStates();
+        SelectDefaultStepForSelectedPlatform();
+        PlatformStepChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(SettingsPageViewModel.HasChanges))
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName is nameof(SettingsPageViewModel.HasChanges) or nameof(SettingsPageViewModel.IsSaving))
         {
+            if (!Settings.HasChanges)
+            {
+                _dirtyStep1Platforms.Clear();
+            }
+
+            OnPropertyChanged(nameof(CanSwitchPlatformStep));
+            SelectPlatformStepCommand.NotifyCanExecuteChanged();
+            SaveCommand.NotifyCanExecuteChanged();
             Accounts?.RefreshStep1SaveState();
             RefreshStepStates();
         }
@@ -579,9 +710,9 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
 
     private void OnSettingsSaved(object? sender, EventArgs e)
     {
+        _dirtyStep1Platforms.Clear();
         Accounts?.RefreshCredentialDependency();
         Accounts?.RefreshStep1SaveState();
-        IsStep1UserExpanded = false;
         RefreshStepStates();
     }
 
@@ -733,11 +864,14 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             Step1SummaryText = string.Empty;
             IsStep2Complete = false;
             Step2SummaryText = string.Empty;
+            IsStep3Complete = false;
             if (Catalog is not null)
             {
                 Catalog.StepDependencyNotice = null;
+                Catalog.SetPrerequisiteStep(null, null);
             }
 
+            SyncPlatformStepTabs();
             NotifyStepVisibilityProperties();
             return;
         }
@@ -752,7 +886,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         if (HasStep1 && card.Controls?.RequiresCardSetup == true && step1Ready)
         {
             step1Ready = false;
-            step1Missing = "Сохраните включение и параметры площадки в Шаге 1 («Доступ площадки») выше.";
+            step1Missing = $"Сохраните включение и параметры площадки на вкладке «{GetStepTitle(MultistreamPlatformStep.Access)}».";
         }
 
         IsStep1Complete = step1Ready;
@@ -762,6 +896,13 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         var step2Ready = !HasStep2 || (step1Ready && hasBotReady && !hasBroadcasterScopeWarning);
         IsStep2Complete = step2Ready;
         Step2SummaryText = step2Summary;
+        IsStep3Complete = HasVerifiedBotChannel();
+
+        SyncPlatformStepTabs();
+
+        var accessTitle = GetStepTitle(MultistreamPlatformStep.Access);
+        var accountsTitle = GetStepTitle(MultistreamPlatformStep.Accounts);
+        Accounts?.SetStep1Navigation(OpenAccessTabCommand, $"Открыть «{accessTitle}»");
 
         if (Catalog is not null && Catalog.SelectedPlatform == platform)
         {
@@ -769,17 +910,20 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             {
                 Catalog.StepDependencyNotice = step1Missing
                     ?? Accounts?.Step1DependencyNotice
-                    ?? "Сначала заполните и сохраните Шаг 1 («Доступ площадки») выше, чтобы добавлять каналы и назначать роли.";
+                    ?? $"Сначала заполните и сохраните вкладку «{accessTitle}», чтобы добавлять каналы и назначать роли.";
+                Catalog.SetPrerequisiteStep($"Открыть «{accessTitle}»", OpenAccessTabCommand);
             }
             else if (HasStep2 && !step2Ready)
             {
                 Catalog.StepDependencyNotice = hasBroadcasterScopeWarning
-                    ? "Проверьте права стримера на Шаге 2 («Аккаунты и проверка прав») выше."
-                    : "Сначала войдите в аккаунт на Шаге 2 («Аккаунты и проверка прав») выше, чтобы назначать роли и проверять доступ.";
+                    ? $"Проверьте права стримера на вкладке «{accountsTitle}»."
+                    : $"Сначала войдите в аккаунт на вкладке «{accountsTitle}», чтобы назначать роли и проверять доступ.";
+                Catalog.SetPrerequisiteStep($"Открыть «{accountsTitle}»", OpenAccountsTabCommand);
             }
             else
             {
                 Catalog.StepDependencyNotice = null;
+                Catalog.SetPrerequisiteStep(null, null);
             }
         }
 
@@ -790,16 +934,220 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     {
         OnPropertyChanged(nameof(HasStep1));
         OnPropertyChanged(nameof(HasStep2));
-        OnPropertyChanged(nameof(IsStep1Expanded));
-        OnPropertyChanged(nameof(IsStep1CollapsedSummaryVisible));
-        OnPropertyChanged(nameof(IsStep1BodyVisible));
-        OnPropertyChanged(nameof(Step1HeaderActionLabel));
-        OnPropertyChanged(nameof(IsStep2Expanded));
-        OnPropertyChanged(nameof(IsStep2CollapsedSummaryVisible));
-        OnPropertyChanged(nameof(IsStep2BodyVisible));
-        OnPropertyChanged(nameof(Step2HeaderActionLabel));
+        NotifyStepTabSelectionProperties();
         OnPropertyChanged(nameof(IsPlatformReadyBannerVisible));
         OnPropertyChanged(nameof(PlatformReadyBannerText));
+    }
+
+    private void NotifyStepTabSelectionProperties()
+    {
+        OnPropertyChanged(nameof(IsAccessTabSelected));
+        OnPropertyChanged(nameof(IsAccountsTabSelected));
+        OnPropertyChanged(nameof(IsChannelsTabSelected));
+    }
+
+    partial void OnIsStep1CompleteChanged(bool value) => SyncPlatformStepTabs();
+
+    partial void OnIsStep2CompleteChanged(bool value) => SyncPlatformStepTabs();
+
+    partial void OnIsStep3CompleteChanged(bool value) => SyncPlatformStepTabs();
+
+    private void SelectDefaultStepForSelectedPlatform()
+    {
+        SelectedPlatformStep = GetDefaultStepForSelectedPlatform();
+    }
+
+    private MultistreamPlatformStep GetDefaultStepForSelectedPlatform()
+    {
+        if (SelectedCard is not { } card)
+        {
+            return MultistreamPlatformStep.None;
+        }
+
+        if (HasStep1 && !IsStep1Complete)
+        {
+            return MultistreamPlatformStep.Access;
+        }
+
+        if (HasStep2 && (!IsStep2Complete || card.Status.NeedsBotAuthorization))
+        {
+            return MultistreamPlatformStep.Accounts;
+        }
+
+        return MultistreamPlatformStep.Channels;
+    }
+
+    private MultistreamPlatformStep ResolveAvailableStep(MultistreamPlatformStep step)
+    {
+        if (SelectedCard is null)
+        {
+            return MultistreamPlatformStep.None;
+        }
+
+        return step switch
+        {
+            MultistreamPlatformStep.Access when HasStep1 => MultistreamPlatformStep.Access,
+            MultistreamPlatformStep.Accounts when HasStep2 => MultistreamPlatformStep.Accounts,
+            MultistreamPlatformStep.Channels => MultistreamPlatformStep.Channels,
+            _ => GetDefaultStepForSelectedPlatform(),
+        };
+    }
+
+    private string GetStepTitle(MultistreamPlatformStep step)
+    {
+        var option = PlatformStepTabs.FirstOrDefault(tab => tab.Step == step);
+        if (option is not null)
+        {
+            return option.Title;
+        }
+
+        var index = 1;
+        if (step == MultistreamPlatformStep.Access)
+        {
+            return "1. Доступ";
+        }
+
+        if (HasStep1)
+        {
+            index++;
+        }
+
+        if (step == MultistreamPlatformStep.Accounts)
+        {
+            return $"{index}. Аккаунты";
+        }
+
+        if (HasStep2)
+        {
+            index++;
+        }
+
+        return $"{index}. Каналы";
+    }
+
+    private void SyncPlatformStepTabs()
+    {
+        if (SelectedCard is null)
+        {
+            PlatformStepTabs.Clear();
+            return;
+        }
+
+        List<(MultistreamPlatformStep Step, string AutomationId, string BaseTitle)> desired = [];
+        if (HasStep1)
+        {
+            desired.Add((MultistreamPlatformStep.Access, "MultistreamStepTabAccess", "Доступ"));
+        }
+
+        if (HasStep2)
+        {
+            desired.Add((MultistreamPlatformStep.Accounts, "MultistreamStepTabAccounts", "Аккаунты"));
+        }
+
+        desired.Add((MultistreamPlatformStep.Channels, "MultistreamStepTabChannels", "Каналы"));
+
+        var structureChanged = PlatformStepTabs.Count != desired.Count
+            || PlatformStepTabs.Where((t, i) => t.Step != desired[i].Step).Any();
+
+        if (structureChanged)
+        {
+            PlatformStepTabs.Clear();
+            foreach (var item in desired)
+            {
+                PlatformStepTabs.Add(new(item.Step, item.AutomationId));
+            }
+        }
+
+        var step1HasUnsavedChanges = SelectedPlatform is { } selectedPlatform
+            && _dirtyStep1Platforms.Contains(selectedPlatform);
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var tab = PlatformStepTabs[i];
+            tab.Title = $"{i + 1}. {desired[i].BaseTitle}";
+            switch (tab.Step)
+            {
+                case MultistreamPlatformStep.Access:
+                    tab.IsComplete = IsStep1Complete;
+                    tab.HasUnsavedChanges = step1HasUnsavedChanges;
+                    tab.BadgeCount = 0;
+                    tab.Tooltip = step1HasUnsavedChanges
+                        ? "Есть несохранённые изменения"
+                        : IsStep1Complete && !string.IsNullOrWhiteSpace(Step1SummaryText)
+                            ? Step1SummaryText
+                            : null;
+                    break;
+                case MultistreamPlatformStep.Accounts:
+                    tab.IsComplete = IsStep2Complete;
+                    tab.HasUnsavedChanges = false;
+                    tab.BadgeCount = 0;
+                    tab.Tooltip = IsStep2Complete && !string.IsNullOrWhiteSpace(Step2SummaryText)
+                        ? Step2SummaryText
+                        : null;
+                    break;
+                case MultistreamPlatformStep.Channels:
+                    tab.IsComplete = IsStep3Complete;
+                    tab.HasUnsavedChanges = false;
+                    tab.BadgeCount = SelectedPlatformChannelCount;
+                    tab.Tooltip = SelectedPlatformChannelCount > 0
+                        ? $"Каналов: {SelectedPlatformChannelCount}"
+                        : null;
+                    break;
+            }
+        }
+
+        if (SelectedPlatformStep != MultistreamPlatformStep.None)
+        {
+            var resolved = ResolveAvailableStep(SelectedPlatformStep);
+            if (resolved != _selectedPlatformStep)
+            {
+                _selectedPlatformStep = resolved;
+                OnPropertyChanged(nameof(SelectedPlatformStep));
+                NotifyStepTabSelectionProperties();
+            }
+            else if (structureChanged)
+            {
+                OnPropertyChanged(nameof(SelectedPlatformStep));
+            }
+        }
+    }
+
+    private void SubscribeStep1DirtyTracking(StreamingPlatform platform, IReadOnlyList<SettingsSectionBlockDescriptor> blocks)
+    {
+        foreach (var block in blocks)
+        {
+            switch (block.Content)
+            {
+                case OAuthSettingsViewModel oauth:
+                    oauth.SettingChanged += (_, _) => MarkStep1PlatformDirty(platform);
+                    break;
+                case YouTubeSettingsSectionViewModel youtube:
+                    youtube.SettingChanged += (_, _) => MarkStep1PlatformDirty(platform);
+                    break;
+                case INotifyPropertyChanged notify:
+                    notify.PropertyChanged += (_, e) =>
+                    {
+                        if (!string.Equals(e.PropertyName, "HasErrors", StringComparison.Ordinal))
+                        {
+                            MarkStep1PlatformDirty(platform);
+                        }
+                    };
+                    break;
+            }
+        }
+    }
+
+    private void MarkStep1PlatformDirty(StreamingPlatform platform)
+    {
+        if (_suppressStep1DirtyTracking)
+        {
+            return;
+        }
+
+        if (_dirtyStep1Platforms.Add(platform) && SelectedPlatform == platform)
+        {
+            SyncPlatformStepTabs();
+        }
     }
 
     private bool HasVerifiedBotChannel()
@@ -868,12 +1216,34 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         }
     }
 
-    public Task<bool> TrySaveUnsavedChangesAsync() => Settings.TrySaveUnsavedChangesAsync();
+    private bool CanSave() => Settings.SaveCommand.CanExecute(null);
+
+    [RelayCommand(CanExecute = nameof(CanSave))]
+    private Task SaveAsync() => TrySaveUnsavedChangesAsync();
+
+    public async Task<bool> TrySaveUnsavedChangesAsync()
+    {
+        var saved = await Settings.TrySaveUnsavedChangesAsync();
+        if (!saved && HasStep1 && SelectedPlatformStep != MultistreamPlatformStep.Access && HasSelectedPlatformStep1ValidationErrors())
+        {
+            SelectedPlatformStep = MultistreamPlatformStep.Access;
+            Reveal(MultistreamSection.Parameters);
+        }
+
+        return saved;
+    }
+
+    private bool HasSelectedPlatformStep1ValidationErrors() =>
+        SelectedPlatform is { } platform
+        && Settings.LastValidationFailureContributor?.GetBlocks()
+            .Any(block => block.Platform == platform && block.Key != PlatformSettingsPages.ChannelCatalogKey) == true;
 
     [RelayCommand]
     public void DiscardUnsavedChanges()
     {
+        var currentStep = SelectedPlatformStep;
         Accounts?.DiscardUnsavedManualEdits();
         OnEnter();
+        SelectedPlatformStep = ResolveAvailableStep(currentStep);
     }
 }

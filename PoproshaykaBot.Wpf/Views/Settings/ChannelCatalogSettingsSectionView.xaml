@@ -148,6 +148,7 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <iconPacks:PackIconLucide Grid.Column="0"
                                                   Kind="{x:Static iconPacks:PackIconLucideKind.TriangleAlert}"
@@ -161,7 +162,19 @@
                                    Foreground="{DynamicResource State.WarningText}"
                                    FontSize="{DynamicResource Font.Size.S}"
                                    TextWrapping="Wrap"
-                                   VerticalAlignment="Center" />
+                                   VerticalAlignment="Center"
+                                   AutomationProperties.AutomationId="ChannelCatalogStepDependencyText" />
+                        <Button Grid.Column="2"
+                                Content="{Binding PrerequisiteStepActionLabel}"
+                                Style="{StaticResource Button.Secondary}"
+                                Command="{Binding OpenPrerequisiteStepCommand}"
+                                Visibility="{Binding CanOpenPrerequisiteStep, Converter={StaticResource BoolToVisibility}}"
+                                AutomationProperties.AutomationId="ChannelCatalogOpenPrerequisiteStep"
+                                MinHeight="28"
+                                Padding="10,3"
+                                FontSize="{DynamicResource Font.Size.S}"
+                                Margin="10,0,0,0"
+                                VerticalAlignment="Center" />
                     </Grid>
                 </Border>
 

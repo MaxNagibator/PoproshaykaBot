@@ -161,12 +161,27 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
     public bool CanSaveStep1 => SaveStep1Command is not null && _hasUnsavedStep1Changes?.Invoke() == true;
 
+    public ICommand? OpenStep1Command { get; private set; }
+
+    public string OpenStep1Label { get; private set; } = "Открыть «1. Доступ»";
+
+    public bool CanOpenStep1 => OpenStep1Command is not null;
+
     internal void SetStep1Save(ICommand? saveCommand, Func<bool>? hasUnsavedChanges)
     {
         SaveStep1Command = saveCommand;
         _hasUnsavedStep1Changes = hasUnsavedChanges;
         OnPropertyChanged(nameof(SaveStep1Command));
         OnPropertyChanged(nameof(CanSaveStep1));
+    }
+
+    internal void SetStep1Navigation(ICommand? openStep1Command, string? label = null)
+    {
+        OpenStep1Command = openStep1Command;
+        OpenStep1Label = string.IsNullOrWhiteSpace(label) ? "Открыть «1. Доступ»" : label;
+        OnPropertyChanged(nameof(OpenStep1Command));
+        OnPropertyChanged(nameof(OpenStep1Label));
+        OnPropertyChanged(nameof(CanOpenStep1));
     }
 
     internal void RefreshStep1SaveState()

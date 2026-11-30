@@ -88,6 +88,22 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     public bool HasStepDependencyNotice => !string.IsNullOrWhiteSpace(StepDependencyNotice);
 
+    public System.Windows.Input.ICommand? OpenPrerequisiteStepCommand { get; private set; }
+
+    public string PrerequisiteStepActionLabel { get; private set; } = string.Empty;
+
+    public bool CanOpenPrerequisiteStep =>
+        OpenPrerequisiteStepCommand is not null && !string.IsNullOrWhiteSpace(PrerequisiteStepActionLabel);
+
+    internal void SetPrerequisiteStep(string? actionLabel, System.Windows.Input.ICommand? command)
+    {
+        PrerequisiteStepActionLabel = actionLabel ?? string.Empty;
+        OpenPrerequisiteStepCommand = command;
+        OnPropertyChanged(nameof(PrerequisiteStepActionLabel));
+        OnPropertyChanged(nameof(OpenPrerequisiteStepCommand));
+        OnPropertyChanged(nameof(CanOpenPrerequisiteStep));
+    }
+
     public ChannelCatalogSettingsSectionViewModel(
         ChannelCatalogStore catalogStore,
         IEnumerable<IPlatformChannelAdapter>? adapters = null,

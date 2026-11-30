@@ -50,7 +50,7 @@ internal static class PlatformStep1Readiness
 
         if (missing.Count > 0)
         {
-            return new(false, null, $"Заполните и сохраните Шаг 1 («Доступ площадки») выше: не хватает {string.Join(", ", missing)}.");
+            return new(false, null, $"Заполните и сохраните вкладку «1. Доступ»: не хватает {string.Join(", ", missing)}.");
         }
 
         var saved = settingsManager.Current.Twitch;
@@ -58,7 +58,7 @@ internal static class PlatformStep1Readiness
             || draft.ClientSecret.Trim() != saved.ClientSecret
             || draft.RedirectUri.Trim() != saved.RedirectUri)
         {
-            return new(false, null, "Сначала заполните и сохраните Шаг 1 («Доступ площадки») выше: есть несохранённые изменения реквизитов.");
+            return new(false, null, "Сначала заполните и сохраните вкладку «1. Доступ»: есть несохранённые изменения реквизитов.");
         }
 
         return new(true, "Ключи приложения и Redirect URI настроены", null);
@@ -92,7 +92,7 @@ internal static class PlatformStep1Readiness
 
         if (missing.Count > 0)
         {
-            return new(false, null, $"Сначала заполните и сохраните Шаг 1 («Доступ площадки») выше: нужно {string.Join(", ", missing)}.");
+            return new(false, null, $"Сначала заполните и сохраните вкладку «1. Доступ»: нужно {string.Join(", ", missing)}.");
         }
 
         var saved = settingsStore.Load();
@@ -102,7 +102,7 @@ internal static class PlatformStep1Readiness
             || draft.ClientId.Trim() != saved.ClientId
             || draft.ClientSecret.Trim() != savedSecret)
         {
-            return new(false, null, "Сначала заполните и сохраните Шаг 1 («Доступ площадки») выше: есть несохранённые изменения параметров.");
+            return new(false, null, "Сначала заполните и сохраните вкладку «1. Доступ»: есть несохранённые изменения параметров.");
         }
 
         return new(true, "YouTube включён, ключи Google-проекта сохранены", null);

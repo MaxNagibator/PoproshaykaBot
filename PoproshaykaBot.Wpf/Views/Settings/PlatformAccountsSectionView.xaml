@@ -150,18 +150,30 @@
                                    Foreground="{DynamicResource State.WarningText}"
                                    FontSize="{DynamicResource Font.Size.S}"
                                    TextWrapping="Wrap"
-                                   VerticalAlignment="Center" />
-                        <Button Grid.Column="2"
-                                Content="Сохранить"
-                                Style="{StaticResource Button.Primary}"
-                                Command="{Binding SaveStep1Command}"
-                                Visibility="{Binding CanSaveStep1, Converter={StaticResource BoolToVisibility}}"
-                                AutomationProperties.AutomationId="PlatformAccountsSaveStep1"
-                                MinHeight="28"
-                                Padding="10,3"
-                                FontSize="{DynamicResource Font.Size.S}"
-                                Margin="10,0,0,0"
-                                VerticalAlignment="Center" />
+                                   VerticalAlignment="Center"
+                                   AutomationProperties.AutomationId="PlatformAccountsStep1DependencyText" />
+                        <WrapPanel Grid.Column="2"
+                                   Orientation="Horizontal"
+                                   VerticalAlignment="Center"
+                                   Margin="10,0,0,0">
+                            <Button Content="{Binding OpenStep1Label}"
+                                    Style="{StaticResource Button.Secondary}"
+                                    Command="{Binding OpenStep1Command}"
+                                    Visibility="{Binding CanOpenStep1, Converter={StaticResource BoolToVisibility}}"
+                                    AutomationProperties.AutomationId="PlatformAccountsOpenStep1"
+                                    MinHeight="28"
+                                    Padding="10,3"
+                                    FontSize="{DynamicResource Font.Size.S}" />
+                            <Button Content="Сохранить"
+                                    Style="{StaticResource Button.Primary}"
+                                    Command="{Binding SaveStep1Command}"
+                                    Visibility="{Binding CanSaveStep1, Converter={StaticResource BoolToVisibility}}"
+                                    AutomationProperties.AutomationId="PlatformAccountsSaveStep1"
+                                    MinHeight="28"
+                                    Padding="10,3"
+                                    FontSize="{DynamicResource Font.Size.S}"
+                                    Margin="8,0,0,0" />
+                        </WrapPanel>
                     </Grid>
                 </Border>
 

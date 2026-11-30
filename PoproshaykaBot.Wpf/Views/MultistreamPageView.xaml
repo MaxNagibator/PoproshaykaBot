@@ -168,7 +168,7 @@
                 <Button DockPanel.Dock="Right"
                         Content="Сохранить"
                         Style="{StaticResource Button.Primary}"
-                        Command="{Binding Settings.SaveCommand}"
+                        Command="{Binding SaveCommand}"
                         MinWidth="104" />
                 <Button DockPanel.Dock="Right"
                         Content="Отменить изменения"
@@ -760,255 +760,129 @@
                                 </ContentControl.ContentTemplate>
                             </ContentControl>
 
-                            <!-- Шаг 1. Доступ площадки -->
-                            <StackPanel Visibility="{Binding HasStep1, Converter={StaticResource BoolToVisibility}}">
-                                <Border Background="{DynamicResource State.SuccessSoft}"
-                                        BorderBrush="{DynamicResource State.Success}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource Radius.L}"
-                                        Padding="14,10"
-                                        Margin="0,0,0,12"
-                                        AutomationProperties.AutomationId="MultistreamStep1Summary"
-                                        Visibility="{Binding IsStep1CollapsedSummaryVisible, Converter={StaticResource BoolToVisibility}}">
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right"
-                                                Content="Изменить"
-                                                Style="{StaticResource Button.Secondary}"
-                                                Command="{Binding ToggleStep1Command}"
-                                                AutomationProperties.AutomationId="MultistreamStep1Edit"
-                                                MinHeight="28"
-                                                Padding="10,3"
-                                                FontSize="{DynamicResource Font.Size.S}"
-                                                Margin="12,0,0,0"
-                                                VerticalAlignment="Center" />
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ListBox x:Name="PlatformStepTabsList"
+                                     Style="{StaticResource ListBox.Segmented}"
+                                     HorizontalAlignment="Left"
+                                     Margin="0,0,0,14"
+                                     IsEnabled="{Binding CanSwitchPlatformStep}"
+                                     ItemsSource="{Binding PlatformStepTabs}"
+                                     SelectedValuePath="Step"
+                                     SelectedValue="{Binding SelectedPlatformStep, Mode=TwoWay}"
+                                     AutomationProperties.AutomationId="MultistreamPlatformStepTabs"
+                                     AutomationProperties.Name="Шаги настройки площадки">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem.Base}">
+                                        <Setter Property="AutomationProperties.AutomationId" Value="{Binding AutomationId}" />
+                                        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                                        <Setter Property="ToolTip" Value="{Binding Tooltip}" />
+                                        <Setter Property="Padding" Value="{DynamicResource Padding.Control.Compact}" />
+                                        <Setter Property="MinHeight" Value="{DynamicResource Control.Height.Compact}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Tooltip}" Value="">
+                                                <Setter Property="ToolTip" Value="{x:Null}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Tooltip}" Value="{x:Null}">
+                                                <Setter Property="ToolTip" Value="{x:Null}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type localVm:MultistreamPlatformStepOption}">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                             <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.CircleCheck}"
-                                                                      Width="16"
-                                                                      Height="16"
+                                                                      Width="14"
+                                                                      Height="14"
                                                                       Foreground="{DynamicResource State.SuccessText}"
                                                                       VerticalAlignment="Center"
-                                                                      Margin="0,0,8,0" />
-                                            <TextBlock Text="Шаг 1. Доступ площадки"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                                                      Margin="0,0,6,0"
+                                                                      Visibility="{Binding IsComplete, Converter={StaticResource BoolToVisibility}}" />
+                                            <TextBlock Text="{Binding Title}"
                                                        VerticalAlignment="Center"
-                                                       Margin="0,0,6,0" />
-                                            <TextBlock Text="·"
-                                                       Foreground="{DynamicResource Fg.Muted}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding Step1SummaryText}"
-                                                       Foreground="{DynamicResource State.SuccessText}"
-                                                       FontSize="{DynamicResource Font.Size.S}"
-                                                       TextWrapping="Wrap"
-                                                       VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </DockPanel>
-                                </Border>
-
-                                <StackPanel Visibility="{Binding IsStep1BodyVisible, Converter={StaticResource BoolToVisibility}}"
-                                            AutomationProperties.AutomationId="MultistreamStep1Expanded">
-                                    <DockPanel Margin="0,2,0,8">
-                                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
-                                            <Button Content="Сохранить"
-                                                    Style="{StaticResource Button.Primary}"
-                                                    Command="{Binding Settings.SaveCommand}"
-                                                    Visibility="{Binding Settings.HasChanges, Converter={StaticResource BoolToVisibility}}"
-                                                    AutomationProperties.AutomationId="MultistreamStep1Save"
-                                                    MinHeight="28"
-                                                    Padding="10,3"
-                                                    FontSize="{DynamicResource Font.Size.S}"
-                                                    Margin="0,0,8,0" />
-                                            <Button Content="Свернуть"
-                                                    Style="{StaticResource Button.Secondary}"
-                                                    Command="{Binding ToggleStep1Command}"
-                                                    Visibility="{Binding IsStep1Complete, Converter={StaticResource BoolToVisibility}}"
-                                                    AutomationProperties.AutomationId="MultistreamStep1Collapse"
-                                                    MinHeight="28"
-                                                    Padding="10,3"
-                                                    FontSize="{DynamicResource Font.Size.S}" />
-                                        </WrapPanel>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Border Style="{StaticResource Badge.Info}"
-                                                    Padding="7,1"
-                                                    Margin="0,0,8,0"
-                                                    VerticalAlignment="Center">
-                                                <TextBlock Text="1"
-                                                           FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                                       TextWrapping="NoWrap"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <Ellipse Width="7"
+                                                     Height="7"
+                                                     Fill="{DynamicResource State.Warning}"
+                                                     VerticalAlignment="Center"
+                                                     Margin="6,0,0,0"
+                                                     ToolTip="Есть несохранённые изменения"
+                                                     Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVisibility}}" />
+                                            <Border Style="{StaticResource Badge.Count}"
+                                                    Padding="5,0"
+                                                    Margin="6,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{Binding HasBadgeCount, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock Text="{Binding BadgeCount}"
                                                            FontSize="{DynamicResource Font.Size.Caption}" />
                                             </Border>
-                                            <TextBlock Text="Шаг 1. Доступ площадки"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontSize="{DynamicResource Font.Size.M}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                       VerticalAlignment="Center"
-                                                       AutomationProperties.HeadingLevel="Level3" />
                                         </StackPanel>
-                                    </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
 
-                                    <ItemsControl x:Name="PlatformSettingsHost"
-                                                  ItemsSource="{Binding PlatformSettings}"
-                                                  ItemTemplate="{StaticResource SettingsBlockTemplate}"
-                                                  Focusable="False" />
-                                </StackPanel>
+                            <StackPanel Visibility="{Binding IsAccessTabSelected, Converter={StaticResource BoolToVisibility}}"
+                                        AutomationProperties.AutomationId="MultistreamStep1Expanded">
+                                <ItemsControl x:Name="PlatformSettingsHost"
+                                              ItemsSource="{Binding PlatformSettings}"
+                                              ItemTemplate="{StaticResource SettingsBlockTemplate}"
+                                              Focusable="False" />
                             </StackPanel>
 
-                            <!-- Шаг 2. Аккаунты и проверка прав -->
-                            <StackPanel Visibility="{Binding HasStep2, Converter={StaticResource BoolToVisibility}}">
-                                <Border Background="{DynamicResource State.SuccessSoft}"
-                                        BorderBrush="{DynamicResource State.Success}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource Radius.L}"
-                                        Padding="14,10"
-                                        Margin="0,0,0,12"
-                                        AutomationProperties.AutomationId="MultistreamStep2Summary"
-                                        Visibility="{Binding IsStep2CollapsedSummaryVisible, Converter={StaticResource BoolToVisibility}}">
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right"
-                                                Content="Изменить"
-                                                Style="{StaticResource Button.Secondary}"
-                                                Command="{Binding ToggleStep2Command}"
-                                                AutomationProperties.AutomationId="MultistreamStep2Edit"
-                                                MinHeight="28"
-                                                Padding="10,3"
-                                                FontSize="{DynamicResource Font.Size.S}"
-                                                Margin="12,0,0,0"
-                                                VerticalAlignment="Center" />
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.CircleCheck}"
-                                                                      Width="16"
-                                                                      Height="16"
-                                                                      Foreground="{DynamicResource State.SuccessText}"
-                                                                      VerticalAlignment="Center"
-                                                                      Margin="0,0,8,0" />
-                                            <TextBlock Text="Шаг 2. Аккаунты и проверка прав"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,6,0" />
-                                            <TextBlock Text="·"
-                                                       Foreground="{DynamicResource Fg.Muted}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding Step2SummaryText}"
-                                                       Foreground="{DynamicResource State.SuccessText}"
-                                                       FontSize="{DynamicResource Font.Size.S}"
-                                                       TextWrapping="Wrap"
-                                                       VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </DockPanel>
-                                </Border>
-
-                                <StackPanel Visibility="{Binding IsStep2BodyVisible, Converter={StaticResource BoolToVisibility}}"
-                                            AutomationProperties.AutomationId="MultistreamStep2Expanded">
-                                    <DockPanel Margin="0,2,0,8">
-                                        <Button DockPanel.Dock="Right"
-                                                Content="Свернуть"
-                                                Style="{StaticResource Button.Secondary}"
-                                                Command="{Binding ToggleStep2Command}"
-                                                Visibility="{Binding IsStep2Complete, Converter={StaticResource BoolToVisibility}}"
-                                                AutomationProperties.AutomationId="MultistreamStep2Collapse"
-                                                MinHeight="28"
-                                                Padding="10,3"
-                                                FontSize="{DynamicResource Font.Size.S}"
-                                                Margin="12,0,0,0"
-                                                VerticalAlignment="Center" />
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Border Style="{StaticResource Badge.Info}"
-                                                    Padding="7,1"
-                                                    Margin="0,0,8,0"
-                                                    VerticalAlignment="Center">
-                                                <TextBlock Text="2"
-                                                           FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                           FontSize="{DynamicResource Font.Size.Caption}" />
-                                            </Border>
-                                            <TextBlock Text="Шаг 2. Аккаунты и проверка прав"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontSize="{DynamicResource Font.Size.M}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                       VerticalAlignment="Center"
-                                                       AutomationProperties.HeadingLevel="Level3" />
-                                        </StackPanel>
-                                    </DockPanel>
-
-                                    <ContentControl x:Name="PlatformAccountsHost"
-                                                    Content="{Binding Accounts}"
-                                                    Focusable="False" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <!-- Шаг 3. Каналы -->
-                            <StackPanel AutomationProperties.AutomationId="MultistreamStep3Section">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,8">
-                                    <Border Style="{StaticResource Badge.Info}"
-                                            Padding="7,1"
-                                            Margin="0,0,8,0"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="3"
-                                                   FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                   FontSize="{DynamicResource Font.Size.Caption}" />
-                                    </Border>
-                                    <TextBlock Text="Шаг 3. Каналы"
-                                               Foreground="{DynamicResource Fg.Primary}"
-                                               FontSize="{DynamicResource Font.Size.M}"
-                                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                               VerticalAlignment="Center"
-                                               AutomationProperties.HeadingLevel="Level3" />
-                                    <Border Style="{StaticResource Badge.Count}"
-                                            Padding="6,0"
-                                            Margin="8,0,0,0"
-                                            VerticalAlignment="Center"
-                                            Visibility="{Binding HasSelectedPlatformChannels, Converter={StaticResource BoolToVisibility}}">
-                                        <TextBlock Text="{Binding SelectedPlatformChannelCount}"
-                                                   FontSize="{DynamicResource Font.Size.Caption}" />
-                                    </Border>
-                                </StackPanel>
-
-                                <ContentControl x:Name="ChannelEditor"
-                                                Content="{Binding Catalog}"
+                            <StackPanel Visibility="{Binding IsAccountsTabSelected, Converter={StaticResource BoolToVisibility}}"
+                                        AutomationProperties.AutomationId="MultistreamStep2Expanded">
+                                <ContentControl x:Name="PlatformAccountsHost"
+                                                Content="{Binding Accounts}"
                                                 Focusable="False" />
                             </StackPanel>
 
-                            <Border Background="{DynamicResource State.SuccessSoft}"
-                                    BorderBrush="{DynamicResource State.Success}"
-                                    BorderThickness="1"
-                                    CornerRadius="{DynamicResource Radius.L}"
-                                    Padding="14,10"
-                                    Margin="0,12,0,0"
-                                    AutomationProperties.AutomationId="MultistreamReadyBanner"
-                                    Visibility="{Binding IsPlatformReadyBannerVisible, Converter={StaticResource BoolToVisibility}}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <iconPacks:PackIconLucide Grid.Column="0"
-                                                              Kind="{x:Static iconPacks:PackIconLucideKind.CircleCheck}"
-                                                              Width="16"
-                                                              Height="16"
-                                                              Foreground="{DynamicResource State.SuccessText}"
-                                                              VerticalAlignment="Center"
-                                                              Margin="0,0,8,0" />
-                                    <TextBlock Grid.Column="1"
-                                               Text="{Binding PlatformReadyBannerText}"
-                                               Foreground="{DynamicResource State.SuccessText}"
-                                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                               FontSize="{DynamicResource Font.Size.S}"
-                                               TextWrapping="Wrap"
-                                               VerticalAlignment="Center" />
-                                    <Button Grid.Column="2"
-                                            Content="Перейти на «Обзор»"
-                                            Style="{StaticResource Button.Primary}"
-                                            Command="{Binding OpenOverviewCommand}"
-                                            AutomationProperties.AutomationId="MultistreamGoToOverview"
-                                            MinHeight="28"
-                                            Padding="12,4"
-                                            FontSize="{DynamicResource Font.Size.S}"
-                                            Margin="12,0,0,0"
-                                            VerticalAlignment="Center" />
-                                </Grid>
-                            </Border>
+                            <StackPanel AutomationProperties.AutomationId="MultistreamStep3Section"
+                                        Visibility="{Binding IsChannelsTabSelected, Converter={StaticResource BoolToVisibility}}">
+                                <ContentControl x:Name="ChannelEditor"
+                                                Content="{Binding Catalog}"
+                                                Focusable="False" />
+
+                                <Border Background="{DynamicResource State.SuccessSoft}"
+                                        BorderBrush="{DynamicResource State.Success}"
+                                        BorderThickness="1"
+                                        CornerRadius="{DynamicResource Radius.L}"
+                                        Padding="14,10"
+                                        Margin="0,0,0,0"
+                                        AutomationProperties.AutomationId="MultistreamReadyBanner"
+                                        Visibility="{Binding IsPlatformReadyBannerVisible, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <iconPacks:PackIconLucide Grid.Column="0"
+                                                                  Kind="{x:Static iconPacks:PackIconLucideKind.CircleCheck}"
+                                                                  Width="16"
+                                                                  Height="16"
+                                                                  Foreground="{DynamicResource State.SuccessText}"
+                                                                  VerticalAlignment="Center"
+                                                                  Margin="0,0,8,0" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding PlatformReadyBannerText}"
+                                                   Foreground="{DynamicResource State.SuccessText}"
+                                                   FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                                   FontSize="{DynamicResource Font.Size.S}"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center" />
+                                        <Button Grid.Column="2"
+                                                Content="Перейти на «Обзор»"
+                                                Style="{StaticResource Button.Primary}"
+                                                Command="{Binding OpenOverviewCommand}"
+                                                AutomationProperties.AutomationId="MultistreamGoToOverview"
+                                                MinHeight="28"
+                                                Padding="12,4"
+                                                FontSize="{DynamicResource Font.Size.S}"
+                                                Margin="12,0,0,0"
+                                                VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
 
                         <GroupBox x:Name="AutomationSection"

@@ -80,7 +80,7 @@ public sealed class YouTubeAccountLogin(
         var secret = accountsStore.LoadClientSecret();
         if (string.IsNullOrWhiteSpace(settings.ClientId) || string.IsNullOrWhiteSpace(secret))
         {
-            return new("Сначала заполните и сохраните Шаг 1 («Доступ площадки») выше.", StatusSeverity.Warning, []);
+            return new("Сначала заполните и сохраните вкладку «1. Доступ».", StatusSeverity.Warning, []);
         }
 
         var roles = request.Roles.Count > 0 ? request.Roles : [PlatformAuthRole.Bot];

@@ -104,6 +104,8 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
 
     internal IReadOnlyList<SettingsSectionPresentation> PlatformPresentations { get; }
 
+    internal ISettingsSectionContributor? LastValidationFailureContributor { get; private set; }
+
     public bool HasChanges => Dirty || _contributors.Any(c => c.HasExternalChanges);
 
     public bool HasDraft => HasChanges
@@ -309,10 +311,12 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
 
     private async Task SaveDraftAsync()
     {
+        LastValidationFailureContributor = null;
         foreach (var contributor in _contributors)
         {
             if (contributor.ValidateBeforeSave() is { } validationError)
             {
+                LastValidationFailureContributor = contributor;
                 _dialogService.Warning("Настройки", validationError);
                 return;
             }

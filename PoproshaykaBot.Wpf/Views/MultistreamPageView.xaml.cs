@@ -35,6 +35,7 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
     public MultistreamPageView()
     {
         InitializeComponent();
+        PlatformStepTabsList.SelectionChanged += (_, _) => DetailScroll.ScrollToTop();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         SizeChanged += (_, _) => UpdateResponsiveLayout();
@@ -140,6 +141,7 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
         if (_page is not null)
         {
             _page.SectionRequested -= OnSectionRequested;
+            _page.PlatformStepChanged -= OnPlatformStepChanged;
             _page.Status.SetPageOnScreen(false);
         }
 
@@ -147,8 +149,24 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
         if (_page is not null)
         {
             _page.SectionRequested += OnSectionRequested;
+            _page.PlatformStepChanged += OnPlatformStepChanged;
             _page.Status.SetPageOnScreen(IsVisible);
             RevealSection(_page);
+        }
+    }
+
+    private void OnPlatformStepChanged(object? sender, EventArgs e)
+    {
+        DetailScroll.ScrollToTop();
+        if (sender is MultistreamPageViewModel page)
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (ReferenceEquals(_page, page) && IsVisible)
+                {
+                    DetailScroll.ScrollToTop();
+                }
+            });
         }
     }
 
@@ -184,32 +202,12 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
         }
 
         DetailScroll.UpdateLayout();
-        if (section is MultistreamSection.Automation or MultistreamSection.Parameters)
-        {
-            var topTarget = section switch
-            {
-                MultistreamSection.Automation => FindControl(AutomationSection, control => control.IsTabStop),
-                _ => FindControl(PlatformSettingsHost, control =>
-                        AutomationProperties.GetAutomationId(control) == "MultistreamEnableYouTube")
-                    ?? FindControl(PlatformSettingsHost, control => control.IsTabStop),
-            };
-
-            _revealingSection = true;
-            try
-            {
-                DetailScroll.ScrollToTop();
-                topTarget?.Focus();
-            }
-            finally
-            {
-                _revealingSection = false;
-            }
-
-            return;
-        }
-
         var target = section switch
         {
+            MultistreamSection.Automation => FindControl(AutomationSection, control => control.IsTabStop),
+            MultistreamSection.Parameters => FindControl(PlatformSettingsHost, control =>
+                    AutomationProperties.GetAutomationId(control) == "MultistreamEnableYouTube")
+                ?? FindControl(PlatformSettingsHost, control => control.IsTabStop),
             MultistreamSection.Platforms => FindPlatformTarget(page.SelectedCard),
             MultistreamSection.Accounts => FindControl(PlatformAccountsHost, control => control.IsTabStop),
             MultistreamSection.BotAuthorization => FindControl(ChannelEditor, control =>
@@ -217,24 +215,12 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
                 ?? FindChannelTarget(),
             _ => FindChannelTarget(),
         };
-        if (target is null)
-        {
-            return;
-        }
 
         _revealingSection = true;
         try
         {
-            target.Focus();
-            if (target.IsDescendantOf(DetailScroll))
-            {
-                var bounds = target.TransformToAncestor(DetailScroll).TransformBounds(new(target.RenderSize));
-                if (bounds.Top < 0 || bounds.Bottom > DetailScroll.ViewportHeight)
-                {
-                    var top = bounds.Top + DetailScroll.VerticalOffset;
-                    DetailScroll.ScrollToVerticalOffset(Math.Max(0, top - 12));
-                }
-            }
+            DetailScroll.ScrollToTop();
+            target?.Focus();
         }
         finally
         {
