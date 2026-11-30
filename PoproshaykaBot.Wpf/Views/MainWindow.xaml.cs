@@ -1,4 +1,5 @@
-﻿using PoproshaykaBot.Core.Settings.Stores;
+﻿using KeepShell.Bootstrap;
+using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
@@ -37,6 +38,8 @@ public partial class MainWindow : Window
 
         Loaded += OnMainWindowLoaded;
         Unloaded += OnMainWindowUnloaded;
+        SizeChanged += OnMainWindowSizeChanged;
+        FontScaleManager.Changed += OnFontScaleChanged;
         Closing += OnClosing;
         PreviewKeyDown += OnPreviewKeyDown;
 
@@ -126,12 +129,44 @@ public partial class MainWindow : Window
 
     private void OnMainWindowLoaded(object sender, RoutedEventArgs e)
     {
+        UpdateAutoNavCollapse();
         ApplyNavigationAutomationIds();
     }
 
     private void OnMainWindowUnloaded(object sender, RoutedEventArgs e)
     {
+        FontScaleManager.Changed -= OnFontScaleChanged;
         DetachNavigationAutomationIds();
+    }
+
+    private void OnMainWindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged)
+        {
+            UpdateAutoNavCollapse(e.NewSize.Width);
+        }
+    }
+
+    private void OnFontScaleChanged(object? sender, double scale)
+    {
+        if (IsLoaded && WindowState != WindowState.Minimized && ActualWidth > 0)
+        {
+            _viewModel.UpdateAutoNavCollapse(ActualWidth, scale);
+        }
+    }
+
+    private void UpdateAutoNavCollapse(double? width = null)
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            return;
+        }
+
+        var targetWidth = width ?? ActualWidth;
+        if (targetWidth > 0)
+        {
+            _viewModel.UpdateAutoNavCollapse(targetWidth, FontScaleManager.Current);
+        }
     }
 
     private void OnNavigationContainersStatusChanged(object? sender, EventArgs e)

@@ -253,6 +253,76 @@ public sealed class TransferPointsDialogTests
         }
     }
 
+    [Test]
+    public async Task Users_page_unattributed_banner_shows_only_when_needed_and_prefills_transfer_source()
+    {
+        var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "banner-settings.json"));
+        var catalog = new ChannelCatalogStore(null, Path.Combine(_root, "banner-channels.json"));
+        catalog.Save(new ChannelsSettings
+        {
+            Channels =
+            [
+                new() { Platform = TwitchMain.Platform, ChannelId = TwitchMain.ChannelId, DisplayName = "Основной Twitch" },
+            ],
+        });
+
+        var repo = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var transferService = new PointsTransferService(repo, bus);
+        var dialogs = new StubDialogService
+        {
+            ConfirmWarningResult = true,
+            OnShowAsync = async vm =>
+            {
+                if (vm is TransferPointsDialogViewModel transferVm)
+                {
+                    Assert.That(transferVm.SelectedSource?.Source, Is.EqualTo(PointsTransferSource.ForUnattributed(StreamingPlatform.Twitch)));
+                    transferVm.SelectedTarget = transferVm.TargetOptions.Single(t => t.Channel == TwitchMain);
+                    await transferVm.ExecuteTransferCommand.ExecuteAsync(null);
+                    transferVm.CloseCommand.Execute(null);
+                    return true;
+                }
+
+                return false;
+            },
+        };
+
+        using var page = new UserStatisticsPageViewModel(
+            repo,
+            null!,
+            new UserRankService(settingsManager),
+            new UserPointsManagementService(repo, settingsManager, bus, NullLogger<UserPointsManagementService>.Instance),
+            new FakeChannelProvider(),
+            settingsManager,
+            dialogs,
+            bus,
+            new MemorySettings(),
+            FakeAvatarCache.CreateProvider(),
+            channelCatalog: catalog,
+            accountLinking: new AccountLinkingService(repo, bus),
+            pointsTransfer: transferService);
+
+        Assert.That(page.HasUnattributedPlatforms, Is.False);
+        Assert.That(page.UnattributedBannerText, Is.Empty);
+
+        repo.SeedPlatform(StreamingPlatform.Twitch,
+        [
+            new() { UserId = "legacy_banner", Name = "LegacyViewer", MessageCount = 2, BonusPoints = 5 },
+        ]);
+        page.RefreshCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.HasUnattributedPlatforms, Is.True);
+            Assert.That(page.UnattributedBannerText, Does.Contain("Twitch"));
+            Assert.That(page.SelectedSliceOption.Slice.Kind, Is.EqualTo(StatisticsSliceKind.AllChannels));
+        }
+
+        await page.TransferUnattributedPointsCommand.ExecuteAsync(null);
+
+        Assert.That(page.HasUnattributedPlatforms, Is.False);
+    }
+
     private sealed class FakeChannelProvider : IChannelProvider
     {
         public string? Channel => "tw_main";

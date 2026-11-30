@@ -67,6 +67,46 @@ public sealed class ShellViewModelTests
             "Ручной запуск подключения не включает окно защиты от случайной отмены.");
     }
 
+    [Test]
+    public void UpdateAutoNavCollapse_BelowThreshold_CollapsesTemporarilyWithoutOverwritingPreferences()
+    {
+        var time = new ManualTimeProvider();
+        using var harness = CreateHarness(time);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(harness.Shell.IsNavCollapsed, Is.False);
+            Assert.That(harness.Preferences.NavCollapsed, Is.False);
+        }
+
+        harness.Shell.UpdateAutoNavCollapse(960, 1.0);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(harness.Shell.IsNavCollapsed, Is.True);
+            Assert.That(harness.Preferences.NavCollapsed, Is.False);
+        }
+
+        harness.Shell.UpdateAutoNavCollapse(1280, 1.0);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(harness.Shell.IsNavCollapsed, Is.False);
+            Assert.That(harness.Preferences.NavCollapsed, Is.False);
+        }
+
+        harness.Shell.UpdateAutoNavCollapse(1280, 1.5);
+        Assert.That(harness.Shell.IsNavCollapsed, Is.True, "Порог автосворачивания должен масштабироваться по FontScale.");
+        Assert.That(harness.Preferences.NavCollapsed, Is.False);
+
+        harness.Shell.IsNavCollapsed = false;
+        harness.Shell.IsNavCollapsed = true;
+        Assert.That(harness.Preferences.NavCollapsed, Is.True);
+
+        harness.Shell.UpdateAutoNavCollapse(1280, 1.0);
+        Assert.That(harness.Shell.IsNavCollapsed, Is.True, "При расширении окна должно сохраняться ручное сворачивание пользователя.");
+    }
+
     private static ShellTestHarness CreateHarness(ManualTimeProvider time)
     {
         var dir = Directory.CreateTempSubdirectory("poproshayka-shell-");
@@ -128,7 +168,7 @@ public sealed class ShellViewModelTests
             windows,
             timeProvider: time);
 
-        return new(dir, bus, connection, overview, historyPage, update, onboarding, shell);
+        return new(dir, bus, connection, overview, historyPage, update, onboarding, preferences, shell);
     }
 
     private sealed class ShellTestHarness(
@@ -139,11 +179,14 @@ public sealed class ShellViewModelTests
         StreamHistoryPageViewModel historyPage,
         UpdateBannerViewModel update,
         OnboardingBannerViewModel onboarding,
+        ShellPreferences preferences,
         ShellViewModel shell) : IDisposable
     {
         public InMemoryEventBus Bus { get; } = bus;
 
         public StubBotConnectionController Connection { get; } = connection;
+
+        public ShellPreferences Preferences { get; } = preferences;
 
         public ShellViewModel Shell { get; } = shell;
 

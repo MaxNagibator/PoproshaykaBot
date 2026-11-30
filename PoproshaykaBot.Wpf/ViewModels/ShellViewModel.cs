@@ -69,6 +69,8 @@ public sealed class McpConnectNotificationGate : IMcpConnectNotificationGate
 
 public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
 {
+    public const double AutoCollapseNavWidthThreshold = 1050;
+
     internal static readonly TimeSpan AutoConnectCancelGraceWindow = TimeSpan.FromSeconds(1);
 
     private readonly IBotConnectionController _connectionManager;
@@ -106,6 +108,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     private int _userRequestVersion;
     private long? _autoConnectStartedAt;
     private bool _userInitiatedConnect;
+    private bool _isAutoNavCollapsed;
+    private bool _applyingAutoNavCollapse;
     private bool _disposed;
 
     [ObservableProperty]
@@ -643,8 +647,50 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             ? _commandsSection : FindByKey(key);
     }
 
+    public void UpdateAutoNavCollapse(double windowWidth, double fontScale = 1.0)
+    {
+        if (double.IsNaN(windowWidth) || double.IsInfinity(windowWidth) || windowWidth <= 0)
+        {
+            return;
+        }
+
+        var effectiveScale = double.IsFinite(fontScale) && fontScale > 0 ? fontScale : 1.0;
+        var shouldCollapse = windowWidth < AutoCollapseNavWidthThreshold * effectiveScale;
+
+        if (shouldCollapse == _isAutoNavCollapsed)
+        {
+            return;
+        }
+
+        _isAutoNavCollapsed = shouldCollapse;
+        SetNavCollapsedFromAuto(shouldCollapse || _preferences.NavCollapsed);
+    }
+
+    private void SetNavCollapsedFromAuto(bool collapsed)
+    {
+        if (IsNavCollapsed == collapsed)
+        {
+            return;
+        }
+
+        _applyingAutoNavCollapse = true;
+        try
+        {
+            IsNavCollapsed = collapsed;
+        }
+        finally
+        {
+            _applyingAutoNavCollapse = false;
+        }
+    }
+
     protected override void OnNavCollapsedChanged(bool value)
     {
+        if (_applyingAutoNavCollapse)
+        {
+            return;
+        }
+
         _preferences.NavCollapsed = value;
     }
 

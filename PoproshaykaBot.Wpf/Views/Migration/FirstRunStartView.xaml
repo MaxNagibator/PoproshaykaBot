@@ -74,14 +74,46 @@
                                    TextWrapping="Wrap" />
                     </Border>
 
-                    <Button x:Name="PickOtherFolderChoiceButton"
-                            Content="Выбрать другую папку"
-                            Style="{StaticResource Button.Secondary}"
-                            Command="{Binding PickFolderCommand}"
-                            AutomationProperties.AutomationId="PickOtherFolderChoiceButton"
-                            AutomationProperties.Name="Выбрать другую папку"
-                            HorizontalAlignment="Left"
-                            Margin="0,0,0,12" />
+                    <ContentControl Content="{Binding}"
+                                    Focusable="False"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,0,0,12">
+                        <ContentControl.ContentTemplate>
+                            <DataTemplate DataType="{x:Type vm:FirstRunStartViewModel}">
+                                <DataTemplate.Resources>
+                                    <Style x:Key="PickOtherFolderSecondaryStyle"
+                                           TargetType="Button"
+                                           BasedOn="{StaticResource Button.Secondary}">
+                                        <Setter Property="BorderBrush" Value="{DynamicResource Accent.Primary}" />
+                                        <Setter Property="BorderThickness" Value="1" />
+                                    </Style>
+                                </DataTemplate.Resources>
+                                <Button x:Name="PickOtherFolderChoiceButton"
+                                        Style="{StaticResource PickOtherFolderSecondaryStyle}"
+                                        Command="{Binding PickFolderCommand}"
+                                        AutomationProperties.AutomationId="PickOtherFolderChoiceButton"
+                                        AutomationProperties.Name="Выбрать другую папку"
+                                        HorizontalAlignment="Left">
+                                    <StackPanel Orientation="Horizontal">
+                                        <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.FolderOpen}"
+                                                                  Width="14"
+                                                                  Height="14"
+                                                                  Margin="0,0,6,0"
+                                                                  VerticalAlignment="Center" />
+                                        <TextBlock Text="Выбрать другую папку"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding HasDetectedSource}" Value="False">
+                                        <Setter TargetName="PickOtherFolderChoiceButton"
+                                                Property="Style"
+                                                Value="{StaticResource Button.Primary}" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ContentControl.ContentTemplate>
+                    </ContentControl>
 
                     <Border Background="{DynamicResource Bg.Surface}"
                             BorderBrush="{DynamicResource Border.Default}"

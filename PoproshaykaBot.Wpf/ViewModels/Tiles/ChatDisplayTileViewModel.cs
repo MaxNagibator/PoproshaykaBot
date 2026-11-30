@@ -191,16 +191,16 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         _zoomFactor = _store.LoadZoom();
 
         _reloadAction = new(PackIconLucideKind.RefreshCw, ReloadCommand, "Перезагрузить страницу чата");
-        _resetZoomAction = new(PackIconLucideKind.Scaling, ResetZoomCommand, "Сбросить масштаб к значению по умолчанию");
-        _resetSessionAction = new(PackIconLucideKind.Trash2, ResetSessionCommand, "Очистить куки и кэш сеанса просмотра");
-        _blockersAction = new(PackIconLucideKind.Ban, EditBlockersCommand, "Блокировка баннеров: скрыть лишние элементы чата");
-        _openInBrowserAction = new(PackIconLucideKind.ExternalLink, OpenInBrowserCommand, "Открыть текущую страницу в системном браузере");
+        _resetZoomAction = new(PackIconLucideKind.Scaling, ResetZoomCommand, "Сбросить масштаб");
+        _resetSessionAction = new(PackIconLucideKind.Trash2, ResetSessionCommand, "Очистить куки");
+        _blockersAction = new(PackIconLucideKind.Ban, EditBlockersCommand, "Блокировка баннеров");
+        _openInBrowserAction = new(PackIconLucideKind.ExternalLink, OpenInBrowserCommand, "Открыть в браузере");
 
         HeaderActions.Add(_reloadAction);
-        HeaderActions.Add(_resetZoomAction);
-        HeaderActions.Add(_openInBrowserAction);
-        HeaderActions.Add(_resetSessionAction);
-        HeaderActions.Add(_blockersAction);
+        OverflowActions.Add(_resetZoomAction);
+        OverflowActions.Add(_openInBrowserAction);
+        OverflowActions.Add(_resetSessionAction);
+        OverflowActions.Add(_blockersAction);
         RefreshChat();
 
         if (_youtubeSettingsStore is not null)
@@ -233,6 +233,8 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     public ILogger Logger { get; }
 
     public IReadOnlyList<ChatDisplayMode> Modes { get; }
+
+    public System.Collections.ObjectModel.ObservableCollection<ToolbarItemViewModel> OverflowActions { get; } = [];
 
     public ChatDisplayPaneViewModel PrimaryChat { get; }
 

@@ -135,6 +135,33 @@
             </Button>
         </DataTemplate>
 
+        <DataTemplate x:Key="ChatTileOverflowMenuTemplate"
+                      DataType="{x:Type tiles:ChatDisplayTileViewModel}">
+            <Button Click="OnChatPlatformMenuClick"
+                    Style="{StaticResource Button.Icon}"
+                    ToolTip="Дополнительные действия"
+                    AutomationProperties.Name="Дополнительные действия чата"
+                    AutomationProperties.AutomationId="ChatTileOverflowMenuButton"
+                    Margin="0,0,4,0">
+                <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.EllipsisVertical}"
+                                          Width="14"
+                                          Height="14" />
+                <Button.ContextMenu>
+                    <ContextMenu Placement="Bottom"
+                                 ItemsSource="{Binding PlacementTarget.DataContext.OverflowActions, RelativeSource={RelativeSource Self}}">
+                        <ContextMenu.ItemContainerStyle>
+                            <Style TargetType="MenuItem">
+                                <Setter Property="Header" Value="{Binding ToolTip}" />
+                                <Setter Property="Command" Value="{Binding Command}" />
+                                <Setter Property="IsEnabled" Value="{Binding IsEnabled}" />
+                                <Setter Property="Visibility" Value="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}" />
+                            </Style>
+                        </ContextMenu.ItemContainerStyle>
+                    </ContextMenu>
+                </Button.ContextMenu>
+            </Button>
+        </DataTemplate>
+
         <DataTemplate x:Key="DashboardTileChrome"
                       DataType="{x:Type tiles:DashboardTileViewModel}">
             <Border x:Name="TileRoot"
@@ -161,6 +188,16 @@
                                 Value="Center" />
                         <Setter Property="VerticalContentAlignment"
                                 Value="Center" />
+                        <Setter Property="Foreground"
+                                Value="{DynamicResource Fg.Secondary}" />
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+                            </Trigger>
+                        </Style.Triggers>
                     </Style>
                 </Border.Resources>
 
@@ -206,12 +243,14 @@
                                           Style="{StaticResource Toolbar.ItemsControl}"
                                           ItemsSource="{Binding HeaderActions}"
                                           VerticalAlignment="Center"
-                                          Margin="0,0,4,0"
-                                          Opacity="0.55" />
+                                          Margin="0,0,4,0" />
+
+                            <ContentControl x:Name="ChatTileOverflowMenu"
+                                            VerticalAlignment="Center"
+                                            Focusable="False" />
 
                             <Button x:Name="TileCollapse"
                                     Style="{StaticResource Button.Icon}"
-                                    Opacity="0.55"
                                     Command="{Binding ToggleCollapseCommand}"
                                     AutomationProperties.Name="Свернуть или развернуть плитку">
                                 <iconPacks:PackIconLucide Width="14"
@@ -357,7 +396,6 @@
                         <Button x:Name="TileStripExpand"
                                 DockPanel.Dock="Top"
                                 Style="{StaticResource Button.Icon}"
-                                Opacity="0.55"
                                 Command="{Binding ToggleCollapseCommand}"
                                 ToolTip="Развернуть плитку"
                                 AutomationProperties.Name="Развернуть плитку"
@@ -398,7 +436,7 @@
                                        HorizontalAlignment="Center" />
                         </Border>
 
-                        <TextBlock Text="{Binding Title}"
+                        <TextBlock Text="{Binding CompactTitle}"
                                    ToolTip="{Binding Title}"
                                    AutomationProperties.HelpText="{Binding HeaderStatus.Description}"
                                    FontFamily="{DynamicResource Font.Sans}"
@@ -475,6 +513,8 @@
                     <Setter TargetName="ChatTileQuickControls" Property="ContentTemplate" Value="{StaticResource ChatTileQuickControlsTemplate}" />
                     <Setter TargetName="ChatTileZoomControl" Property="Content" Value="{Binding}" />
                     <Setter TargetName="ChatTileZoomControl" Property="ContentTemplate" Value="{StaticResource ChatTileZoomControlTemplate}" />
+                    <Setter TargetName="ChatTileOverflowMenu" Property="Content" Value="{Binding}" />
+                    <Setter TargetName="ChatTileOverflowMenu" Property="ContentTemplate" Value="{StaticResource ChatTileOverflowMenuTemplate}" />
                     <Setter TargetName="TileIcon" Property="Visibility" Value="Collapsed" />
                 </DataTrigger>
 
@@ -522,6 +562,7 @@
                     <Setter TargetName="TilePlatformSelector" Property="IsEnabled" Value="False" />
                     <Setter TargetName="ChatTileQuickControls" Property="IsEnabled" Value="False" />
                     <Setter TargetName="ChatTileZoomControl" Property="IsEnabled" Value="False" />
+                    <Setter TargetName="ChatTileOverflowMenu" Property="IsEnabled" Value="False" />
                     <Setter TargetName="TileEditCollapse"
                             Property="Visibility"
                             Value="Visible" />
@@ -532,34 +573,6 @@
                             Property="Visibility"
                             Value="Hidden" />
                 </DataTrigger>
-
-                <Trigger SourceName="TileRoot"
-                         Property="IsMouseOver"
-                         Value="True">
-                    <Setter TargetName="TileToolbar"
-                            Property="Opacity"
-                            Value="1" />
-                    <Setter TargetName="TileCollapse"
-                            Property="Opacity"
-                            Value="1" />
-                    <Setter TargetName="TileStripExpand"
-                            Property="Opacity"
-                            Value="1" />
-                </Trigger>
-
-                <Trigger SourceName="TileRoot"
-                         Property="IsKeyboardFocusWithin"
-                         Value="True">
-                    <Setter TargetName="TileToolbar"
-                            Property="Opacity"
-                            Value="1" />
-                    <Setter TargetName="TileCollapse"
-                            Property="Opacity"
-                            Value="1" />
-                    <Setter TargetName="TileStripExpand"
-                            Property="Opacity"
-                            Value="1" />
-                </Trigger>
             </DataTemplate.Triggers>
         </DataTemplate>
     </UserControl.Resources>

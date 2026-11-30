@@ -52,6 +52,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private readonly ObservableCollection<UserStatisticsSliceOption> _sliceOptions = [];
     private readonly ObservableCollection<AdjustmentTargetOption> _adjustmentTargetOptions = [];
     private readonly List<IDisposable> _subscriptions = [];
+    private IReadOnlyList<StreamingPlatform> _unattributedPlatforms = [];
     private int _platformSliceCount;
     private int _allChannelsCount;
     private bool _isHydrated;
@@ -261,6 +262,22 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     public bool HasMultipleAdjustmentTargets => _adjustmentTargetOptions.Count > 1;
 
     public bool CanManageLinks => _accountLinking is not null && SelectedRow is not null;
+
+    public bool HasUnattributedPlatforms => _unattributedPlatforms.Count > 0;
+
+    public string UnattributedBannerText
+    {
+        get
+        {
+            if (_unattributedPlatforms.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var platforms = string.Join(", ", _unattributedPlatforms.Select(static p => PlatformVisuals.GetDisplayName(p)));
+            return $"Найдены старые данные без канала ({platforms}) – перенесите баллы на нужный канал.";
+        }
+    }
 
     public bool HasUsers => _rows.Count > 0;
 
@@ -875,6 +892,27 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             _ => null,
         };
 
+        await OpenTransferPointsDialogAsync(initialSource);
+    }
+
+    [RelayCommand]
+    private async Task TransferUnattributedPointsAsync()
+    {
+        if (_unattributedPlatforms.Count == 0)
+        {
+            return;
+        }
+
+        var preferredPlatform = SelectedSliceOption?.Slice.Kind == StatisticsSliceKind.UnattributedPlatform
+            && SelectedSliceOption.Slice.Platform is { } activePlatform
+            ? activePlatform
+            : _unattributedPlatforms[0];
+
+        await OpenTransferPointsDialogAsync(PointsTransferSource.ForUnattributed(preferredPlatform));
+    }
+
+    private async Task OpenTransferPointsDialogAsync(PointsTransferSource? initialSource)
+    {
         var filteredKeys = _rows
             .SelectMany(static r => r.Aggregate.Accounts.Select(static a => a.Key))
             .Distinct()
@@ -1173,7 +1211,12 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
                 StatisticsSlice.ForPlatform(platform)));
         }
 
-        foreach (var platform in _userStatistics.GetUnattributedPlatforms())
+        var unattributedPlatforms = _userStatistics.GetUnattributedPlatforms();
+        _unattributedPlatforms = unattributedPlatforms;
+        OnPropertyChanged(nameof(HasUnattributedPlatforms));
+        OnPropertyChanged(nameof(UnattributedBannerText));
+
+        foreach (var platform in unattributedPlatforms)
         {
             nextOptions.Add(new(
                 $"unattributed:{platform}",

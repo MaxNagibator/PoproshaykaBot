@@ -270,7 +270,6 @@
                                           Style="{StaticResource ComboBox.Form}"
                                           HorizontalAlignment="Left"
                                           VerticalAlignment="Center"
-                                          MaxWidth="220"
                                           MinHeight="22"
                                           Padding="5,2"
                                           Background="Transparent"

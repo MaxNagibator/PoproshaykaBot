@@ -79,6 +79,8 @@ public sealed partial class BroadcastProfilesTileViewModel : DashboardTileViewMo
 
     public override PackIconLucideKind Icon => PackIconLucideKind.ListChecks;
 
+    public override string CompactTitle => "Профили";
+
     public override bool GrowsWithSpace => HasProfiles;
 
     public BroadcastProfilesTileViewModel(
