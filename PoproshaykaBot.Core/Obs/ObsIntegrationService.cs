@@ -178,6 +178,47 @@ public sealed class ObsIntegrationService(
         }
     }
 
+    public async Task<IReadOnlyList<string>> ListSecondaryOutputNamesAsync(
+        ObsIntegrationSettings settings,
+        bool connectIfNeeded,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        if (!settings.Enabled)
+        {
+            return [];
+        }
+
+        await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            using var cts = CreateTimeoutToken(cancellationToken);
+            var connection = await EnsureDashboardConnectionAsync(settings, connectIfNeeded, cts.Token)
+                .ConfigureAwait(false);
+
+            if (!connection.IsConnected)
+            {
+                return [];
+            }
+
+            var outputs = await TryGetSecondaryOutputsIsolatedAsync(cts.Token).ConfigureAwait(false);
+            return
+            [
+                .. outputs
+                    .Select(output => output.Name?.Trim() ?? string.Empty)
+                    .Where(name => name.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Order(StringComparer.OrdinalIgnoreCase),
+            ];
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
     public async Task<int> RefreshConfiguredChatSourcesAsync(
         ObsIntegrationSettings settings,
         CancellationToken cancellationToken)

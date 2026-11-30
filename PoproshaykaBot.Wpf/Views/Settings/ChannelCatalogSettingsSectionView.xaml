@@ -600,7 +600,7 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
-                                    <keepshell:SettingRowPanel Margin="0,0,0,4">
+                                    <keepshell:SettingRowPanel Margin="0,0,0,12">
                                         <TextBlock Text="Мониторинг"
                                                    Style="{StaticResource Form.Label}"
                                                    TextWrapping="Wrap"
@@ -609,6 +609,59 @@
                                                   Style="{StaticResource CheckBox.Default}"
                                                   IsChecked="{Binding MonitoringEnabled, Mode=TwoWay}"
                                                   IsEnabled="{Binding SupportsMonitoring}" />
+                                    </keepshell:SettingRowPanel>
+
+                                    <keepshell:SettingRowPanel Margin="0,0,0,4">
+                                        <TextBlock Text="Выход OBS"
+                                                   Style="{StaticResource Form.Label}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,0,12,0" />
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <ComboBox Grid.Column="0"
+                                                          IsEditable="True"
+                                                          MinWidth="220"
+                                                          ItemsSource="{Binding DataContext.AvailableObsOutputs, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                          Text="{Binding ObsOutputName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                          Style="{StaticResource ComboBox.Form}"
+                                                          AutomationProperties.Name="Выход OBS"
+                                                          ToolTip="При старте этого выхода OBS канал станет активным и подключится к чату" />
+                                                <Button Grid.Column="1"
+                                                        Style="{StaticResource Button.Ghost}"
+                                                        Command="{Binding ClearObsOutputCommand}"
+                                                        ToolTip="Отвязать выход OBS"
+                                                        AutomationProperties.Name="Отвязать выход OBS"
+                                                        Padding="8,4"
+                                                        Margin="4,0,0,0"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="{Binding HasObsOutput, Converter={StaticResource BoolToVisibility}}">
+                                                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.X}"
+                                                                              Width="14"
+                                                                              Height="14" />
+                                                </Button>
+                                                <Button Grid.Column="2"
+                                                        Style="{StaticResource Button.Ghost}"
+                                                        Command="{Binding DataContext.RefreshObsOutputsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        ToolTip="Обновить список выходов из OBS"
+                                                        AutomationProperties.Name="Обновить список выходов из OBS"
+                                                        Padding="8,4"
+                                                        Margin="4,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.RefreshCw}"
+                                                                              Width="14"
+                                                                              Height="14" />
+                                                </Button>
+                                            </Grid>
+                                            <TextBlock Text="Опционально: имя основного или дополнительного выхода OBS для автопереключения и подключения чата."
+                                                       Style="{StaticResource Form.Hint}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,4,0,0" />
+                                        </StackPanel>
                                     </keepshell:SettingRowPanel>
 
                                     <Border BorderThickness="0,1,0,0"

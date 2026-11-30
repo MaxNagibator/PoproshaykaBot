@@ -1,5 +1,8 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
+using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Settings.Stores;
+using PoproshaykaBot.Core.Streaming.Switching;
 
 namespace PoproshaykaBot.Core.Obs;
 
@@ -13,6 +16,14 @@ public static class ObsServiceCollectionExtensions
         services.AddSingleton<IAppLifetimeComponent, ObsIntegrationLifetimeAdapter>();
         services.AddSingleton<IAppLifetimeComponent, ObsSceneEventBridge>();
         services.AddSingleton<IAppLifetimeComponent, ObsStreamStartChatRefresher>();
+        services.AddSingleton<IAppLifetimeComponent>(sp => new ObsOutputChannelBinder(
+            sp.GetRequiredService<IObsWebSocketClient>(),
+            sp.GetRequiredService<ObsIntegrationStore>(),
+            sp.GetRequiredService<ChannelCatalogStore>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ObsOutputChannelBinder>>(),
+            sp.GetService<IChannelSwitchCoordinator>(),
+            sp.GetService<IBotConnectionController>(),
+            sp.GetService<IChatPlatformRegistry>()));
 
         return services;
     }

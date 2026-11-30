@@ -5,6 +5,7 @@ using KeepShell.Services.Platform;
 using KeepShell.ViewModels;
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Obs;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
@@ -41,6 +42,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private readonly IChatPlatformRegistry? _platformRegistry;
     private readonly IEventBus? _eventBus;
     private readonly IChannelSwitchCoordinator? _switchCoordinator;
+    private readonly ObsIntegrationService? _obsIntegration;
+    private readonly ObsIntegrationStore? _obsIntegrationStore;
     private readonly Dictionary<StreamingPlatform, IPlatformChannelAdapter> _adapters;
     private readonly Dictionary<StreamingPlatform, IPlatformAccountDirectory> _accountDirectories;
     private readonly Dictionary<StreamingPlatform, IPlatformAccountLogin> _accountLogins;
@@ -101,7 +104,9 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         IEventBus? eventBus = null,
         IEnumerable<IPlatformAccountDirectory>? accountDirectories = null,
         IEnumerable<IPlatformAccountLogin>? accountLogins = null,
-        IChannelSwitchCoordinator? switchCoordinator = null)
+        IChannelSwitchCoordinator? switchCoordinator = null,
+        ObsIntegrationService? obsIntegration = null,
+        ObsIntegrationStore? obsIntegrationStore = null)
     {
         ArgumentNullException.ThrowIfNull(catalogStore);
         _catalogStore = catalogStore;
@@ -112,6 +117,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         _platformRegistry = platformRegistry;
         _eventBus = eventBus;
         _switchCoordinator = switchCoordinator;
+        _obsIntegration = obsIntegration;
+        _obsIntegrationStore = obsIntegrationStore;
         _adapters = (adapters ?? []).ToDictionary(static a => a.Platform);
         _accountDirectories = PlatformAccountLoginDefaults.BuildDirectories(
             accountDirectories, twitchAccountsStore, youtubeAccountsStore);
@@ -184,6 +191,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         _accountLogins.GetValueOrDefault(platform)?.CanAuthorize == true;
 
     public ObservableCollection<ChannelCatalogItemViewModel> VisibleChannels { get; } = [];
+
+    public ObservableCollection<string> AvailableObsOutputs { get; } = [ObsOutputNames.PrimaryStreamDisplayName];
 
     public IReadOnlyList<PreselectedNextChannelOption> PreselectedNextOptions { get; private set; } = [];
 
@@ -308,11 +317,78 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
                     RemoveChannelAsync));
             }
 
+            RefreshAvailableObsOutputs([]);
+            if (_obsIntegration is { IsConnected: true })
+            {
+                _ = UiAsync.RunGuardedAsync(RefreshObsOutputsAsync, exception => _logger?.LogDebug(exception, "Не удалось обновить список выходов OBS"));
+            }
+
             RefreshPlatformView();
         }
         finally
         {
             _suppressUpdates = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task RefreshObsOutputsAsync()
+    {
+        if (_obsIntegration is null || _obsIntegrationStore is null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var outputs = await _obsIntegration
+                .ListSecondaryOutputNamesAsync(_obsIntegrationStore.Load(), connectIfNeeded: false, cts.Token)
+                .ConfigureAwait(true);
+            RefreshAvailableObsOutputs(outputs);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogDebug(exception, "Не удалось загрузить выходы OBS");
+        }
+    }
+
+    private void RefreshAvailableObsOutputs(IReadOnlyList<string> discoveredOutputs)
+    {
+        var items = new List<string> { ObsOutputNames.PrimaryStreamDisplayName };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ObsOutputNames.PrimaryStreamDisplayName };
+
+        void AddIfNew(string? candidate)
+        {
+            var normalized = ObsOutputNames.NormalizeBinding(candidate);
+            if (normalized is null || ObsOutputNames.IsPrimaryStreamAlias(normalized))
+            {
+                return;
+            }
+
+            if (seen.Add(normalized))
+            {
+                items.Add(normalized);
+            }
+        }
+
+        foreach (var output in discoveredOutputs)
+        {
+            AddIfNew(output);
+        }
+
+        foreach (var channel in _allChannels)
+        {
+            AddIfNew(channel.ObsOutputName);
+        }
+
+        AvailableObsOutputs.Clear();
+        foreach (var item in items)
+        {
+            AvailableObsOutputs.Add(item);
         }
     }
 
@@ -1046,6 +1122,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
     private string _savedDisplayName;
     private string _savedHandle;
     private bool _savedMonitoring;
+    private string _savedObsOutputName;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AutomationSummary), nameof(EditorHeading))]
@@ -1056,6 +1133,10 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _monitoringEnabled;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasObsOutput), nameof(AutomationSummary))]
+    private string _obsOutputName;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AutomationSummary))]
@@ -1092,9 +1173,11 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
         _displayName = string.IsNullOrWhiteSpace(entry.DisplayName) ? entry.ChannelId : entry.DisplayName;
         _handle = entry.Handle;
         _monitoringEnabled = entry.MonitoringEnabled;
+        _obsOutputName = entry.ObsOutputName ?? string.Empty;
         _savedDisplayName = _displayName;
         _savedHandle = _handle;
         _savedMonitoring = _monitoringEnabled;
+        _savedObsOutputName = _obsOutputName;
         _isActive = isActive;
         Roles =
         [
@@ -1114,6 +1197,8 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
     public string EditorHeading => $"Настройка канала «{DisplayName}»";
 
     public bool SupportsMonitoring { get; }
+
+    public bool HasObsOutput => !string.IsNullOrWhiteSpace(ObsOutputName);
 
     public IReadOnlyList<ChannelAccountRoleViewModel> Roles { get; }
 
@@ -1137,6 +1222,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
         BotSummaryText,
         BroadcasterSummaryText,
         SupportsMonitoring ? MonitoringSummaryText : null,
+        HasObsOutput ? $"Выход OBS: {ObsOutputName.Trim()}" : null,
     }.Where(static part => !string.IsNullOrWhiteSpace(part)));
 
     internal bool IsNew { get; set; }
@@ -1181,6 +1267,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
         _savedDisplayName = DisplayName;
         _savedHandle = Handle;
         _savedMonitoring = MonitoringEnabled;
+        _savedObsOutputName = ObsOutputName;
         foreach (var role in Roles)
         {
             role.AcceptEdits();
@@ -1204,6 +1291,11 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
             current.MonitoringEnabled = MonitoringEnabled;
         }
 
+        if (IsNew || ObsOutputName != _savedObsOutputName)
+        {
+            current.ObsOutputName = ObsOutputNames.NormalizeBinding(ObsOutputName);
+        }
+
         foreach (var role in Roles.Where(role => IsNew || role.IsEdited))
         {
             role.ApplyTo(current);
@@ -1222,6 +1314,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
             KnownAliases = [.. _aliases],
             IsConfigured = true,
             MonitoringEnabled = MonitoringEnabled,
+            ObsOutputName = ObsOutputNames.NormalizeBinding(ObsOutputName),
             Parameters = new(_parameters, StringComparer.Ordinal),
         };
         foreach (var role in Roles)
@@ -1239,6 +1332,11 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
         OnPropertyChanged(nameof(AutomationSummary));
         _onEdited();
     }
+
+    partial void OnObsOutputNameChanged(string value) => _onEdited();
+
+    [RelayCommand]
+    private void ClearObsOutput() => ObsOutputName = string.Empty;
 
     [RelayCommand]
     private Task MakeActiveAsync() => _setActive(this);

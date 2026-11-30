@@ -1,4 +1,5 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+﻿using System.Windows.Input;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KeepShell.ViewModels;
 using MahApps.Metro.IconPacks;
@@ -7,13 +8,16 @@ using PoproshaykaBot.Core.Chat.Display;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Infrastructure.Events.Settings;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
+using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Streaming;
+using PoproshaykaBot.Core.Streaming.Switching;
 using PoproshaykaBot.Core.Twitch.Auth;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
@@ -35,10 +39,15 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     private readonly ChannelCatalogStore? _channelCatalogStore;
     private readonly IPlatformWebChatLoginDialog? _webChatLogin;
     private readonly IUiDispatcher? _uiDispatcher;
+    private readonly IBotConnectionController? _connectionManager;
+    private readonly IChannelSwitchCoordinator? _switchCoordinator;
+    private readonly IReadOnlyDictionary<StreamingPlatform, IPlatformChannelMonitor> _monitors;
+    private readonly CancellationTokenSource _disposeCts = new();
     private readonly List<IDisposable> _subscriptions = [];
     private readonly HashSet<string> _youtubeLiveSeenKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _youtubeEndedKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly StreamingPlatform _primaryPlatform;
+    private bool _disposed;
 
     private readonly ToolbarItemViewModel _reloadAction;
     private readonly ToolbarItemViewModel _zoomPanelAction;
@@ -91,7 +100,10 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         IEnumerable<IPlatformAccountDirectory>? accountDirectories = null,
         IPlatformWebChatLoginDialog? webChatLogin = null,
         IEnumerable<IPlatformAccountLogin>? accountLogins = null,
-        ChannelCatalogStore? channelCatalogStore = null)
+        ChannelCatalogStore? channelCatalogStore = null,
+        IBotConnectionController? connectionManager = null,
+        IChannelSwitchCoordinator? switchCoordinator = null,
+        IEnumerable<IPlatformChannelMonitor>? channelMonitors = null)
         : base("twitch-chat", "Чат трансляции", minWidth: 280, minHeight: 234)
     {
         _targetChannelProvider = targetChannelProvider;
@@ -109,6 +121,9 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         _channelCatalogStore = channelCatalogStore;
         _webChatLogin = webChatLogin;
         _uiDispatcher = uiDispatcher;
+        _connectionManager = connectionManager;
+        _switchCoordinator = switchCoordinator;
+        _monitors = (channelMonitors ?? []).ToDictionary(static monitor => monitor.Platform);
         _isDarkTheme = ThemeManager.Current?.IsDark == true;
         Logger = logger;
 
@@ -155,6 +170,9 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         _subscriptions.Add(bus.SubscribeOnUi<StreamWentOffline>(OnStreamWentOffline));
         _subscriptions.Add(bus.SubscribeOnUi<StreamMetadataResolved>(_ => RefreshChat()));
         _subscriptions.Add(bus.SubscribeOnUi<YouTubeActiveBroadcastChanged>(OnYouTubeActiveBroadcastChanged));
+        _subscriptions.Add(bus.SubscribeOnUi<BotLifecyclePhaseChanged>(_ => RefreshChat()));
+        _subscriptions.Add(bus.SubscribeOnUi<PlatformConnectionChanged>(_ => RefreshChat()));
+        _subscriptions.Add(bus.SubscribeOnUi<ChannelMonitoringStateChanged>(_ => RefreshChat()));
         _subscriptions.Add(bus.SubscribeOnUi<PlatformAuthorizationRefreshed>(change =>
         {
             if (change.Platform == SelectedMode.Platform
@@ -255,6 +273,15 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _disposeCts.Cancel();
+        _disposeCts.Dispose();
+
         if (_youtubeSettingsStore is not null)
         {
             _youtubeSettingsStore.Changed -= OnYouTubeSettingsChanged;
@@ -571,6 +598,8 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         var fallbackIcon = PackIconLucideKind.MessageSquareWarning;
         string heading;
         string description;
+        ICommand? setupCommand = null;
+        string? setupActionText = null;
 
         if (platformId == StreamingPlatform.YouTube && platform is not null)
         {
@@ -623,6 +652,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         }
         else
         {
+            channelDisplayName = isUnconfiguredPlatform ? null : ResolveChannelDisplayName(platform, stream);
             heading = isUnconfiguredPlatform
                 ? $"{platform!.DisplayName} не подключён"
                 : platform?.NativeChatUnavailableHeading ?? "Чат эфира недоступен";
@@ -631,10 +661,25 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
                 : platform?.NativeChatUnavailableDescription ?? "Чат появится, когда у выбранного канала начнётся эфир с доступным чатом.";
         }
 
-        var setupCommand = isUnconfiguredPlatform
-            ? new RelayCommand(() => SetupPlatformRequested?.Invoke(this, platformId))
-            : null;
-        var setupActionText = isUnconfiguredPlatform ? $"Подключить {platform!.DisplayName}" : null;
+        if (isUnconfiguredPlatform)
+        {
+            setupCommand = new RelayCommand(() => SetupPlatformRequested?.Invoke(this, platformId));
+            setupActionText = $"Подключить {platform!.DisplayName}";
+        }
+        else if (platform is not null && chatUri is null && _connectionManager is not null)
+        {
+            var connectorPhase = _connectionManager.GetPhase(platformId);
+            if (connectorPhase != BotLifecyclePhase.Connected)
+            {
+                (fallbackTone, fallbackIcon, heading, description, setupCommand, setupActionText) =
+                    DescribeConnectorDisconnectedState(platform, connectorPhase, channelDisplayName);
+            }
+        }
+
+        var switchChoices = BuildSwitchChannelChoices(platform, chatUri, isUnconfiguredPlatform, shown);
+        pane.SetSwitchChannelChoices(
+            switchChoices,
+            switchChoices.Count > 0 ? option => SwitchPaneChannelAsync(pane, option) : null);
 
         var changed = pane.SetTarget(
             platformId, chatUri, externalUri, shown, supportsClutter, appliesTheme, heading, description,
@@ -741,6 +786,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
                     fallbackTone == ChatFallbackTone.Ended,
                     channelLabel);
 
+                SecondaryChat.SetSwitchChannelChoices([], null);
                 SecondaryChat.SetTarget(
                     StreamingPlatform.YouTube,
                     null,
@@ -795,6 +841,201 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
                 ? $"Ожидание эфира на {trimmedName}"
                 : "Ожидание эфира на YouTube",
             "Чат подключится автоматически, когда вы запустите эфир в OBS.");
+    }
+
+    private (ChatFallbackTone Tone, PackIconLucideKind Icon, string Heading, string Description, ICommand? ActionCommand, string? ActionText)
+        DescribeConnectorDisconnectedState(
+            IChatPlatform platform,
+            BotLifecyclePhase phase,
+            string? channelDisplayName)
+    {
+        var trimmedName = string.IsNullOrWhiteSpace(channelDisplayName) ? null : channelDisplayName.Trim();
+
+        if (phase == BotLifecyclePhase.Connecting)
+        {
+            return (
+                ChatFallbackTone.Disconnected,
+                PackIconLucideKind.Radio,
+                $"Подключение к {platform.DisplayName}…",
+                trimmedName is not null
+                    ? $"Подключаем коннектор {platform.DisplayName} к каналу «{trimmedName}». Чат откроется автоматически после начала эфира."
+                    : $"Подключаем коннектор {platform.DisplayName}. Чат откроется автоматически после начала эфира.",
+                new RelayCommand(() => CancelPlatformConnection(platform.Id)),
+                "Отменить подключение");
+        }
+
+        if (phase == BotLifecyclePhase.Disconnecting)
+        {
+            return (
+                ChatFallbackTone.Disconnected,
+                PackIconLucideKind.Radio,
+                $"Отключение {platform.DisplayName}…",
+                $"Завершаем работу коннектора {platform.DisplayName}.",
+                null,
+                null);
+        }
+
+        return (
+            ChatFallbackTone.Disconnected,
+            PackIconLucideKind.Power,
+            $"Коннектор {platform.DisplayName} выключен",
+            trimmedName is not null
+                ? $"Подключите площадку {platform.DisplayName}, чтобы отслеживать эфир на канале «{trimmedName}» и автоматически открыть чат."
+                : $"Подключите площадку {platform.DisplayName}, чтобы отслеживать эфир и автоматически открыть чат.",
+            new RelayCommand(() => StartPlatformConnection(platform.Id)),
+            "Подключить площадку");
+    }
+
+    private IReadOnlyList<ChatSwitchChannelOption> BuildSwitchChannelChoices(
+        IChatPlatform? platform,
+        Uri? chatUri,
+        bool isUnconfiguredPlatform,
+        bool shown)
+    {
+        if (!shown
+            || platform is null
+            || isUnconfiguredPlatform
+            || chatUri is not null
+            || !platform.UsesChannelCatalog
+            || _channelCatalogStore is null
+            || _switchCoordinator is null
+            || IsSwitchBlockedByDebug(platform))
+        {
+            return [];
+        }
+
+        var configured = _channelCatalogStore.GetConfiguredChannels(platform.Id);
+        if (configured.Count <= 1)
+        {
+            return [];
+        }
+
+        var activeId = _channelCatalogStore.GetActiveChannel(platform.Id)?.ChannelId;
+        var monitor = _monitors.GetValueOrDefault(platform.Id);
+        var choices = new List<ChatSwitchChannelOption>();
+
+        foreach (var entry in configured)
+        {
+            if (string.Equals(entry.ChannelId, activeId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var displayName = string.IsNullOrWhiteSpace(entry.DisplayName) ? entry.ChannelId : entry.DisplayName.Trim();
+            var isOnline = monitor?.GetSnapshot(entry.Key).Status == StreamStatus.Online;
+            var label = isOnline ? $"{displayName} (в эфире)" : displayName;
+            choices.Add(new(entry.ChannelId, displayName, label, isOnline));
+        }
+
+        return choices;
+    }
+
+    private bool IsSwitchBlockedByDebug(IChatPlatform platform)
+    {
+        if (platform.IsBlockedByDebugSession)
+        {
+            return true;
+        }
+
+        return _targetChannelProvider?.Current.IsDebugSession == true
+            && platform.Id == _targetChannelProvider.DebugPlatform;
+    }
+
+    private void StartPlatformConnection(StreamingPlatform platformId)
+    {
+        if (_disposed || _connectionManager is null)
+        {
+            return;
+        }
+
+        if (_platformRegistry?.Find(platformId) is { IsEnabled: false })
+        {
+            return;
+        }
+
+        var phase = _connectionManager.GetPhase(platformId);
+        if (phase is BotLifecyclePhase.Connected or BotLifecyclePhase.Connecting or BotLifecyclePhase.Disconnecting)
+        {
+            return;
+        }
+
+        try
+        {
+            _connectionManager.StartConnection(platformId);
+        }
+        catch (InvalidOperationException exception)
+        {
+            if (Logger.IsEnabled(LogLevel.Debug))
+            {
+                Logger.LogDebug(exception, "Подключение площадки {Platform} уже выполняется", platformId);
+            }
+        }
+
+        RefreshChat();
+    }
+
+    private void CancelPlatformConnection(StreamingPlatform platformId)
+    {
+        if (_disposed || _connectionManager is null)
+        {
+            return;
+        }
+
+        _connectionManager.CancelConnection(platformId);
+        RefreshChat();
+    }
+
+    private async Task SwitchPaneChannelAsync(ChatDisplayPaneViewModel pane, ChatSwitchChannelOption target)
+    {
+        if (_disposed || _switchCoordinator is null || pane.IsSwitchingChannel)
+        {
+            return;
+        }
+
+        pane.StatusNotice = null;
+        pane.IsSwitchingChannel = true;
+
+        try
+        {
+            var result = await _switchCoordinator
+                .SwitchActiveChannelAsync(pane.Platform, new(pane.Platform, target.ChannelId), _disposeCts.Token)
+                .ConfigureAwait(true);
+
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (!result.Succeeded)
+            {
+                pane.StatusNotice = result.ErrorMessage ?? $"Не удалось переключить канал на «{target.DisplayName}».";
+            }
+        }
+        catch (OperationCanceledException) when (_disposeCts.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (Logger.IsEnabled(LogLevel.Warning))
+            {
+                Logger.LogWarning(exception, "Не удалось переключить канал {Platform} на «{Channel}» из плитки чата", pane.Platform, target.DisplayName);
+            }
+            pane.StatusNotice = $"Не удалось переключить канал: {StreamingErrorMessages.SafeMessage(exception)}";
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                pane.IsSwitchingChannel = false;
+                RefreshChat();
+            }
+        }
     }
 
     [RelayCommand]

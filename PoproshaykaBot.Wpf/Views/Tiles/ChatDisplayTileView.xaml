@@ -80,6 +80,52 @@
                         </DataTrigger>
                     </Style.Triggers>
                 </Style>
+                <DataTemplate x:Key="FallbackChannelComboOnlyTemplate">
+                    <ComboBox ItemsSource="{Binding SwitchChannelChoices}"
+                              SelectedItem="{Binding SelectedSwitchChannel, Mode=TwoWay}"
+                              DisplayMemberPath="Label"
+                              MinWidth="200"
+                              MaxWidth="280"
+                              Margin="0,8,0,0"
+                              HorizontalAlignment="Center"
+                              AutomationProperties.Name="Выбор канала для переключения">
+                        <ComboBox.Style>
+                            <Style TargetType="ComboBox" BasedOn="{StaticResource ComboBox.Form}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsSwitchingChannel}" Value="True">
+                                        <Setter Property="IsEnabled" Value="False" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ComboBox.Style>
+                    </ComboBox>
+                </DataTemplate>
+                <DataTemplate x:Key="FallbackChannelInlineSwitchTemplate">
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Center"
+                                Margin="0,8,0,0">
+                        <ComboBox ItemsSource="{Binding SwitchChannelChoices}"
+                                  SelectedItem="{Binding SelectedSwitchChannel, Mode=TwoWay}"
+                                  DisplayMemberPath="Label"
+                                  MinWidth="160"
+                                  MaxWidth="220"
+                                  Margin="0,0,6,0"
+                                  AutomationProperties.Name="Канал для переключения">
+                            <ComboBox.Style>
+                                <Style TargetType="ComboBox" BasedOn="{StaticResource ComboBox.Form}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsSwitchingChannel}" Value="True">
+                                            <Setter Property="IsEnabled" Value="False" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ComboBox.Style>
+                        </ComboBox>
+                        <Button Content="Переключить"
+                                Command="{Binding SwitchChannelCommand}"
+                                Style="{StaticResource Button.Secondary}" />
+                    </StackPanel>
+                </DataTemplate>
                 <DataTemplate x:Key="ChatFallback">
                     <StackPanel VerticalAlignment="Center"
                                 HorizontalAlignment="Center">
@@ -106,6 +152,33 @@
                                              DescriptionMaxWidth="320"
                                              VerticalAlignment="Center"
                                              HorizontalAlignment="Center" />
+                        <ContentControl Content="{Binding}" Focusable="False">
+                            <ContentControl.Style>
+                                <Style TargetType="ContentControl">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding HasFallback}" Value="True" />
+                                                <Condition Binding="{Binding IsDisconnectedFallback}" Value="False" />
+                                                <Condition Binding="{Binding HasMultipleSwitchChannelChoices}" Value="True" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Setter Property="ContentTemplate" Value="{StaticResource FallbackChannelComboOnlyTemplate}" />
+                                        </MultiDataTrigger>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding HasFallback}" Value="True" />
+                                                <Condition Binding="{Binding IsDisconnectedFallback}" Value="True" />
+                                                <Condition Binding="{Binding HasSwitchChannelChoices}" Value="True" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Setter Property="ContentTemplate" Value="{StaticResource FallbackChannelInlineSwitchTemplate}" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ContentControl.Style>
+                        </ContentControl>
                     </StackPanel>
                 </DataTemplate>
                 <Style x:Key="ChatPaneTitle" TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Subtle}">
