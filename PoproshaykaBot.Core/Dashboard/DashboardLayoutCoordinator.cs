@@ -29,6 +29,47 @@ public sealed class DashboardLayoutCoordinator
         }
     }
 
+    public DashboardLayoutSettings? MigrateIfLegacyOrIncompatible(
+        Func<DashboardLayoutSettings> createSafeDefault,
+        IReadOnlySet<string>? hostTypeIds = null,
+        IReadOnlySet<string>? modernMarkerTypeIds = null,
+        Func<DashboardLayoutSettings, bool>? prepareMigrated = null)
+    {
+        ArgumentNullException.ThrowIfNull(createSafeDefault);
+
+        DashboardLayoutSnapshot snapshot;
+
+        lock (_gate)
+        {
+            var current = _store.LoadDashboard();
+
+            if (!DashboardLayoutReconciler.NeedsMigrationReset(current, hostTypeIds, modernMarkerTypeIds))
+            {
+                return null;
+            }
+
+            _store.TryCreateBackup("pre-migration");
+
+            var target = DashboardLayoutReconciler.ResetToSafePreset(createSafeDefault(), current);
+
+            if (hostTypeIds is not null)
+            {
+                DashboardLayoutReconciler.AppendMissingTypes(target, hostTypeIds);
+            }
+
+            target.ColumnCount = Math.Clamp(target.ColumnCount, 1, 8);
+            target.RowCount = Math.Clamp(target.RowCount, 1, 8);
+            DashboardLayoutReconciler.SyncRoot(target);
+            prepareMigrated?.Invoke(target);
+
+            snapshot = Write(target);
+        }
+
+        LayoutChanged?.Invoke(this, new(snapshot));
+
+        return snapshot.Layout;
+    }
+
     public DashboardLayoutSettings? Mutate(Func<DashboardLayoutSettings?, DashboardLayoutSettings?> change)
     {
         ArgumentNullException.ThrowIfNull(change);

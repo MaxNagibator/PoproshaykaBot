@@ -111,6 +111,99 @@ public sealed class DashboardLayoutCoordinatorTests
         }
     }
 
+    [Test]
+    public void MigrateIfLegacyOrIncompatible_CreatesBackupAndResetsLegacyLayout_PreservingAllTypeIdsHidden()
+    {
+        var layoutPath = Path.Combine(_directory.FullName, "dashboard-layout.json");
+        var legacyJson = """
+            {
+              "dashboard": {
+                "columnCount": 3,
+                "rowCount": 5,
+                "tiles": [
+                  { "id": "stream-info", "typeId": "stream-info", "order": 0, "row": 0, "column": 0, "columnSpan": 1, "rowSpan": 1, "isVisible": true },
+                  { "id": "logs", "typeId": "logs", "order": 1, "row": 1, "column": 0, "columnSpan": 1, "rowSpan": 1, "isVisible": true },
+                  { "id": "twitch-chat", "typeId": "twitch-chat", "order": 2, "row": 0, "column": 2, "columnSpan": 1, "rowSpan": 5, "isVisible": true }
+                ]
+              },
+              "mainWindow": { "width": 1100, "height": 800 }
+            }
+            """;
+        File.WriteAllText(layoutPath, legacyJson);
+
+        var coordinator = new DashboardLayoutCoordinator(new(null, layoutPath));
+        var hostTypeIds = new HashSet<string>(StringComparer.Ordinal) { "stream-channels", "stream-info", "twitch-chat", "multiplatform-chat" };
+        var markerTypeIds = new HashSet<string>(StringComparer.Ordinal) { "stream-channels", "multiplatform-chat" };
+
+        var migrated = coordinator.MigrateIfLegacyOrIncompatible(TwoColumnsWithMarkers, hostTypeIds, markerTypeIds);
+
+        var backups = Directory.GetFiles(_directory.FullName, "dashboard-layout.pre-migration-*.json");
+        var persisted = coordinator.Read().Layout!;
+        var mainWindow = new DashboardLayoutStore(null, layoutPath).LoadMainWindow();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(migrated, Is.Not.Null);
+            Assert.That(backups, Has.Length.EqualTo(1));
+            Assert.That(File.ReadAllText(backups[0]), Is.EqualTo(legacyJson));
+            Assert.That(persisted.Tiles.Single(t => t.TypeId == "logs").IsVisible, Is.False);
+            Assert.That(persisted.Tiles.Single(t => t.TypeId == "stream-info").IsVisible, Is.False);
+            Assert.That(persisted.Tiles.Single(t => t.TypeId == "stream-channels").IsVisible, Is.True);
+            Assert.That(persisted.Tiles.Single(t => t.TypeId == "twitch-chat").IsVisible, Is.True);
+            Assert.That(persisted.Tiles.Single(t => t.TypeId == "multiplatform-chat").IsVisible, Is.False);
+            Assert.That(persisted.Root, Is.Not.Null);
+            Assert.That(mainWindow?.Width, Is.EqualTo(1100));
+        }
+
+        var secondPass = coordinator.MigrateIfLegacyOrIncompatible(TwoColumnsWithMarkers, hostTypeIds, markerTypeIds);
+        Assert.Multiple(() =>
+        {
+            Assert.That(secondPass, Is.Null, "Повторная загрузка валидной раскладки не должна вызывать автосброс.");
+            Assert.That(Directory.GetFiles(_directory.FullName, "dashboard-layout.pre-migration-*.json"), Has.Length.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void MigrateIfLegacyOrIncompatible_ResetsBrokenGridWithBackup()
+    {
+        var layoutPath = Path.Combine(_directory.FullName, "dashboard-layout.json");
+        File.WriteAllText(layoutPath, """
+            {
+              "dashboard": {
+                "columnCount": 0,
+                "rowCount": 2,
+                "tiles": [
+                  { "id": "stream-channels", "typeId": "stream-channels", "order": 0, "row": 0, "column": 0, "columnSpan": 1, "rowSpan": 1, "isVisible": true }
+                ]
+              }
+            }
+            """);
+
+        var coordinator = new DashboardLayoutCoordinator(new(null, layoutPath));
+        var migrated = coordinator.MigrateIfLegacyOrIncompatible(TwoColumnsWithMarkers);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(migrated, Is.Not.Null);
+            Assert.That(migrated!.ColumnCount, Is.EqualTo(2));
+            Assert.That(Directory.GetFiles(_directory.FullName, "dashboard-layout.pre-migration-*.json"), Has.Length.EqualTo(1));
+        }
+    }
+
+    private static DashboardLayoutSettings TwoColumnsWithMarkers()
+    {
+        return new()
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            Tiles =
+            [
+                new() { Id = "stream-channels", TypeId = "stream-channels", Order = 0, Column = 0, IsVisible = true },
+                new() { Id = "twitch-chat", TypeId = "twitch-chat", Order = 1, Column = 1, IsVisible = true },
+            ],
+        };
+    }
+
     private static DashboardLayoutSettings TwoColumns()
     {
         return new()

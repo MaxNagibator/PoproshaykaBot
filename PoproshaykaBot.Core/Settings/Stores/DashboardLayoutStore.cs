@@ -8,16 +8,17 @@ namespace PoproshaykaBot.Core.Settings.Stores;
 public class DashboardLayoutStore
 {
     private readonly ILogger<DashboardLayoutStore>? _logger;
+    private readonly string _filePath;
     private readonly JsonStore<DashboardLayoutFileDto> _store;
 
     public DashboardLayoutStore(ILogger<DashboardLayoutStore>? logger = null, string? filePath = null)
     {
-        var path = filePath ?? AppPaths.SettingsFile(SettingsFileNames.DashboardLayoutFileName);
+        _filePath = filePath ?? AppPaths.SettingsFile(SettingsFileNames.DashboardLayoutFileName);
 
         _logger = logger;
-        _store = new(path, logger);
+        _store = new(_filePath, logger);
 
-        _logger?.LogDebug("DashboardLayoutStore инициализирован из {FilePath}", path);
+        _logger?.LogDebug("DashboardLayoutStore инициализирован из {FilePath}", _filePath);
     }
 
     public virtual DashboardLayoutSettings? LoadDashboard()
@@ -35,6 +36,16 @@ public class DashboardLayoutStore
     public virtual MainWindowSettings? LoadMainWindow()
     {
         return _store.Load().MainWindow;
+    }
+
+    public virtual bool TryCreateBackup(string suffix = "pre-migration")
+    {
+        if (!File.Exists(_filePath))
+        {
+            return false;
+        }
+
+        return JsonStoreBackup.TryCreateBackup(_filePath, suffix, _logger, null, out _);
     }
 
     public virtual void SaveDashboard(DashboardLayoutSettings layout)

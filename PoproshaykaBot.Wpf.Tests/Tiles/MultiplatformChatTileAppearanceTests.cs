@@ -80,8 +80,8 @@ public sealed class MultiplatformChatTileAppearanceTests
             Assert.That(tile.CanDecreaseFontSize, Is.True);
             Assert.That(tile.CanIncreaseFontSize, Is.True);
 
-            Assert.That(appearanceAction.Icon, Is.EqualTo(PackIconLucideKind.SlidersHorizontal));
-            Assert.That(appearanceAction.ToolTip, Is.EqualTo("Настройки отображения ленты"));
+            Assert.That(appearanceAction.Icon, Is.EqualTo(PackIconLucideKind.ALargeSmall));
+            Assert.That(appearanceAction.ToolTip, Is.EqualTo("Шрифт и настройки отображения ленты"));
         }
     }
 

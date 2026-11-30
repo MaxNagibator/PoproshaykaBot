@@ -307,6 +307,39 @@ public class DashboardKeepAliveTests
         tiles.Single(tile => string.Equals(tile.TypeId, typeId, StringComparison.Ordinal)).IsCollapsed = true;
     }
 
+    [Test]
+    public void Edit_mode_keeps_collapsed_strips_and_shows_noticeable_edit_collapse_button()
+    {
+        var tiles = DashboardPaneLayoutTests.MiddleColumnTiles();
+        var store = new FakeLayoutStore(DashboardPaneLayoutTests.MiddleColumnLayout());
+        using var viewModel = new DashboardViewModel(tiles, new(store), TimeProvider.System);
+
+        var host = Arrange(viewModel, 1600, 900);
+        var view = (DashboardView)host.Children[0];
+
+        Collapse(tiles, "stream-preview");
+        Collapse(tiles, "chat-overlay");
+        Update(host);
+
+        viewModel.ToggleEditCommand.Execute(null);
+        Update(host);
+
+        var previewHost = HostOf(view, "stream-preview")!;
+        var editCollapse = Descendants(previewHost)
+            .OfType<Button>()
+            .Single(button => button.Name == "TileEditCollapse");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(viewModel.IsEditing, Is.True);
+            Assert.That(previewHost.ActualWidth, Is.LessThan(DashboardTileViewModel.ScaledCollapsedStripWidth + 12),
+                "Инвариант свёрнутых полос в режиме правки должен сохраняться.");
+            Assert.That(editCollapse.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(editCollapse.BorderThickness.Left, Is.GreaterThan(0));
+            Assert.That(editCollapse.Background, Is.Not.Null);
+        });
+    }
+
     private static Grid Arrange(DashboardViewModel viewModel, double width, double height)
     {
         var host = new Grid();

@@ -148,15 +148,16 @@
 
                 <Button x:Name="PresetSwitcherButton"
                         Click="OnMenuButtonClick"
-                        Width="36"
                         VerticalAlignment="Center"
+                        MinHeight="26"
+                        Padding="8,3"
                         Margin="0,0,8,0"
-                        ToolTip="{Binding Overview.ActivePresetShortLabel, StringFormat='Пресет панели: {0}'}"
+                        ToolTip="{Binding Overview.ActivePresetShortLabel, StringFormat='Макет панели: {0}'}"
                         AutomationProperties.AutomationId="TitleBarPresetSwitcher"
-                        AutomationProperties.Name="Пресет панели">
+                        AutomationProperties.Name="Макет панели">
                     <Button.Style>
                         <Style TargetType="Button"
-                               BasedOn="{StaticResource Theme.SegmentButton}">
+                               BasedOn="{StaticResource Button.Ghost}">
                             <Setter Property="Visibility"
                                     Value="Collapsed" />
                             <Style.Triggers>
@@ -173,17 +174,32 @@
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
-                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.LayoutGrid}"
-                                              Width="16"
-                                              Height="16" />
+                    <StackPanel Orientation="Horizontal">
+                        <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.LayoutGrid}"
+                                                  Width="14"
+                                                  Height="14"
+                                                  VerticalAlignment="Center"
+                                                  Margin="0,0,6,0" />
+                        <TextBlock Text="Макет"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
                     <Button.ContextMenu>
                         <ContextMenu>
                             <MenuItem Header="Компактный (~970×1050)"
+                                      ToolTip="Эфир и каналы, профили, OBS и «Чат трансляции»"
                                       IsCheckable="True"
                                       IsChecked="{Binding PlacementTarget.DataContext.Overview.IsCompactPreset, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
                                       Command="{Binding PlacementTarget.DataContext.Overview.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                       CommandParameter="{x:Static dash:DashboardLayoutPreset.Compact}" />
-                            <MenuItem Header="Широкий"
+                            <MenuItem Header="Рейка + чаты – сплит с «Общим чатом»"
+                                      ToolTip="Свёрнутая левая рейка, «Чат трансляции» и «Общий чат» рядом"
+                                      IsCheckable="True"
+                                      IsChecked="{Binding PlacementTarget.DataContext.Overview.IsRailAndChatsPreset, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay, FallbackValue=False}"
+                                      Command="{Binding PlacementTarget.DataContext.Overview.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                      CommandParameter="{x:Static dash:DashboardLayoutPreset.RailAndChats}"
+                                      AutomationProperties.AutomationId="TitleBarPresetRailAndChats" />
+                            <MenuItem Header="Широкий – 4 колонки и «Общий чат»"
+                                      ToolTip="Четыре колонки, превью оверлея, «Чат трансляции» и «Общий чат»"
                                       IsCheckable="True"
                                       IsChecked="{Binding PlacementTarget.DataContext.Overview.IsWidePreset, RelativeSource={RelativeSource AncestorType=ContextMenu}, Mode=OneWay}"
                                       Command="{Binding PlacementTarget.DataContext.Overview.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
@@ -230,7 +246,7 @@
                                                   VerticalAlignment="Center"
                                                   Margin="0,0,6,0" />
 
-                        <TextBlock Text="Настроить панель"
+                        <TextBlock Text="Настроить"
                                    VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>

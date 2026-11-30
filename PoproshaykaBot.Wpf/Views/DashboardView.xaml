@@ -112,6 +112,27 @@
             </StackPanel>
         </DataTemplate>
 
+        <DataTemplate x:Key="ChatTileZoomControlTemplate"
+                      DataType="{x:Type tiles:ChatDisplayTileViewModel}">
+            <Button Command="{Binding ToggleZoomPanelCommand}"
+                    ToolTip="Масштаб шрифта чата (Аа) – также Ctrl + колесо мыши"
+                    AutomationProperties.Name="Масштаб шрифта чата"
+                    Style="{StaticResource Button.Secondary}"
+                    MinHeight="24"
+                    Padding="6,2"
+                    FontSize="{DynamicResource Font.Size.XS}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Аа"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding ZoomPercentText, Mode=OneWay}"
+                               Margin="4,0,0,0"
+                               VerticalAlignment="Center"
+                               Visibility="{Binding IsNarrowHeader, Converter={StaticResource InverseBoolToVisibility}}" />
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+
         <DataTemplate x:Key="DashboardTileChrome"
                       DataType="{x:Type tiles:DashboardTileViewModel}">
             <Border x:Name="TileRoot"
@@ -210,10 +231,16 @@
                             </Button>
                         </StackPanel>
 
+                        <ContentControl x:Name="ChatTileZoomControl"
+                                        DockPanel.Dock="Right"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,4,0"
+                                        Focusable="False" />
+
                         <ContentControl x:Name="ChatTileQuickControls"
                                         DockPanel.Dock="Right"
                                         VerticalAlignment="Center"
-                                        Margin="0,0,2,0"
+                                        Margin="0,0,4,0"
                                         Focusable="False" />
 
                         <ContentControl x:Name="TilePlatformSelector"
@@ -377,7 +404,6 @@
                         Visibility="{Binding DataContext.IsEditing, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}" />
 
                 <Button x:Name="TileEditCollapse"
-                        Style="{StaticResource Button.Icon}"
                         Command="{Binding ToggleCollapseCommand}"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Top"
@@ -385,6 +411,19 @@
                         Visibility="Collapsed"
                         ToolTip="Свернуть или развернуть плитку"
                         AutomationProperties.Name="Свернуть или развернуть плитку">
+                    <Button.Style>
+                        <Style TargetType="Button"
+                               BasedOn="{StaticResource Button.Icon}">
+                            <Setter Property="Background"
+                                    Value="{DynamicResource Accent.Soft}" />
+                            <Setter Property="BorderBrush"
+                                    Value="{DynamicResource Accent.Primary}" />
+                            <Setter Property="BorderThickness"
+                                    Value="1" />
+                            <Setter Property="Foreground"
+                                    Value="{DynamicResource Accent.Text}" />
+                        </Style>
+                    </Button.Style>
                     <iconPacks:PackIconLucide Width="14"
                                               Height="14">
                         <iconPacks:PackIconLucide.Style>
@@ -411,6 +450,8 @@
                     <Setter TargetName="TilePlatformSelector" Property="ContentTemplate" Value="{StaticResource ChatTilePlatformSelector}" />
                     <Setter TargetName="ChatTileQuickControls" Property="Content" Value="{Binding}" />
                     <Setter TargetName="ChatTileQuickControls" Property="ContentTemplate" Value="{StaticResource ChatTileQuickControlsTemplate}" />
+                    <Setter TargetName="ChatTileZoomControl" Property="Content" Value="{Binding}" />
+                    <Setter TargetName="ChatTileZoomControl" Property="ContentTemplate" Value="{StaticResource ChatTileZoomControlTemplate}" />
                     <Setter TargetName="TileIcon" Property="Visibility" Value="Collapsed" />
                 </DataTrigger>
 
@@ -457,6 +498,7 @@
                              Value="True">
                     <Setter TargetName="TilePlatformSelector" Property="IsEnabled" Value="False" />
                     <Setter TargetName="ChatTileQuickControls" Property="IsEnabled" Value="False" />
+                    <Setter TargetName="ChatTileZoomControl" Property="IsEnabled" Value="False" />
                     <Setter TargetName="TileEditCollapse"
                             Property="Visibility"
                             Value="Visible" />

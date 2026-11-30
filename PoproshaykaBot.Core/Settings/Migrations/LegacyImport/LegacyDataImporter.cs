@@ -1,10 +1,16 @@
 ﻿using Microsoft.Extensions.Logging;
+using PoproshaykaBot.Core.Dashboard;
 using PoproshaykaBot.Core.Infrastructure;
 using PoproshaykaBot.Core.Infrastructure.Persistence;
 using PoproshaykaBot.Core.Settings.Stores;
+using PoproshaykaBot.Core.Settings.Ui;
 using System.Diagnostics;
 
 namespace PoproshaykaBot.Core.Settings.Migrations.LegacyImport;
+
+public sealed record DashboardLayoutMigrationOptions(
+    DashboardLayoutSettings SafePreset,
+    IReadOnlySet<string>? ModernMarkerTypeIds = null);
 
 public static class LegacyDataImporter
 {
@@ -64,10 +70,20 @@ public static class LegacyDataImporter
 
     public static LegacyImportResult Import(string sourcePath, string targetBaseDirectory, bool overwrite, ILogger? logger)
     {
+        return Import(sourcePath, targetBaseDirectory, overwrite, logger, dashboardMigration: null);
+    }
+
+    public static LegacyImportResult Import(
+        string sourcePath,
+        string targetBaseDirectory,
+        bool overwrite,
+        ILogger? logger,
+        DashboardLayoutMigrationOptions? dashboardMigration)
+    {
         var start = Stopwatch.GetTimestamp();
         try
         {
-            return ImportCore(sourcePath, targetBaseDirectory, overwrite, logger);
+            return ImportCore(sourcePath, targetBaseDirectory, overwrite, logger, dashboardMigration);
         }
         finally
         {
@@ -75,7 +91,12 @@ public static class LegacyDataImporter
         }
     }
 
-    private static LegacyImportResult ImportCore(string sourcePath, string targetBaseDirectory, bool overwrite, ILogger? logger)
+    private static LegacyImportResult ImportCore(
+        string sourcePath,
+        string targetBaseDirectory,
+        bool overwrite,
+        ILogger? logger,
+        DashboardLayoutMigrationOptions? dashboardMigration)
     {
         ArgumentException.ThrowIfNullOrEmpty(sourcePath);
         ArgumentException.ThrowIfNullOrEmpty(targetBaseDirectory);
@@ -146,6 +167,11 @@ public static class LegacyDataImporter
             canOverwriteTarget: canOverwriteSplitTarget));
 
         var leftovers = CollectUnmigratedLegacyFiles(fullTarget, failures, logger);
+
+        if (dashboardMigration is not null)
+        {
+            ReconcileImportedDashboardLayout(settingsDirectory, copied, migratedSettingsFiles, inPlace, dashboardMigration, logger);
+        }
 
         var authorizationTouched = copied.Select(Path.GetFileName).Concat(migratedSettingsFiles)
             .Any(file => AuthorizationFiles.Contains(file, StringComparer.OrdinalIgnoreCase));
@@ -290,6 +316,56 @@ public static class LegacyDataImporter
             logger?.LogError(exception, "Импорт данных: не удалось удалить прежний каталог {File}", targetCatalogPath);
             failures.Add(new(SettingsFileNames.UserStatisticsCatalogFileName, exception.Message));
         }
+    }
+
+    private static void ReconcileImportedDashboardLayout(
+        string settingsDirectory,
+        List<string> copied,
+        List<string> migratedSettingsFiles,
+        bool inPlace,
+        DashboardLayoutMigrationOptions options,
+        ILogger? logger)
+    {
+        var targetPath = Path.Combine(settingsDirectory, SettingsFileNames.DashboardLayoutFileName);
+        if (!File.Exists(targetPath))
+        {
+            return;
+        }
+
+        var relativeTarget = LegacyDataCatalog.NormalizeRelativePath(
+            Path.Combine(SettingsFileNames.SettingsFolderName, SettingsFileNames.DashboardLayoutFileName));
+        var touched = inPlace
+            || copied.Any(path => string.Equals(LegacyDataCatalog.NormalizeRelativePath(path), relativeTarget, StringComparison.OrdinalIgnoreCase))
+            || migratedSettingsFiles.Contains(SettingsFileNames.DashboardLayoutFileName, StringComparer.OrdinalIgnoreCase);
+
+        if (!touched)
+        {
+            return;
+        }
+
+        var store = new DashboardLayoutStore(filePath: targetPath);
+        var current = store.LoadDashboard();
+
+        if (current is not null
+            && !DashboardLayoutReconciler.NeedsMigrationReset(current, hostTypeIds: null, options.ModernMarkerTypeIds))
+        {
+            return;
+        }
+
+        if (current is not null)
+        {
+            store.TryCreateBackup("pre-migration");
+        }
+
+        var reset = DashboardLayoutReconciler.ResetToSafePreset(options.SafePreset, current);
+        store.SaveDashboard(reset);
+
+        if (!migratedSettingsFiles.Contains(SettingsFileNames.DashboardLayoutFileName, StringComparer.OrdinalIgnoreCase))
+        {
+            migratedSettingsFiles.Add(SettingsFileNames.DashboardLayoutFileName);
+        }
+
+        logger?.LogInformation("Импорт данных: устаревшая или несовместимая раскладка дашборда сброшена к безопасному пресету с сохранением всех типов плиток");
     }
 
     private static bool TryBackup(string targetPath, string fileName, ILogger? logger)

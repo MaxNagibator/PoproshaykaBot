@@ -199,6 +199,59 @@ public sealed class DashboardPresetsTests
         });
     }
 
+    [Test]
+    public void Пресет_Рейка_и_чаты_сворачивает_левую_рейку_в_полосы_и_показывает_оба_чата()
+    {
+        var preset = DashboardLayoutPresets.CreateRailAndChats();
+        DashboardLayoutReconciler.SyncRoot(preset);
+
+        var store = new FakeLayoutStore(preset);
+        var coordinator = new DashboardLayoutCoordinator(store);
+        using var dashboard = new DashboardViewModel(AllTiles(), coordinator, TimeProvider.System);
+
+        var root = dashboard.Pane as SplitPaneLayout;
+        var leftRail = root?.Children[0].Pane as SplitPaneLayout;
+        var leftLeaves = leftRail?.Children.Select(c => c.Pane).OfType<TilePaneLayout>().ToArray() ?? [];
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(preset.Root, Is.Not.Null);
+            Assert.That(dashboard.ActivePreset, Is.EqualTo(DashboardLayoutPreset.RailAndChats));
+            Assert.That(dashboard.IsRailAndChatsPreset, Is.True);
+            Assert.That(dashboard.ActivePresetShortLabel, Is.EqualTo("Рейка + чаты"));
+            Assert.That(DashboardPaneSurface.ShouldStack(960d - DashboardPreviewReference.NavWidthExpanded, dashboard.Pane), Is.False);
+            Assert.That(DashboardPaneSurface.ShouldStack(960d - DashboardPreviewReference.NavWidthCollapsed, dashboard.Pane), Is.False);
+            Assert.That(leftLeaves, Has.Length.EqualTo(3));
+            Assert.That(leftLeaves.All(leaf => leaf.Strip), Is.True);
+            Assert.That(preset.Tiles.Single(t => t.TypeId == "twitch-chat").IsVisible, Is.True);
+            Assert.That(preset.Tiles.Single(t => t.TypeId == "multiplatform-chat").IsVisible, Is.True);
+        });
+    }
+
+    [Test]
+    public void Переключение_пресета_через_команду_поддерживает_Рейка_и_чаты_и_сохраняет_чужие_плитки()
+    {
+        var initial = DashboardLayoutPresets.CreateCompact();
+        initial.Tiles.Add(new() { Id = "logs", TypeId = "logs", IsVisible = true, Order = 99 });
+
+        var store = new FakeLayoutStore(initial);
+        var coordinator = new DashboardLayoutCoordinator(store);
+        using var dashboard = new DashboardViewModel(AllTiles(), coordinator, TimeProvider.System);
+
+        dashboard.ApplyPresetCommand.Execute(DashboardLayoutPreset.RailAndChats);
+
+        var saved = store.LoadDashboard()!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(dashboard.ActivePreset, Is.EqualTo(DashboardLayoutPreset.RailAndChats));
+            Assert.That(dashboard.IsRailAndChatsPreset, Is.True);
+            Assert.That(saved.Tiles.Single(t => t.TypeId == "multiplatform-chat").IsVisible, Is.True);
+            Assert.That(saved.Tiles.Single(t => t.TypeId == "twitch-chat").IsVisible, Is.True);
+            Assert.That(saved.Tiles.Single(t => t.TypeId == "stream-channels").IsCollapsed, Is.True);
+            Assert.That(saved.Tiles.Any(t => t.TypeId == "logs" && t.IsVisible), Is.True);
+        });
+    }
+
     private static void AssertTilesEqual(IReadOnlyList<DashboardTileSettings> actual, IReadOnlyList<DashboardTileSettings> expected)
     {
         Assert.That(actual, Has.Count.EqualTo(expected.Count));

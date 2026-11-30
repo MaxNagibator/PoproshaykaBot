@@ -60,10 +60,15 @@ public sealed class DashboardLayoutDraft
 
     public void ResetToDefaults()
     {
-        ResetToPreset(DashboardLayoutPreset.Compact);
+        ResetToPreset(DashboardLayoutPreset.Compact, preserveCollapsedState: true);
     }
 
     public void ResetToPreset(DashboardLayoutPreset preset)
+    {
+        ResetToPreset(preset, preserveCollapsedState: preset != DashboardLayoutPreset.RailAndChats);
+    }
+
+    private void ResetToPreset(DashboardLayoutPreset preset, bool preserveCollapsedState)
     {
         EndGridGesture();
         Remember(Clone(_layout)!);
@@ -72,9 +77,12 @@ public sealed class DashboardLayoutDraft
 
         _layout = DashboardLayoutReconciler.ResetToDefaults(DashboardLayoutPresets.Create(preset), previous);
 
-        foreach (var tile in previous.Tiles)
+        if (preserveCollapsedState)
         {
-            Collapse(_layout, tile.TypeId, tile.IsCollapsed);
+            foreach (var tile in previous.Tiles)
+            {
+                Collapse(_layout, tile.TypeId, tile.IsCollapsed);
+            }
         }
 
         DashboardLayoutReconciler.SyncRoot(_layout);

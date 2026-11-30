@@ -13,6 +13,55 @@
              d:DesignHeight="460">
 
     <DockPanel LastChildFill="True">
+        <Border x:Name="ZoomPanel"
+                Style="{StaticResource Card.Inset}"
+                DockPanel.Dock="Top"
+                Margin="8,6,8,4"
+                Padding="8,5"
+                Visibility="{Binding IsZoomPanelOpen, Converter={StaticResource BoolToVisibility}}">
+            <WrapPanel Orientation="Horizontal"
+                       VerticalAlignment="Center">
+                <TextBlock Text="Масштаб чата"
+                           Style="{StaticResource TextBlock.Subtle}"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,0" />
+                <Button Style="{StaticResource Button.Secondary}"
+                        Content="A−"
+                        Padding="6,2"
+                        MinHeight="24"
+                        Command="{Binding ZoomOutCommand}"
+                        ToolTip="Уменьшить масштаб чата"
+                        AutomationProperties.Name="Уменьшить масштаб чата" />
+                <TextBlock Text="{Binding ZoomPercentText, Mode=OneWay}"
+                           VerticalAlignment="Center"
+                           Margin="6,0"
+                           MinWidth="42"
+                           TextAlignment="Center"
+                           FontFamily="{DynamicResource Font.Mono}"
+                           FontSize="{DynamicResource Font.Size.XS}"
+                           Foreground="{DynamicResource Fg.Secondary}" />
+                <Button Style="{StaticResource Button.Secondary}"
+                        Content="A+"
+                        Padding="6,2"
+                        MinHeight="24"
+                        Command="{Binding ZoomInCommand}"
+                        ToolTip="Увеличить масштаб чата"
+                        AutomationProperties.Name="Увеличить масштаб чата" />
+                <Button Style="{StaticResource Button.Ghost}"
+                        Content="Сброс"
+                        Padding="6,2"
+                        MinHeight="24"
+                        Margin="6,0,8,0"
+                        Command="{Binding ResetZoomCommand}"
+                        ToolTip="Сбросить масштаб к значению по умолчанию"
+                        AutomationProperties.Name="Сбросить масштаб чата" />
+                <TextBlock Text="Ctrl + колесо мыши"
+                           Style="{StaticResource TextBlock.Subtle}"
+                           FontSize="{DynamicResource Font.Size.XS}"
+                           VerticalAlignment="Center" />
+            </WrapPanel>
+        </Border>
+
         <Grid>
             <Grid.Resources>
                 <Style x:Key="ChatWebView" TargetType="wv2:WebView2">
@@ -221,7 +270,7 @@
                 <controls:EmptyState.Style>
                     <Style TargetType="controls:EmptyState">
                         <Setter Property="Visibility" Value="Collapsed" />
-                        <Setter Property="Description" Value="Окно чата вернётся, когда закончится настройка дашборда." />
+                        <Setter Property="Description" Value="Чат скрыт на время настройки панели. Нажмите «Готово» вверху, чтобы вернуть его." />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsLayoutEditing}" Value="True">
                                 <Setter Property="Visibility" Value="Visible" />

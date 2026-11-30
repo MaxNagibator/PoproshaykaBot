@@ -108,9 +108,9 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         _showRoleBadges = LoadBool(SettingsKeys.ChatFeedShowRoleBadges, defaultValue: true);
 
         HeaderActions.Add(new ToolbarItemViewModel(
-            PackIconLucideKind.SlidersHorizontal,
+            PackIconLucideKind.ALargeSmall,
             ToggleAppearancePanelCommand,
-            "Настройки отображения ленты"));
+            "Шрифт и настройки отображения ленты"));
 
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatHistoryLoaded>(OnChatHistoryLoaded));
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatMessageReceived>(OnChatMessageReceived));

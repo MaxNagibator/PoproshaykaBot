@@ -222,6 +222,27 @@
                       MinWidth="112"
                       ToolTip="Показать сообщения выбранной площадки в ленте"
                       AutomationProperties.Name="Фильтр сообщений по площадке" />
+            <Button DockPanel.Dock="Right"
+                    Style="{StaticResource Button.Secondary}"
+                    MinHeight="24"
+                    Padding="7,2"
+                    Margin="0,0,6,0"
+                    Command="{Binding ToggleAppearancePanelCommand}"
+                    ToolTip="Шрифт и настройки отображения ленты"
+                    AutomationProperties.Name="Шрифт и настройки отображения ленты">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Аа"
+                               FontWeight="SemiBold"
+                               FontSize="{DynamicResource Font.Size.XS}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding FeedFontSizeText, Mode=OneWay}"
+                               Margin="4,0,0,0"
+                               FontFamily="{DynamicResource Font.Mono}"
+                               FontSize="{DynamicResource Font.Size.XS}"
+                               Foreground="{DynamicResource Fg.Secondary}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
             <TextBlock Text="Лента сообщений"
                        Style="{StaticResource TextBlock.Subtle}"
                        VerticalAlignment="Center" />

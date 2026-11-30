@@ -437,6 +437,7 @@ public class CompactLayoutTests
                     ActivePresetShortLabel = "Компакт",
                     IsCompactPreset = true,
                     IsWidePreset = false,
+                    IsRailAndChatsPreset = false,
                 },
             },
         };
@@ -444,6 +445,8 @@ public class CompactLayoutTests
         Arrange(host, new(width, 37));
 
         var presetButton = (Button)view.FindName("PresetSwitcherButton")!;
+        var presetLabel = Descendants<TextBlock>(presetButton).FirstOrDefault(static t => t.Text == "Макет");
+        var presetMenuItems = presetButton.ContextMenu!.Items.OfType<MenuItem>().ToList();
         var titleBlock = Descendants<TextBlock>(view).First(static t => t.Text == "PoproshaykaBot");
         var presetLeft = presetButton.TranslatePoint(default, view).X;
         var titleRight = titleBlock.TranslatePoint(new(titleBlock.ActualWidth, 0), view).X;
@@ -451,6 +454,9 @@ public class CompactLayoutTests
         Assert.Multiple(() =>
         {
             Assert.That(presetButton.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(presetLabel, Is.Not.Null);
+            Assert.That(presetMenuItems.Any(m => (m.Header?.ToString() ?? string.Empty).Contains("Общим чатом", StringComparison.Ordinal)), Is.True);
+            Assert.That(presetMenuItems.Any(m => (m.Header?.ToString() ?? string.Empty).Contains("Общий чат", StringComparison.Ordinal)), Is.True);
             Assert.That(presetButton.ActualWidth, Is.GreaterThan(0));
             Assert.That(presetButton.ActualWidth, Is.GreaterThanOrEqualTo(presetButton.DesiredSize.Width - presetButton.Margin.Left - presetButton.Margin.Right - 0.5));
             Assert.That(presetLeft, Is.GreaterThanOrEqualTo(titleRight - 0.5),

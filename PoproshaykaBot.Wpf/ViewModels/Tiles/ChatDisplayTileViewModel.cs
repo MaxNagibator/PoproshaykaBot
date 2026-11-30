@@ -41,6 +41,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     private readonly StreamingPlatform _primaryPlatform;
 
     private readonly ToolbarItemViewModel _reloadAction;
+    private readonly ToolbarItemViewModel _zoomPanelAction;
     private readonly ToolbarItemViewModel _resetZoomAction;
     private readonly ToolbarItemViewModel _resetSessionAction;
     private readonly ToolbarItemViewModel _blockersAction;
@@ -63,8 +64,14 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     private bool _isDarkTheme;
     private bool _isGalleryPreview;
 
+    private const double ZoomStep = 0.1;
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ZoomPercentText), nameof(CanZoomIn), nameof(CanZoomOut))]
     private double _zoomFactor;
+
+    [ObservableProperty]
+    private bool _isZoomPanelOpen;
 
     [ObservableProperty]
     private bool _isNarrowHeader;
@@ -160,12 +167,14 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         _zoomFactor = _store.LoadZoom();
 
         _reloadAction = new(PackIconLucideKind.RefreshCw, ReloadCommand, "Перезагрузить страницу чата");
+        _zoomPanelAction = new(PackIconLucideKind.ALargeSmall, ToggleZoomPanelCommand, "Масштаб шрифта чата (Аа) – также Ctrl + колесо мыши");
         _resetZoomAction = new(PackIconLucideKind.Scaling, ResetZoomCommand, "Сбросить масштаб к значению по умолчанию");
         _resetSessionAction = new(PackIconLucideKind.Trash2, ResetSessionCommand, "Очистить куки и кэш сеанса просмотра");
         _blockersAction = new(PackIconLucideKind.Ban, EditBlockersCommand, "Блокировка баннеров: скрыть лишние элементы чата");
         _openInBrowserAction = new(PackIconLucideKind.ExternalLink, OpenInBrowserCommand, "Открыть текущую страницу в системном браузере");
 
         HeaderActions.Add(_reloadAction);
+        HeaderActions.Add(_zoomPanelAction);
         HeaderActions.Add(_resetZoomAction);
         HeaderActions.Add(_openInBrowserAction);
         HeaderActions.Add(_resetSessionAction);
@@ -210,6 +219,12 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     public bool HasMultiplePlatforms => Modes.Count > 1;
 
     public bool IsDarkTheme => _isDarkTheme;
+
+    public string ZoomPercentText => $"{Math.Round(ZoomFactor * 100):0} %";
+
+    public bool CanZoomIn => ZoomFactor < ChatDisplayStore.MaxZoom - 0.001;
+
+    public bool CanZoomOut => ZoomFactor > ChatDisplayStore.MinZoom + 0.001;
 
     public bool IsYouTubeCollapsed => SelectedMode.Platform == _primaryPlatform && !SelectedMode.IsSplit;
 
@@ -291,7 +306,12 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
 
     public string BuildHideClutterScript() => _store.BuildHideClutterScript();
 
-    partial void OnZoomFactorChanged(double value) => _store.SaveZoom(value);
+    partial void OnZoomFactorChanged(double value)
+    {
+        _store.SaveZoom(value);
+        ZoomInCommand.NotifyCanExecuteChanged();
+        ZoomOutCommand.NotifyCanExecuteChanged();
+    }
 
     partial void OnSelectedModeChanged(ChatDisplayMode value)
     {
@@ -500,6 +520,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         var supportsClutter = (primaryShown && (primaryObj?.SupportsChatClutterBlocking ?? false))
             || (secondaryShown && (secondaryObj?.SupportsChatClutterBlocking ?? false));
 
+        _zoomPanelAction.IsVisible = primaryShown || secondaryShown;
         _resetZoomAction.IsVisible = primaryShown || secondaryShown;
         _resetSessionAction.IsVisible = primaryShown || secondaryShown;
         _blockersAction.IsVisible = supportsClutter;
@@ -656,6 +677,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         var primaryReady = PrimaryChat is { IsShown: true, RuntimeMissing: false, ChannelUri: not null };
         var secondaryReady = SecondaryChat is { IsShown: true, RuntimeMissing: false, ChannelUri: not null };
         _reloadAction.IsEnabled = primaryReady || secondaryReady;
+        _zoomPanelAction.IsEnabled = primaryReady || secondaryReady;
         _resetZoomAction.IsEnabled = primaryReady || secondaryReady;
         _resetSessionAction.IsEnabled = primaryReady || secondaryReady;
     }
@@ -788,6 +810,15 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
             OpenRequested?.Invoke(SecondaryChat, true);
         }
     }
+
+    [RelayCommand]
+    private void ToggleZoomPanel() => IsZoomPanelOpen = !IsZoomPanelOpen;
+
+    [RelayCommand(CanExecute = nameof(CanZoomIn))]
+    private void ZoomIn() => ZoomFactor = Math.Min(ChatDisplayStore.MaxZoom, Math.Round(ZoomFactor + ZoomStep, 2));
+
+    [RelayCommand(CanExecute = nameof(CanZoomOut))]
+    private void ZoomOut() => ZoomFactor = Math.Max(ChatDisplayStore.MinZoom, Math.Round(ZoomFactor - ZoomStep, 2));
 
     [RelayCommand]
     private void ResetZoom() => ZoomFactor = ChatDisplayStore.DefaultZoom;

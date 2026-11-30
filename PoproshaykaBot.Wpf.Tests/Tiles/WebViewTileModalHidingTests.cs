@@ -700,6 +700,44 @@ public sealed class WebViewTileModalHidingTests
                 : $"https://www.twitch.tv/popout/{Uri.EscapeDataString(targetChannelLogin.Trim())}/chat?popout=";
     }
 
+    [Test]
+    public void Скрытый_в_режиме_правки_чат_подсказывает_нажать_Готово_вверху_и_управляет_масштабом()
+    {
+        var viewModel = (ChatDisplayTileViewModel)CreateViewModel(Tile.Chat);
+        var view = CreateView(Tile.Chat, viewModel);
+        var hiddenChat = (EmptyState)view.FindName("HiddenChat");
+        var zoomPanel = (Border)view.FindName("ZoomPanel");
+        var zoomAction = viewModel.HeaderActions.FirstOrDefault(action => ReferenceEquals(action.Command, viewModel.ToggleZoomPanelCommand));
+
+        viewModel.IsLayoutEditing = true;
+        Layout(view);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(hiddenChat.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(hiddenChat.Description, Does.Contain("Нажмите «Готово» вверху"));
+            Assert.That(zoomAction, Is.Not.Null);
+            Assert.That(zoomAction!.Icon, Is.EqualTo(PackIconLucideKind.ALargeSmall));
+            Assert.That(viewModel.ZoomPercentText, Is.EqualTo("75 %"));
+            Assert.That(zoomPanel.Visibility, Is.EqualTo(Visibility.Collapsed));
+        }
+
+        viewModel.ToggleZoomPanelCommand.Execute(null);
+        viewModel.ZoomInCommand.Execute(null);
+        Layout(view);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsZoomPanelOpen, Is.True);
+            Assert.That(zoomPanel.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(viewModel.ZoomFactor, Is.EqualTo(0.85).Within(0.001));
+            Assert.That(viewModel.ZoomPercentText, Is.EqualTo("85 %"));
+        }
+
+        viewModel.ZoomOutCommand.Execute(null);
+        Assert.That(viewModel.ZoomFactor, Is.EqualTo(0.75).Within(0.001));
+    }
+
     private sealed class StubWebChatLogin(PoproshaykaBot.Wpf.Infrastructure.PlatformWebChatLoginResult result)
         : PoproshaykaBot.Wpf.Infrastructure.IPlatformWebChatLoginDialog
     {
