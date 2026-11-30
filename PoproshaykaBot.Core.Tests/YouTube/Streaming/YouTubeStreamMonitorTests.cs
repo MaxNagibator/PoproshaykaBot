@@ -1885,6 +1885,28 @@ public class YouTubeStreamMonitorTests
         Assert.That(_monitor.CaptureDiagnostics().PollingInterval, Is.EqualTo(TimeSpan.FromSeconds(60)));
     }
 
+    [Test]
+    public async Task PollingInterval_Is_Populated_Before_First_Connected_Event()
+    {
+        TimeSpan? intervalAtFirstConnected = null;
+        using var sub = _eventBus.Subscribe<StreamMonitoringStatusChanged>(e =>
+        {
+            if (e.Platform == StreamingPlatform.YouTube
+                && e.Status == StreamMonitoringStatus.Connected
+                && intervalAtFirstConnected is null)
+            {
+                intervalAtFirstConnected = _monitor.CaptureDiagnostics().PollingInterval;
+            }
+        });
+
+        _broadcastClient.ListActiveBroadcastsAsync(Arg.Any<CancellationToken>())
+            .Returns(Array.Empty<YouTubeBroadcastSummary>());
+
+        await _monitor.RefreshLiveSnapshotAsync();
+
+        Assert.That(intervalAtFirstConnected, Is.EqualTo(TimeSpan.FromSeconds(90)));
+    }
+
     private YouTubeBroadcastSummary BuildBroadcast(string videoId, string liveChatId, string title)
     {
         return new(videoId, ChannelId, "MainChannel", liveChatId, title, _clock.UtcNow);

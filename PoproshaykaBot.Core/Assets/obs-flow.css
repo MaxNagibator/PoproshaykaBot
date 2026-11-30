@@ -6,7 +6,7 @@
 }
 
 html[data-overlay-theme="flow"] body {
-    font-size: max(16px, min(calc(var(--chat-font-size) * 1.15), calc(var(--chat-font-size) + 2px)));
+    font-size: min(calc(var(--chat-font-size) * 1.15), calc(var(--chat-font-size) + 2px));
 }
 
 html[data-overlay-theme="flow"] #chat .message {

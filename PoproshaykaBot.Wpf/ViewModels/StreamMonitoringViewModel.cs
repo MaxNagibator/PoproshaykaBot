@@ -380,7 +380,7 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
             if (status != StreamMonitoringStatus.Disconnected)
             {
                 _activeMonitoringRole = role;
-                Broadcaster.Apply(status, detail);
+                Broadcaster.Apply(status, detail, tooltipSuffix);
             }
             else if (resetWhenDisconnected)
             {
@@ -389,7 +389,7 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
             }
             else if (_activeMonitoringRole is null || _activeMonitoringRole == role)
             {
-                Broadcaster.Apply(status, detail);
+                Broadcaster.Apply(status, detail, tooltipSuffix);
             }
 
             UpdateVisibility();

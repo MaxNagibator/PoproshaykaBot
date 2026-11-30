@@ -107,6 +107,26 @@ public sealed class ShellViewModelTests
         Assert.That(harness.Shell.IsNavCollapsed, Is.True, "При расширении окна должно сохраняться ручное сворачивание пользователя.");
     }
 
+    [Test]
+    public void UpdateAutoNavCollapse_ManualExpandInNarrowWindow_PreservesSavedCollapsedPreference()
+    {
+        var time = new ManualTimeProvider();
+        using var harness = CreateHarness(time);
+
+        harness.Shell.IsNavCollapsed = true;
+        Assert.That(harness.Preferences.NavCollapsed, Is.True);
+
+        harness.Shell.UpdateAutoNavCollapse(960, 1.0);
+        Assert.That(harness.Shell.IsNavCollapsed, Is.True);
+
+        harness.Shell.IsNavCollapsed = false;
+        Assert.That(harness.Preferences.NavCollapsed, Is.True,
+            "Временное разворачивание меню в узком окне не должно сбрасывать сохранённое свёрнутое состояние.");
+
+        harness.Shell.UpdateAutoNavCollapse(1280, 1.0);
+        Assert.That(harness.Shell.IsNavCollapsed, Is.True);
+    }
+
     private static ShellTestHarness CreateHarness(ManualTimeProvider time)
     {
         var dir = Directory.CreateTempSubdirectory("poproshayka-shell-");

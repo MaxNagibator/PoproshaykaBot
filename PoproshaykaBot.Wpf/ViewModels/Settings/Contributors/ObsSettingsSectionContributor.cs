@@ -51,6 +51,8 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
     private ObsChatSettings _obsChatDraft = new();
     private string _obsChatBaselineJson = string.Empty;
     private bool _suppressReloadDirty;
+    private bool _hasFailedCacheRefresh;
+    private long _refreshGeneration;
 
     public ObsSettingsSectionContributor(
         ObsIntegrationSectionViewModel obsIntegration,
@@ -128,6 +130,8 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
         _httpServer.LoadSettings(session.Settings.Twitch);
         _obsChat.LoadFrom(_obsChatDraft);
         _obsIntegration.Load(_obsIntegrationDraft);
+        Interlocked.Increment(ref _refreshGeneration);
+        _hasFailedCacheRefresh = false;
         UpdateCacheRefreshHint(_obsIntegrationDraft);
     }
 
@@ -244,28 +248,43 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
         ObsIntegrationService obsIntegration,
         IReadOnlyList<string> sourceNames)
     {
+        var generation = Interlocked.Increment(ref _refreshGeneration);
+
         try
         {
-            var anySucceeded = false;
+            var allSucceeded = true;
             foreach (var sourceName in sourceNames)
             {
-                if (await obsIntegration.TryRefreshBrowserSourceAsync(sourceName, CancellationToken.None))
+                if (!await obsIntegration.TryRefreshBrowserSourceAsync(sourceName, CancellationToken.None))
                 {
-                    anySucceeded = true;
+                    allSucceeded = false;
                 }
             }
 
-            if (anySucceeded)
+            if (Volatile.Read(ref _refreshGeneration) != generation)
             {
-                _obsChat.ClearCacheRefreshHint();
+                return;
+            }
+
+            if (allSucceeded)
+            {
+                _hasFailedCacheRefresh = false;
+                UpdateCacheRefreshHint(_obsIntegrationDraft);
             }
             else
             {
+                _hasFailedCacheRefresh = true;
                 _obsChat.SetCacheRefreshHint(FailedRefreshCacheHint);
             }
         }
         catch (Exception)
         {
+            if (Volatile.Read(ref _refreshGeneration) != generation)
+            {
+                return;
+            }
+
+            _hasFailedCacheRefresh = true;
             _obsChat.SetCacheRefreshHint(FailedRefreshCacheHint);
         }
     }
@@ -274,13 +293,21 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
     {
         if (_obsIntegrationService is not { IsConnected: true })
         {
+            _hasFailedCacheRefresh = false;
             _obsChat.SetCacheRefreshHint(DisconnectedCacheHint);
             return;
         }
 
         if (NormalizeChatRefreshSources(integrationSettings).Count == 0)
         {
+            _hasFailedCacheRefresh = false;
             _obsChat.SetCacheRefreshHint(EmptyRefreshSourcesCacheHint);
+            return;
+        }
+
+        if (_hasFailedCacheRefresh)
+        {
+            _obsChat.SetCacheRefreshHint(FailedRefreshCacheHint);
             return;
         }
 

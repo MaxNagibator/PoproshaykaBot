@@ -558,8 +558,8 @@ public class DiagnosticsCardTests
         using var vm = new PoproshaykaBot.Wpf.ViewModels.StreamMonitoringViewModel(
             bus,
             registry,
-            ytMonitor,
-            ytChat);
+            youtubeMonitorDiagnostics: ytMonitor,
+            youtubeChatDiagnostics: ytChat);
 
         await bus.PublishAsync(new PoproshaykaBot.Core.Infrastructure.Events.Streaming.StreamMonitoringStatusChanged(
             PoproshaykaBot.Core.Platforms.StreamingPlatform.YouTube,

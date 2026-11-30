@@ -1449,27 +1449,47 @@ internal sealed class YouTubeChatIngestionService(
         await PublishChatStatusIfChangedAsync(ct).ConfigureAwait(false);
     }
 
-    private Task PublishChatStatusIfChangedAsync(CancellationToken ct)
+    private async Task PublishChatStatusIfChangedAsync(CancellationToken ct)
     {
         ConnectionState state;
         ChatReadIssue issue;
+        ConnectionState previousPublishedState;
+        ChatReadIssue previousPublishedIssue;
 
         lock (_sync)
         {
             if (_disposed || (_publishedState == _state && _publishedIssue == _issue))
             {
-                return Task.CompletedTask;
+                return;
             }
 
+            previousPublishedState = _publishedState;
+            previousPublishedIssue = _publishedIssue;
             _publishedState = _state;
             _publishedIssue = _issue;
             state = _state;
             issue = _issue;
         }
 
-        return eventBus.PublishAsync(
-            new PlatformChatStatusChanged(StreamingPlatform.YouTube, state, issue),
-            ct);
+        try
+        {
+            await eventBus.PublishAsync(
+                new PlatformChatStatusChanged(StreamingPlatform.YouTube, state, issue),
+                ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_sync)
+            {
+                if (_publishedState == state && _publishedIssue == issue)
+                {
+                    _publishedState = previousPublishedState;
+                    _publishedIssue = previousPublishedIssue;
+                }
+            }
+
+            throw;
+        }
     }
 
     private void OnAuthorizationRefreshed(PlatformAuthorizationRefreshed @event)

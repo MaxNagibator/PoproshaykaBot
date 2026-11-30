@@ -283,6 +283,8 @@ public sealed class StatusBarTelemetryTests
         var viewersChip = FindNamedElement(statusBar, "Сводка зрителей");
         var twitchPill = FindNamedElement(statusBar, "Twitch");
         var youtubePill = FindNamedElement(statusBar, "YouTube");
+        var youtubeGroup = monitoring.Groups.Single(static g => g.Platform == StreamingPlatform.YouTube);
+        var youtubeBroadcasterIndicator = FindNamedElement(statusBar, youtubeGroup.Broadcaster.Tooltip);
 
         Assert.Multiple(() =>
         {
@@ -292,7 +294,58 @@ public sealed class StatusBarTelemetryTests
             Assert.That(twitchPill!.ActualWidth, Is.GreaterThan(60));
             Assert.That(youtubePill, Is.Not.Null);
             Assert.That(youtubePill!.ActualWidth, Is.GreaterThan(60));
+            Assert.That(youtubeBroadcasterIndicator, Is.Not.Null);
         });
+    }
+
+    [Test]
+    public async Task Подсказка_стримера_YouTube_содержит_интервал_опроса_при_активном_UsesChatStatusForBotIndicator()
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var youtube = new StubPlatform(StreamingPlatform.YouTube, "YouTube")
+        {
+            UsesChatStatusForBotIndicator = true,
+            ChatStatusProvider = _ => new(ConnectionState.Connected, "UC1", DateTimeOffset.UtcNow, null, ChatReadIssue.None),
+        };
+        var ytMonitor = new StubYouTubeMonitorDiagnostics(new(
+            true,
+            StreamStatus.Online,
+            YouTubeMonitorIssue.None,
+            "UC1",
+            "vid-1",
+            "chat-1",
+            1,
+            DateTimeOffset.UtcNow,
+            0,
+            YouTubeMonitoringTransport.InnerTubeDiscovery,
+            TimeSpan.FromSeconds(60)));
+        var ytChat = new StubYouTubeChatDiagnostics(new(
+            ConnectionState.Connected,
+            YouTubeChatTransport.InnerTube,
+            ChatReadIssue.None,
+            "YT",
+            "chat-1",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            1,
+            0,
+            0,
+            TimeSpan.FromSeconds(5)));
+
+        using var vm = new StreamMonitoringViewModel(
+            bus,
+            new StubPlatformRegistry(youtube),
+            youtubeMonitorDiagnostics: ytMonitor,
+            youtubeChatDiagnostics: ytChat);
+
+        await bus.PublishAsync(new StreamMonitoringStatusChanged(
+            StreamingPlatform.YouTube,
+            PlatformAuthRole.Bot,
+            StreamMonitoringStatus.Connected));
+
+        var ytGroup = vm.Groups.Single(static g => g.Platform == StreamingPlatform.YouTube);
+        Assert.That(ytGroup.Broadcaster.Tooltip, Does.Contain("Опрос каждые ~60 с").And.Contain("чат: опрос каждые ~5 с"));
     }
 
     [TestCase(1.0)]
@@ -412,5 +465,15 @@ public sealed class StatusBarTelemetryTests
         public StreamInfo? CurrentStream => Info;
         public StreamStatusSnapshot GetSnapshot() => new(Status, Info, null);
         public Task RefreshLiveSnapshotAsync() => Task.CompletedTask;
+    }
+
+    private sealed class StubYouTubeMonitorDiagnostics(YouTubeMonitoringStatus status) : IYouTubeMonitorDiagnostics
+    {
+        public YouTubeMonitoringStatus CaptureDiagnostics() => status;
+    }
+
+    private sealed class StubYouTubeChatDiagnostics(YouTubeChatStatus status) : IYouTubeChatDiagnostics
+    {
+        public YouTubeChatStatus CaptureDiagnostics() => status;
     }
 }

@@ -1642,6 +1642,56 @@ public class YouTubeChatIngestionServiceTests
         });
     }
 
+    [Test]
+    public async Task PublishChatStatus_Rolls_Back_Published_State_When_EventBus_Fails()
+    {
+        var shouldFail = true;
+        var published = new List<PlatformChatStatusChanged>();
+        var failingBus = Substitute.For<IEventBus>();
+        failingBus.Subscribe<PlatformAuthorizationRefreshed>(Arg.Any<Func<PlatformAuthorizationRefreshed, CancellationToken, Task>>())
+            .Returns(Substitute.For<IDisposable>());
+        failingBus.PublishAsync(Arg.Any<PlatformChatStatusChanged>(), Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
+            {
+                if (shouldFail)
+                {
+                    return Task.FromException(new InvalidOperationException("bus failure"));
+                }
+
+                published.Add(callInfo.ArgAt<PlatformChatStatusChanged>(0));
+                return Task.CompletedTask;
+            });
+
+        var broadcastSource = new MutableBroadcastSource();
+        using var service = new YouTubeChatIngestionService(
+            new FakeStreamClient(_ => []),
+            new FakePollingClient((_, _) => Task.FromResult(new YouTubeLiveChatBatch([], null, TimeSpan.FromSeconds(5), null))),
+            new YouTubeChatMessageMapper(),
+            broadcastSource,
+            _sessionContext,
+            _authService,
+            _accountsStore,
+            _quotaGovernor,
+            failingBus,
+            _clock,
+            NullLogger<YouTubeChatIngestionService>.Instance,
+            _settingsStore);
+
+        Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.RunSingleIterationAsync(CancellationToken.None));
+        Assert.That(published, Is.Empty);
+
+        shouldFail = false;
+        await service.RunSingleIterationAsync(CancellationToken.None);
+
+        Assert.That(published, Has.Count.EqualTo(1));
+        Assert.Multiple(() =>
+        {
+            Assert.That(published[0].State, Is.EqualTo(ConnectionState.Connecting));
+            Assert.That(published[0].Issue, Is.EqualTo(ChatReadIssue.WaitingForActiveBroadcast));
+        });
+    }
+
     private PipelineHarness CreatePipelineHarness(
         YouTubeChatIngestionService ingestion,
         YouTubeStreamMonitor monitor)

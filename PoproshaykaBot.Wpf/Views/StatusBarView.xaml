@@ -16,6 +16,7 @@
             <StackPanel Orientation="Horizontal"
                         Margin="4,0"
                         ToolTip="{Binding Tooltip}"
+                        AutomationProperties.Name="{Binding Tooltip}"
                         Visibility="{Binding IsReported, Converter={StaticResource BoolToVisibility}}">
                 <Ellipse Width="7"
                          Height="7"

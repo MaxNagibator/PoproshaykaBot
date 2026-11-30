@@ -38,6 +38,7 @@ public partial class MainWindow : Window
 
         Loaded += OnMainWindowLoaded;
         Unloaded += OnMainWindowUnloaded;
+        Closed += OnMainWindowClosed;
         SizeChanged += OnMainWindowSizeChanged;
         FontScaleManager.Changed += OnFontScaleChanged;
         Closing += OnClosing;
@@ -135,8 +136,13 @@ public partial class MainWindow : Window
 
     private void OnMainWindowUnloaded(object sender, RoutedEventArgs e)
     {
-        FontScaleManager.Changed -= OnFontScaleChanged;
         DetachNavigationAutomationIds();
+    }
+
+    private void OnMainWindowClosed(object? sender, EventArgs e)
+    {
+        Closed -= OnMainWindowClosed;
+        FontScaleManager.Changed -= OnFontScaleChanged;
     }
 
     private void OnMainWindowSizeChanged(object sender, SizeChangedEventArgs e)

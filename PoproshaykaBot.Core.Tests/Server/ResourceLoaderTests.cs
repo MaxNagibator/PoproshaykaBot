@@ -70,6 +70,7 @@ public sealed class ResourceLoaderTests
             Assert.That(flowCss, Does.Contain("data-overlay-theme=\"flow\""));
             Assert.That(flowCss, Does.Contain("flow-shape"));
             Assert.That(flowCss, Does.Contain("flow-medal"));
+            Assert.That(flowCss, Does.Not.Contain("max(16px"));
         }
     }
 

@@ -686,7 +686,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
 
     protected override void OnNavCollapsedChanged(bool value)
     {
-        if (_applyingAutoNavCollapse)
+        if (_applyingAutoNavCollapse || (_isAutoNavCollapsed && !value))
         {
             return;
         }
