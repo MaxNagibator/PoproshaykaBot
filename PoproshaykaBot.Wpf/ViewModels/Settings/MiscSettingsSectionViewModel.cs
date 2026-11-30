@@ -8,7 +8,6 @@ using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels.Tiles;
 using System.IO;
-using System.Reflection;
 using System.Text.Json;
 
 namespace PoproshaykaBot.Wpf.ViewModels.Settings;
@@ -47,9 +46,7 @@ public sealed partial class MiscSettingsSectionViewModel : ObservableObject, IDi
     [RelayCommand]
     private void ShowAbout()
     {
-        var version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "Неизвестно";
-
-        _dialogService.Info("О программе", $"PoproshaykaBot\n\nВерсия: {version}\n\nTwitch бот для стримеров");
+        _dialogService.Info("О программе", $"PoproshaykaBot\n\nВерсия: {AppInfo.Version}\n\nTwitch бот для стримеров");
     }
 
     [RelayCommand]

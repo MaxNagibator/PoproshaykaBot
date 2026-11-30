@@ -23,7 +23,7 @@
 .EXAMPLE
     pwsh ./scripts/publish.ps1
     pwsh ./scripts/publish.ps1 -Arch x64 -Variant portable
-    pwsh ./scripts/publish.ps1 -Version 3.0.0.4
+    pwsh ./scripts/publish.ps1 -Version 3.2.0
 #>
 
 [CmdletBinding()]
