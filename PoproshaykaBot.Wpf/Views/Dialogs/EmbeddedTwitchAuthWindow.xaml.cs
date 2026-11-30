@@ -38,7 +38,7 @@ public partial class EmbeddedTwitchAuthWindow : Window
         Closing += OnClosing;
         Closed += OnClosed;
         Dispatcher.ShutdownStarted += OnShutdownStarted;
-        _themeBackground = WebViewThemeBackground.Attach(WebView);
+        _themeBackground = WebViewThemeBackground.Attach(WebView, syncPreferredColorScheme: true);
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -148,12 +148,7 @@ public partial class EmbeddedTwitchAuthWindow : Window
                 return false;
             }
 
-            WebView.CoreWebView2.Profile.PreferredColorScheme = ThemeManager.Current?.IsDark switch
-            {
-                true => CoreWebView2PreferredColorScheme.Dark,
-                false => CoreWebView2PreferredColorScheme.Light,
-                null => CoreWebView2PreferredColorScheme.Auto,
-            };
+            _themeBackground.ApplyPreferredColorScheme();
             WebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
 
             return true;

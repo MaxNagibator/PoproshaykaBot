@@ -36,7 +36,7 @@ public partial class EmbeddedPlatformChatLoginWindow : Window
         Closing += OnClosing;
         Closed += OnClosed;
         Dispatcher.ShutdownStarted += OnShutdownStarted;
-        _themeBackground = WebViewThemeBackground.Attach(WebView);
+        _themeBackground = WebViewThemeBackground.Attach(WebView, syncPreferredColorScheme: true);
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -212,12 +212,7 @@ public partial class EmbeddedPlatformChatLoginWindow : Window
                 return false;
             }
 
-            WebView.CoreWebView2.Profile.PreferredColorScheme = ThemeManager.Current?.IsDark switch
-            {
-                true => CoreWebView2PreferredColorScheme.Dark,
-                false => CoreWebView2PreferredColorScheme.Light,
-                null => CoreWebView2PreferredColorScheme.Auto,
-            };
+            _themeBackground.ApplyPreferredColorScheme();
             WebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
             WebView.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
             WebView.CoreWebView2.SourceChanged += OnSourceChanged;

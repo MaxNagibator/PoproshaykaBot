@@ -103,6 +103,8 @@ public sealed class TwitchChatPlatform(
 
     public bool SupportsChatClutterBlocking => true;
 
+    public bool AppliesPreferredColorScheme => true;
+
     public string NativeChatUnavailableHeading => "Канал не указан";
 
     public string NativeChatUnavailableDescription => "Укажите канал в настройках Twitch, чтобы открыть чат.";
@@ -117,7 +119,7 @@ public sealed class TwitchChatPlatform(
 
         return string.IsNullOrWhiteSpace(login)
             ? null
-            : $"https://www.twitch.tv/popout/{Uri.EscapeDataString(login)}/chat?popout=";
+            : $"https://www.twitch.tv/popout/{Uri.EscapeDataString(login)}/chat?{(isDarkTheme ? "darkpopout=&" : string.Empty)}popout=";
     }
 
     public string? BuildStreamUrl(StreamInfo? stream = null)

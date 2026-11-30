@@ -209,6 +209,8 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
 
     public bool HasMultiplePlatforms => Modes.Count > 1;
 
+    public bool IsDarkTheme => _isDarkTheme;
+
     public bool IsYouTubeCollapsed => SelectedMode.Platform == _primaryPlatform && !SelectedMode.IsSplit;
 
     public string YouTubeCollapseButtonText => IsYouTubeCollapsed ? "Показать YouTube" : "Свернуть YouTube";
@@ -262,26 +264,17 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         }
 
         _isDarkTheme = isDarkTheme;
-        RefreshChat();
-        if (PrimaryChat is { IsShown: true, AppliesPreferredColorScheme: true })
-        {
-            OpenRequested?.Invoke(PrimaryChat, true);
-        }
-
-        if (SecondaryChat is { IsShown: true, AppliesPreferredColorScheme: true })
-        {
-            OpenRequested?.Invoke(SecondaryChat, true);
-        }
+        RefreshChat(themeChanged: true);
     }
 
     private void OnYouTubeSettingsChanged()
     {
-        InvokeOnUi(RefreshChat);
+        InvokeOnUi(() => RefreshChat());
     }
 
     private void OnChannelCatalogChanged(object? sender, EventArgs e)
     {
-        InvokeOnUi(RefreshChat);
+        InvokeOnUi(() => RefreshChat());
     }
 
     private void InvokeOnUi(Action action)
@@ -488,7 +481,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         }
     }
 
-    private void RefreshChat()
+    private void RefreshChat(bool themeChanged = false)
     {
         if (_isGalleryPreview)
         {
@@ -517,10 +510,18 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         {
             OpenRequested?.Invoke(PrimaryChat, false);
         }
+        else if (themeChanged && PrimaryChat is { IsShown: true, AppliesPreferredColorScheme: true, ChannelUri: not null })
+        {
+            OpenRequested?.Invoke(PrimaryChat, true);
+        }
 
         if (secondaryChanged)
         {
             OpenRequested?.Invoke(SecondaryChat, false);
+        }
+        else if (themeChanged && SecondaryChat is { IsShown: true, AppliesPreferredColorScheme: true, ChannelUri: not null })
+        {
+            OpenRequested?.Invoke(SecondaryChat, true);
         }
     }
 
