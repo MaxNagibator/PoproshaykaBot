@@ -170,7 +170,7 @@ public static class LegacyDataImporter
 
         if (dashboardMigration is not null)
         {
-            ReconcileImportedDashboardLayout(settingsDirectory, copied, migratedSettingsFiles, inPlace, dashboardMigration, logger);
+            ReconcileImportedDashboardLayout(settingsDirectory, copied, migratedSettingsFiles, failures, inPlace, dashboardMigration, logger);
         }
 
         var authorizationTouched = copied.Select(Path.GetFileName).Concat(migratedSettingsFiles)
@@ -322,6 +322,7 @@ public static class LegacyDataImporter
         string settingsDirectory,
         List<string> copied,
         List<string> migratedSettingsFiles,
+        List<LegacyImportFailure> failures,
         bool inPlace,
         DashboardLayoutMigrationOptions options,
         ILogger? logger)
@@ -344,7 +345,17 @@ public static class LegacyDataImporter
         }
 
         var store = new DashboardLayoutStore(filePath: targetPath);
-        var current = store.LoadDashboard();
+        DashboardLayoutSettings? current;
+        try
+        {
+            current = store.LoadDashboard();
+        }
+        catch (Exception exception)
+        {
+            logger?.LogError(exception, "Импорт данных: не удалось прочитать раскладку дашборда {File} для миграции", targetPath);
+            failures.Add(new(relativeTarget, exception.Message));
+            return;
+        }
 
         if (current is not null
             && !DashboardLayoutReconciler.NeedsMigrationReset(current, hostTypeIds: null, options.ModernMarkerTypeIds))
@@ -352,13 +363,25 @@ public static class LegacyDataImporter
             return;
         }
 
-        if (current is not null)
+        if (!store.TryCreateBackup("pre-migration"))
         {
-            store.TryCreateBackup("pre-migration");
+            failures.Add(new(relativeTarget, "Резервная копия не создана, файл оставлен без изменений"));
+            logger?.LogError("Импорт данных: {File} не перезаписан – не удалось создать резервную копию прежнего файла",
+                relativeTarget);
+            return;
         }
 
         var reset = DashboardLayoutReconciler.ResetToSafePreset(options.SafePreset, current);
-        store.SaveDashboard(reset);
+        try
+        {
+            store.SaveDashboard(reset);
+        }
+        catch (Exception exception)
+        {
+            logger?.LogError(exception, "Импорт данных: не удалось сохранить мигрированную раскладку дашборда {File}", targetPath);
+            failures.Add(new(relativeTarget, exception.Message));
+            return;
+        }
 
         if (!migratedSettingsFiles.Contains(SettingsFileNames.DashboardLayoutFileName, StringComparer.OrdinalIgnoreCase))
         {

@@ -115,6 +115,8 @@
         <DataTemplate x:Key="ChatTileZoomControlTemplate"
                       DataType="{x:Type tiles:ChatDisplayTileViewModel}">
             <Button Command="{Binding ToggleZoomPanelCommand}"
+                    IsEnabled="{Binding IsZoomControlEnabled}"
+                    Visibility="{Binding IsZoomControlVisible, Converter={StaticResource BoolToVisibility}}"
                     ToolTip="Масштаб шрифта чата (Аа) – также Ctrl + колесо мыши"
                     AutomationProperties.Name="Масштаб шрифта чата"
                     Style="{StaticResource Button.Secondary}"

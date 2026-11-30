@@ -387,6 +387,9 @@ public sealed class StreamAndChannelsTileTests
 
         public Task EvaluateStartupPendingAsync(StreamingPlatform platform, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
+
+        public Task ClearActiveChannelAsync(StreamingPlatform platform, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
     }
 
     private sealed class FlakyApplier : IChannelInformationApplier

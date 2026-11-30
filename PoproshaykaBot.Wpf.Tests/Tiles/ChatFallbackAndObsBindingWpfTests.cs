@@ -243,6 +243,140 @@ internal sealed class ChatFallbackAndObsBindingWpfTests
         }
     }
 
+    [Test]
+    public void ChannelCatalogSettings_WarnsWhenTwoChannelsOnSamePlatformShareObsOutput()
+    {
+        var catalog = new ChannelCatalogStore(NullLogger<ChannelCatalogStore>.Instance, Path.Combine(_tempDir, "channels-dup.json"));
+        catalog.Save(new ChannelsSettings
+        {
+            Channels =
+            [
+                new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC1", DisplayName = "Edu", IsConfigured = true, ObsOutputName = "YouTube" },
+                new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC2", DisplayName = "Gaming", IsConfigured = true },
+                new() { Platform = StreamingPlatform.Twitch, ChannelId = "TW1", DisplayName = "TwitchMain", IsConfigured = true, ObsOutputName = "YouTube" },
+            ],
+        });
+
+        var vm = new ChannelCatalogSettingsSectionViewModel(catalog)
+        {
+            SelectedPlatform = StreamingPlatform.YouTube,
+        };
+        vm.Load();
+
+        var second = vm.VisibleChannels.Single(c => c.ChannelId == "UC2");
+        Assert.That(second.ObsOutputDuplicateWarning, Is.Null);
+
+        second.ObsOutputName = "YouTube";
+        Assert.That(second.ObsOutputDuplicateWarning, Does.Contain("Edu"));
+
+        second.ClearObsOutputCommand.Execute(null);
+        Assert.That(second.ObsOutputDuplicateWarning, Is.Null);
+    }
+
+    [Test]
+    public async Task ChatFallback_SetSwitchChannelChoices_PreservesListInstanceWhenChoicesUnchanged()
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var catalog = new ChannelCatalogStore(NullLogger<ChannelCatalogStore>.Instance, Path.Combine(_tempDir, "channels-choices.json"));
+        catalog.Save(new ChannelsSettings
+        {
+            Channels =
+            [
+                new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC1", DisplayName = "EduChannel", IsConfigured = true },
+                new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC2", DisplayName = "GamingChannel", IsConfigured = true },
+            ],
+            Platforms = [new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = "UC1" }],
+        });
+
+        using var tile = CreateTile(
+            bus,
+            catalog: catalog,
+            connection: new FakeConnectionController(BotLifecyclePhase.Connected),
+            switchCoordinator: new FakeSwitchCoordinator());
+
+        var initialChoices = tile.SecondaryChat.SwitchChannelChoices;
+        var initialSelected = tile.SecondaryChat.SelectedSwitchChannel;
+
+        await bus.PublishAsync(new ChannelMonitoringStateChanged(
+            StreamingPlatform.YouTube,
+            new ChannelKey(StreamingPlatform.YouTube, "UC2"),
+            new ChannelMonitoringSnapshot(
+                new ChannelKey(StreamingPlatform.YouTube, "UC2"),
+                "GamingChannel",
+                ChannelMonitoringAvailability.Active,
+                MonitoringUnavailableReason.None,
+                null,
+                StreamStatus.Offline,
+                null,
+                DateTimeOffset.UtcNow,
+                false)));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(tile.SecondaryChat.SwitchChannelChoices, Is.SameAs(initialChoices));
+            Assert.That(tile.SecondaryChat.SelectedSwitchChannel, Is.SameAs(initialSelected));
+        }
+    }
+
+    [Test]
+    public void ChatFallback_WhenPlatformDisabled_DoesNotShowConnectPlatformButton()
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-disabled.json"));
+        var displayStore = new ChatDisplayStore(NullLogger<ChatDisplayStore>.Instance, _tempDir);
+        var registry = new ChatPlatformRegistry(
+        [
+            new FakeChatPlatform(StreamingPlatform.Twitch, "Twitch", new FakeStreamStatus(), requiresOnlineStream: false, isEnabled: false),
+            new FakeChatPlatform(StreamingPlatform.YouTube, "YouTube", new FakeStreamStatus(), requiresOnlineStream: true, configuredChannel: "Edu", isEnabled: false),
+        ]);
+
+        using var tile = new ChatDisplayTileViewModel(
+            settings,
+            new FakeTargetChannelProvider(),
+            NullLogger<ChatDisplayTileViewModel>.Instance,
+            new FakeShellLauncher(),
+            new FakeDialogService(),
+            bus,
+            displayStore,
+            registry,
+            connectionManager: new FakeConnectionController(BotLifecyclePhase.Idle));
+
+        // Имитируем неподключённый чат отключённой площадки без внешнего URL (чтобы не было и fallback-кнопки браузера).
+        tile.PrimaryChat.SetSwitchChannelChoices([], null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tile.SecondaryChat.FallbackActionText, Is.Not.EqualTo("Подключить площадку"));
+            Assert.That(tile.SecondaryChat.FallbackHeading, Is.EqualTo("YouTube не подключён"));
+        });
+
+        var disabledNoExternal = new FakeChatPlatform(
+            StreamingPlatform.Twitch,
+            "Twitch",
+            new FakeStreamStatus(),
+            requiresOnlineStream: false,
+            configuredChannel: "streamer",
+            isEnabled: false,
+            nativeChatUrl: null,
+            streamUrl: null);
+        var registry2 = new ChatPlatformRegistry([disabledNoExternal]);
+        using var tile2 = new ChatDisplayTileViewModel(
+            settings,
+            new FakeTargetChannelProvider(),
+            NullLogger<ChatDisplayTileViewModel>.Instance,
+            new FakeShellLauncher(),
+            new FakeDialogService(),
+            bus,
+            displayStore,
+            registry2,
+            connectionManager: new FakeConnectionController(BotLifecyclePhase.Idle));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tile2.PrimaryChat.FallbackActionText, Is.Null);
+            Assert.That(tile2.PrimaryChat.FallbackActionCommand, Is.Null);
+        });
+    }
+
     private ChatDisplayTileViewModel CreateTile(
         IEventBus bus,
         ChannelCatalogStore? catalog = null,
@@ -326,6 +460,7 @@ internal sealed class ChatFallbackAndObsBindingWpfTests
         public Task DismissAutoDiscoverPromptAsync(StreamingPlatform platform, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task EvaluateStartupPendingAsync(StreamingPlatform platform, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ClearActiveChannelAsync(StreamingPlatform platform, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class FakePlatformChannelMonitor(StreamingPlatform platform) : IPlatformChannelMonitor
@@ -403,12 +538,15 @@ internal sealed class ChatFallbackAndObsBindingWpfTests
         string displayName,
         IStreamStatus streamStatus,
         bool requiresOnlineStream,
-        string? configuredChannel = "streamer") : IChatPlatform
+        string? configuredChannel = "streamer",
+        bool isEnabled = true,
+        string? nativeChatUrl = "https://example.com/chat",
+        string? streamUrl = "https://example.com/stream") : IChatPlatform
     {
         public StreamingPlatform Id => id;
         public string DisplayName => displayName;
         public PlatformCapabilities Capabilities => PlatformCapabilities.None;
-        public bool IsEnabled => true;
+        public bool IsEnabled => isEnabled;
         public bool IsConnected => false;
         public bool UsesChannelCatalog => id == StreamingPlatform.YouTube;
         public bool RequiresOnlineStreamForNativeChat => requiresOnlineStream;
@@ -416,7 +554,7 @@ internal sealed class ChatFallbackAndObsBindingWpfTests
         public IStreamStatus StreamStatus => streamStatus;
         public IPlatformMessenger Messenger => throw new NotSupportedException();
         public string? BuildNativeChatUrl(StreamInfo? stream, string? fallbackChannel, bool darkTheme) =>
-            requiresOnlineStream && stream is null ? null : "https://example.com/chat";
-        public string? BuildStreamUrl(StreamInfo? stream = null) => "https://example.com/stream";
+            requiresOnlineStream && stream is null ? null : nativeChatUrl;
+        public string? BuildStreamUrl(StreamInfo? stream = null) => streamUrl;
     }
 }

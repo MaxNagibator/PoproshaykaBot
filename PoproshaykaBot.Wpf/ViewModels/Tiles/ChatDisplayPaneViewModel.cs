@@ -242,14 +242,41 @@ public sealed partial class ChatDisplayPaneViewModel(
         Func<ChatSwitchChannelOption, Task>? switchChannelAsync)
     {
         _switchChannelAsync = switchChannelAsync;
-        var previousId = SelectedSwitchChannel?.ChannelId;
-        SwitchChannelChoices = choices;
-        SelectedSwitchChannel = choices.FirstOrDefault(c => string.Equals(c.ChannelId, previousId, StringComparison.Ordinal))
-            ?? choices.FirstOrDefault(static c => c.IsOnline)
-            ?? (choices.Count > 0 ? choices[0] : null);
+
+        var sameSet = HasSameSwitchChannelIdentity(SwitchChannelChoices, choices);
+        if (!sameSet)
+        {
+            var previousId = SelectedSwitchChannel?.ChannelId;
+            SwitchChannelChoices = choices;
+            SelectedSwitchChannel = choices.FirstOrDefault(c => string.Equals(c.ChannelId, previousId, StringComparison.Ordinal))
+                ?? choices.FirstOrDefault(static c => c.IsOnline)
+                ?? (choices.Count > 0 ? choices[0] : null);
+        }
+
         SwitchChannelCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(FallbackActionCommand));
         OnPropertyChanged(nameof(FallbackActionText));
+    }
+
+    private static bool HasSameSwitchChannelIdentity(
+        IReadOnlyList<ChatSwitchChannelOption> current,
+        IReadOnlyList<ChatSwitchChannelOption> next)
+    {
+        if (current.Count != next.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < current.Count; i++)
+        {
+            if (!string.Equals(current[i].ChannelId, next[i].ChannelId, StringComparison.Ordinal)
+                || !string.Equals(current[i].DisplayName, next[i].DisplayName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private string ResolveSwitchActionText()

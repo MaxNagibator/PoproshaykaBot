@@ -716,8 +716,10 @@ public sealed class WebViewTileModalHidingTests
         {
             Assert.That(hiddenChat.Visibility, Is.EqualTo(Visibility.Visible));
             Assert.That(hiddenChat.Description, Does.Contain("Нажмите «Готово» вверху"));
-            Assert.That(zoomAction, Is.Not.Null);
-            Assert.That(zoomAction!.Icon, Is.EqualTo(PackIconLucideKind.ALargeSmall));
+            Assert.That(zoomAction, Is.Null, "В HeaderActions не должно быть дубля кнопки масштаба.");
+            Assert.That(viewModel.IsZoomControlVisible, Is.True);
+            Assert.That(viewModel.IsZoomControlEnabled, Is.True);
+            Assert.That(viewModel.ToggleZoomPanelCommand.CanExecute(null), Is.True);
             Assert.That(viewModel.ZoomPercentText, Is.EqualTo("75 %"));
             Assert.That(zoomPanel.Visibility, Is.EqualTo(Visibility.Collapsed));
         }
@@ -736,6 +738,14 @@ public sealed class WebViewTileModalHidingTests
 
         viewModel.ZoomOutCommand.Execute(null);
         Assert.That(viewModel.ZoomFactor, Is.EqualTo(0.75).Within(0.001));
+
+        viewModel.PrimaryChat.ShowRuntimeMissingFallback();
+        viewModel.UpdateWebViewActions();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsZoomControlEnabled, Is.False);
+            Assert.That(viewModel.ToggleZoomPanelCommand.CanExecute(null), Is.False);
+        }
     }
 
     private sealed class StubWebChatLogin(PoproshaykaBot.Wpf.Infrastructure.PlatformWebChatLoginResult result)

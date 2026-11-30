@@ -4,6 +4,7 @@ using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Platforms;
@@ -73,6 +74,10 @@ public interface IChannelSwitchCoordinator
         CancellationToken cancellationToken = default);
 
     Task EvaluateStartupPendingAsync(
+        StreamingPlatform platform,
+        CancellationToken cancellationToken = default);
+
+    Task ClearActiveChannelAsync(
         StreamingPlatform platform,
         CancellationToken cancellationToken = default);
 }
@@ -524,6 +529,53 @@ public sealed class ChannelSwitchCoordinator :
                 platform,
                 new ChannelKey(platform, routing.PreselectedNextChannelId),
                 cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async Task ClearActiveChannelAsync(
+        StreamingPlatform platform,
+        CancellationToken cancellationToken = default)
+    {
+        var slot = GetSlot(platform);
+        await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var currentActiveKey = ResolveCurrentActiveKey(platform);
+            if (_connectionManager is not null
+                && _connectionManager.GetPhase(platform) is BotLifecyclePhase.Connected or BotLifecyclePhase.Connecting)
+            {
+                await _connectionManager.StopAsync(platform).ConfigureAwait(false);
+            }
+
+            await _broadcastLifecycle.LeaveActiveChannelAsync(platform, currentActiveKey, cancellationToken).ConfigureAwait(false);
+            _chatPipelineHandler?.ResetChannel(platform, currentActiveKey);
+            _channelRegistry.Clear(platform);
+
+            var hadPrompt = false;
+            lock (slot.Sync)
+            {
+                if (slot.PendingCandidates.Count > 0)
+                {
+                    slot.PendingCandidates.Clear();
+                    hadPrompt = true;
+                }
+            }
+
+            if (hadPrompt)
+            {
+                await _eventBus.PublishAsync(new AutoDiscoverPromptChanged(platform, null), cancellationToken).ConfigureAwait(false);
+            }
+
+            _catalogStore.Mutate(settings =>
+            {
+                var ps = EnsurePlatformSettings(settings, platform);
+                ps.ActiveChannelId = null;
+                ps.PreselectedNextChannelId = null;
+            });
+        }
+        finally
+        {
+            slot.Gate.Release();
         }
     }
 

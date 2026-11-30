@@ -58,6 +58,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private readonly Dictionary<StreamingPlatform, string?> _draftPreselectedNext = [];
     private bool _suppressUpdates;
     private int _draftGeneration;
+    private string? _lastValidationWarning;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanResolveChannel), nameof(SupportsOwnChannelAuthorization), nameof(SupportsDefaultBotAuthorization),
@@ -911,17 +912,27 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             ? _allChannels.FirstOrDefault(c => c.Platform == item.Platform && !ReferenceEquals(c, item))
             : null;
         var switchedViaCoordinator = false;
-        if (wasActive && next is not null && _switchCoordinator is not null)
+        if (wasActive && _switchCoordinator is not null)
         {
-            var result = await _switchCoordinator.SwitchCatalogChannelAsync(next.ToEntry());
-            if (!result.Succeeded)
+            if (next is not null)
             {
-                SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
-                return;
-            }
+                var result = await _switchCoordinator.SwitchCatalogChannelAsync(next.ToEntry());
+                if (!result.Succeeded)
+                {
+                    SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
+                    return;
+                }
 
-            switchedViaCoordinator = true;
-            AcceptActiveSwitch(new(next.Platform, next.ChannelId));
+                switchedViaCoordinator = true;
+                AcceptActiveSwitch(new(next.Platform, next.ChannelId));
+            }
+            else
+            {
+                await _switchCoordinator.ClearActiveChannelAsync(item.Platform);
+                switchedViaCoordinator = true;
+                _initialActiveChannels[item.Platform] = null;
+                _initialPreselectedNext[item.Platform] = null;
+            }
         }
 
         _allChannels.Remove(item);
@@ -963,6 +974,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         SelectedChannel = VisibleChannels.FirstOrDefault(channel => channel.ChannelId == selectedId)
             ?? VisibleChannels.FirstOrDefault(channel => channel.IsActive)
             ?? VisibleChannels.FirstOrDefault();
+        RefreshObsOutputDuplicateWarnings(SelectedPlatform);
         OnPropertyChanged(nameof(HasChannels));
         OnPropertyChanged(nameof(VisibleChannelCount));
         OnPropertyChanged(nameof(HasMultipleChannels));
@@ -1089,6 +1101,22 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             return;
         }
 
+        RefreshObsOutputDuplicateWarnings(SelectedPlatform);
+
+        if (ValidateAssignments() is { } validationWarning)
+        {
+            _lastValidationWarning = validationWarning;
+            SetNotice(validationWarning, StatusSeverity.Warning);
+            return;
+        }
+
+        if (StatusNoticeSeverity == StatusSeverity.Warning
+            && string.Equals(StatusNotice, _lastValidationWarning, StringComparison.Ordinal))
+        {
+            StatusNotice = null;
+            _lastValidationWarning = null;
+        }
+
         RefreshPreselectedNextOptions();
         var written = _catalogStore.Mutate(settings => ApplyTo(settings, applyActive));
         if (written)
@@ -1101,6 +1129,20 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         Edited?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RefreshObsOutputDuplicateWarnings(StreamingPlatform platform)
+    {
+        var platformChannels = _allChannels.Where(channel => channel.Platform == platform).ToArray();
+        foreach (var channel in platformChannels)
+        {
+            var duplicate = platformChannels.FirstOrDefault(other =>
+                !ReferenceEquals(channel, other)
+                && ObsOutputNames.AreEquivalent(channel.ObsOutputName, other.ObsOutputName));
+            channel.ObsOutputDuplicateWarning = duplicate is not null
+                ? $"Выход OBS уже привязан к каналу «{duplicate.DisplayName}» – при старте этого выхода сработает первый канал по списку."
+                : null;
+        }
     }
 }
 
@@ -1137,6 +1179,9 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasObsOutput), nameof(AutomationSummary))]
     private string _obsOutputName;
+
+    [ObservableProperty]
+    private string? _obsOutputDuplicateWarning;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AutomationSummary))]

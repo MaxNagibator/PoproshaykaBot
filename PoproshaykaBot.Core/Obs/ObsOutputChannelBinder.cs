@@ -1,4 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
+using PoproshaykaBot.Core.Debugging;
+using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Platforms;
@@ -16,7 +18,9 @@ public sealed class ObsOutputChannelBinder(
     ILogger<ObsOutputChannelBinder> logger,
     IChannelSwitchCoordinator? switchCoordinator = null,
     IBotConnectionController? connectionController = null,
-    IChatPlatformRegistry? platformRegistry = null)
+    IChatPlatformRegistry? platformRegistry = null,
+    ITargetChannelProvider? targetChannelProvider = null,
+    IEventBus? eventBus = null)
     : IAppLifetimeComponent, IDisposable
 {
     private const string StreamStateChangedEvent = "StreamStateChanged";
@@ -25,7 +29,9 @@ public sealed class ObsOutputChannelBinder(
     private readonly Lock _stateLock = new();
     private readonly SemaphoreSlim _processGate = new(1, 1);
     private readonly HashSet<string> _activeSecondaryOutputs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<StreamingPlatform, (string OutputName, bool IsPrimaryStream)> _pendingReconnectAfterDisconnect = [];
     private CancellationTokenSource? _runCts;
+    private IDisposable? _connectionSubscription;
     private Task _pendingWork = Task.CompletedTask;
     private bool _lastPrimaryStreamActive;
     private bool _disposed;
@@ -39,14 +45,19 @@ public sealed class ObsOutputChannelBinder(
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         CancellationTokenSource? oldCts;
+        IDisposable? oldSub;
         lock (_stateLock)
         {
             oldCts = _runCts;
             _runCts = new CancellationTokenSource();
             _lastPrimaryStreamActive = false;
             _activeSecondaryOutputs.Clear();
+            _pendingReconnectAfterDisconnect.Clear();
+            oldSub = _connectionSubscription;
+            _connectionSubscription = eventBus?.Subscribe<PlatformConnectionChanged>(OnPlatformConnectionChanged);
         }
 
+        oldSub?.Dispose();
         if (oldCts is not null)
         {
             await oldCts.CancelAsync().ConfigureAwait(false);
@@ -61,14 +72,19 @@ public sealed class ObsOutputChannelBinder(
         client.EventReceived -= OnObsEventReceived;
 
         CancellationTokenSource? runCts;
+        IDisposable? sub;
         Task pending;
         lock (_stateLock)
         {
             runCts = _runCts;
             _runCts = null;
+            sub = _connectionSubscription;
+            _connectionSubscription = null;
+            _pendingReconnectAfterDisconnect.Clear();
             pending = _pendingWork;
         }
 
+        sub?.Dispose();
         if (runCts is not null)
         {
             await runCts.CancelAsync().ConfigureAwait(false);
@@ -99,12 +115,17 @@ public sealed class ObsOutputChannelBinder(
         client.EventReceived -= OnObsEventReceived;
 
         CancellationTokenSource? runCts;
+        IDisposable? sub;
         lock (_stateLock)
         {
             runCts = _runCts;
             _runCts = null;
+            sub = _connectionSubscription;
+            _connectionSubscription = null;
+            _pendingReconnectAfterDisconnect.Clear();
         }
 
+        sub?.Dispose();
         if (runCts is not null)
         {
             runCts.Cancel();
@@ -158,6 +179,10 @@ public sealed class ObsOutputChannelBinder(
             var wasActive = _lastPrimaryStreamActive;
             _lastPrimaryStreamActive = active;
             shouldTrigger = active && !wasActive;
+            if (!active)
+            {
+                RemovePendingReconnectForOutputLocked(ObsOutputNames.PrimaryStreamDisplayName, isPrimaryStream: true);
+            }
         }
 
         if (shouldTrigger)
@@ -205,6 +230,7 @@ public sealed class ObsOutputChannelBinder(
             else
             {
                 _activeSecondaryOutputs.Remove(trimmed);
+                RemovePendingReconnectForOutputLocked(trimmed, isPrimaryStream: false);
                 shouldTrigger = false;
             }
         }
@@ -212,6 +238,50 @@ public sealed class ObsOutputChannelBinder(
         if (shouldTrigger)
         {
             QueueOutputStarted(trimmed, isPrimaryStream: false);
+        }
+    }
+
+    private void RemovePendingReconnectForOutputLocked(string outputName, bool isPrimaryStream)
+    {
+        foreach (var pair in _pendingReconnectAfterDisconnect
+                     .Where(pair => pair.Value.IsPrimaryStream == isPrimaryStream
+                         && string.Equals(pair.Value.OutputName, outputName, StringComparison.OrdinalIgnoreCase))
+                     .ToArray())
+        {
+            _pendingReconnectAfterDisconnect.Remove(pair.Key);
+        }
+    }
+
+    private void OnPlatformConnectionChanged(PlatformConnectionChanged @event)
+    {
+        if (@event.Phase is BotLifecyclePhase.Connected or BotLifecyclePhase.Connecting or BotLifecyclePhase.Disconnecting)
+        {
+            return;
+        }
+
+        (string OutputName, bool IsPrimaryStream)? pending = null;
+        lock (_stateLock)
+        {
+            if (_disposed || _runCts is not { IsCancellationRequested: false })
+            {
+                return;
+            }
+
+            if (_pendingReconnectAfterDisconnect.Remove(@event.Platform, out var candidate))
+            {
+                var stillActive = candidate.IsPrimaryStream
+                    ? _lastPrimaryStreamActive
+                    : _activeSecondaryOutputs.Contains(candidate.OutputName);
+                if (stillActive)
+                {
+                    pending = candidate;
+                }
+            }
+        }
+
+        if (pending is { } item)
+        {
+            QueueOutputStarted(item.OutputName, item.IsPrimaryStream);
         }
     }
 
@@ -250,12 +320,17 @@ public sealed class ObsOutputChannelBinder(
             return;
         }
 
-        await _processGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var entered = false;
         try
         {
+            await _processGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            entered = true;
             await ApplyBindingForOutputAsync(outputName, isPrimaryStream, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException) when (_disposed)
         {
         }
         catch (Exception exception)
@@ -264,7 +339,16 @@ public sealed class ObsOutputChannelBinder(
         }
         finally
         {
-            _processGate.Release();
+            if (entered)
+            {
+                try
+                {
+                    _processGate.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
         }
     }
 
@@ -300,6 +384,15 @@ public sealed class ObsOutputChannelBinder(
         foreach (var (platform, targetChannel) in matchesByPlatform)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            if (IsBlockedByDebugSession(platform))
+            {
+                logger.LogDebug(
+                    "Старт выхода OBS «{OutputName}»: площадка {Platform} заблокирована отладочной сессией",
+                    outputName,
+                    platform);
+                continue;
+            }
 
             var activeChannel = catalogStore.GetActiveChannel(platform);
             if (activeChannel?.Key != targetChannel.Key)
@@ -342,7 +435,20 @@ public sealed class ObsOutputChannelBinder(
             }
 
             var phase = connectionController.GetPhase(platform);
-            if (phase is not (BotLifecyclePhase.Connected or BotLifecyclePhase.Connecting or BotLifecyclePhase.Disconnecting))
+            if (phase == BotLifecyclePhase.Disconnecting)
+            {
+                lock (_stateLock)
+                {
+                    if (!_disposed)
+                    {
+                        _pendingReconnectAfterDisconnect[platform] = (outputName, isPrimaryStream);
+                    }
+                }
+
+                continue;
+            }
+
+            if (phase is not (BotLifecyclePhase.Connected or BotLifecyclePhase.Connecting))
             {
                 try
                 {
@@ -358,5 +464,16 @@ public sealed class ObsOutputChannelBinder(
                 }
             }
         }
+    }
+
+    private bool IsBlockedByDebugSession(StreamingPlatform platform)
+    {
+        if (platformRegistry?.Find(platform)?.IsBlockedByDebugSession == true)
+        {
+            return true;
+        }
+
+        return targetChannelProvider?.Current.IsDebugSession == true
+            && platform == targetChannelProvider.DebugPlatform;
     }
 }

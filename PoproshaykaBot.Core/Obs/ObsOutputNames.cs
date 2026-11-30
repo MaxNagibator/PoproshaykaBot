@@ -42,6 +42,25 @@ public static class ObsOutputNames
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
+    public static bool AreEquivalent(string? first, string? second)
+    {
+        var a = NormalizeBinding(first);
+        var b = NormalizeBinding(second);
+        if (a is null || b is null)
+        {
+            return false;
+        }
+
+        if (IsPrimaryStreamAlias(a) && IsPrimaryStreamAlias(b))
+        {
+            return true;
+        }
+
+        return !IsPrimaryStreamAlias(a)
+            && !IsPrimaryStreamAlias(b)
+            && Matches(a, b, isPrimaryStream: false);
+    }
+
     public static bool Matches(string? boundOutputName, string? eventOutputName, bool isPrimaryStream)
     {
         var bound = NormalizeBinding(boundOutputName);

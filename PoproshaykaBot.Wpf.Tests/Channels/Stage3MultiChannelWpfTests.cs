@@ -761,6 +761,91 @@ public sealed class Stage3MultiChannelWpfTests
         });
     }
 
+    [Test]
+    public async Task Selecting_unverified_or_ungranted_role_warns_and_does_not_persist_to_catalog_until_verified()
+    {
+        var accounts = new AccountsStore(filePath: Path.Combine(_root, "accounts-f5.json"));
+        accounts.UpsertContext(PlatformAuthRole.Broadcaster, "tw-bc-90", "streamer90",
+            new() { UserId = "90", Login = "streamer90", AccessToken = "tok-bc", RefreshToken = "ref-bc" });
+        accounts.UpsertContext(PlatformAuthRole.Bot, "tw-bot-91", "bot91",
+            new() { UserId = "91", Login = "bot91", AccessToken = "tok-bot", RefreshToken = "ref-bot" });
+
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-f5.json"));
+        catalog.Save(new()
+        {
+            Channels =
+            [
+                new() { Platform = StreamingPlatform.Twitch, ChannelId = "10", DisplayName = "Канал 10", IsConfigured = true },
+            ],
+        });
+
+        var adapter = new NullResolveAdapter(StreamingPlatform.Twitch, (_, _, _) => new(true, "91"));
+        var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts);
+        var contributor = new ChannelsSettingsSectionContributor(
+            editor, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog);
+        var session = new SettingsSessionState { Settings = new() };
+        contributor.Load(session);
+        using var dirty = contributor.SubscribeDirty(session, static () => { }, static () => { });
+
+        var bot = editor.VisibleChannels.Single().Roles.Single(r => r.Role == PlatformAuthRole.Bot);
+
+        // Выбор аккаунта без прав роли: предупреждение и запрет записи в channels.json.
+        bot.SelectedAccount = bot.Accounts.Single(option => option.AccountId == "90");
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(editor.StatusNotice, Does.Contain("Выдайте права роли"));
+            Assert.That(contributor.ValidateBeforeSave(), Does.Contain("Выдайте права роли"));
+            Assert.That(catalog.Load().Channels.Single().BotAccountId, Is.Null);
+        });
+
+        // Выбор аккаунта с правами роли, но без проверки доступа: тоже не пишется на диск.
+        bot.SelectedAccount = bot.Accounts.Single(option => option.AccountId == "91");
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(editor.StatusNotice, Does.Contain("Проверьте доступ"));
+            Assert.That(contributor.ValidateBeforeSave(), Does.Contain("Проверьте доступ"));
+            Assert.That(catalog.Load().Channels.Single().BotAccountId, Is.Null);
+        });
+
+        // После успешной проверки доступа назначение сохраняется и предупреждение снимается.
+        await bot.VerifyCommand.ExecuteAsync(null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(contributor.ValidateBeforeSave(), Is.Null);
+            Assert.That(editor.StatusNotice, Is.Null);
+            var persisted = catalog.Load().Channels.Single();
+            Assert.That(persisted.BotAccountId, Is.EqualTo("91"));
+            Assert.That(persisted.BotVerifiedSubjectId, Is.EqualTo("91"));
+        });
+    }
+
+    [Test]
+    public async Task Removing_only_active_channel_clears_active_channel_via_switch_coordinator()
+    {
+        const StreamingPlatform platform = StreamingPlatform.YouTube;
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-f7.json"));
+        catalog.Mutate(settings =>
+        {
+            settings.Channels = [new() { Platform = platform, ChannelId = "UC_ONLY", DisplayName = "Only", IsConfigured = true }];
+            settings.Platforms = [new() { Platform = platform, ActiveChannelId = "UC_ONLY", PreselectedNextChannelId = null }];
+        });
+
+        var coordinator = new StubSwitchCoordinator(catalog);
+        var vm = new ChannelCatalogSettingsSectionViewModel(catalog, switchCoordinator: coordinator) { SelectedPlatform = platform };
+        vm.Load();
+
+        await vm.VisibleChannels.Single().RemoveCommand.ExecuteAsync(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(coordinator.ClearedPlatforms, Is.EqualTo(new[] { platform }));
+            Assert.That(catalog.Load().Channels, Is.Empty);
+            Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.Null);
+        });
+    }
+
     private sealed class CapturingLogger<T> : ILogger<T>
     {
         public List<(LogLevel Level, Exception? Exception, string Message)> Warnings { get; } = [];
@@ -1007,6 +1092,7 @@ public sealed class Stage3MultiChannelWpfTests
         public List<(StreamingPlatform Platform, ChannelKey Channel, bool PreservePreselectedNext)> Switched { get; } = [];
         public List<(StreamingPlatform Platform, ChannelKey Channel)> Confirmed { get; } = [];
         public List<StreamingPlatform> DismissedPlatforms { get; } = [];
+        public List<StreamingPlatform> ClearedPlatforms { get; } = [];
 
         public AutoDiscoverPrompt? GetActivePrompt(StreamingPlatform platform) => null;
         public IReadOnlyList<AutoDiscoverPrompt> GetActivePrompts() => [];
@@ -1059,6 +1145,21 @@ public sealed class Stage3MultiChannelWpfTests
 
         public Task EvaluateStartupPendingAsync(StreamingPlatform platform, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
+
+        public Task ClearActiveChannelAsync(StreamingPlatform platform, CancellationToken cancellationToken = default)
+        {
+            ClearedPlatforms.Add(platform);
+            catalog?.Mutate(settings =>
+            {
+                var ps = settings.Platforms.FirstOrDefault(routing => routing.Platform == platform);
+                if (ps is not null)
+                {
+                    ps.ActiveChannelId = null;
+                    ps.PreselectedNextChannelId = null;
+                }
+            });
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class StubPlatformRegistry(params IChatPlatform[] platforms) : IChatPlatformRegistry

@@ -90,6 +90,11 @@ public sealed class ChannelsSettingsSectionContributor : ISettingsSectionContrib
 
     public string? ValidateBeforeSave()
     {
+        if (_catalogViewModel.ValidateAssignments() is { } assignmentWarning)
+        {
+            return assignmentWarning;
+        }
+
         return _groupsEdited && _groupsViewModel.HasErrors
             ? "Укажите название для каждой группы каналов перед сохранением."
             : null;

@@ -50,7 +50,6 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     private bool _disposed;
 
     private readonly ToolbarItemViewModel _reloadAction;
-    private readonly ToolbarItemViewModel _zoomPanelAction;
     private readonly ToolbarItemViewModel _resetZoomAction;
     private readonly ToolbarItemViewModel _resetSessionAction;
     private readonly ToolbarItemViewModel _blockersAction;
@@ -81,6 +80,13 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
 
     [ObservableProperty]
     private bool _isZoomPanelOpen;
+
+    [ObservableProperty]
+    private bool _isZoomControlVisible;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ToggleZoomPanelCommand))]
+    private bool _isZoomControlEnabled;
 
     [ObservableProperty]
     private bool _isNarrowHeader;
@@ -185,14 +191,12 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         _zoomFactor = _store.LoadZoom();
 
         _reloadAction = new(PackIconLucideKind.RefreshCw, ReloadCommand, "Перезагрузить страницу чата");
-        _zoomPanelAction = new(PackIconLucideKind.ALargeSmall, ToggleZoomPanelCommand, "Масштаб шрифта чата (Аа) – также Ctrl + колесо мыши");
         _resetZoomAction = new(PackIconLucideKind.Scaling, ResetZoomCommand, "Сбросить масштаб к значению по умолчанию");
         _resetSessionAction = new(PackIconLucideKind.Trash2, ResetSessionCommand, "Очистить куки и кэш сеанса просмотра");
         _blockersAction = new(PackIconLucideKind.Ban, EditBlockersCommand, "Блокировка баннеров: скрыть лишние элементы чата");
         _openInBrowserAction = new(PackIconLucideKind.ExternalLink, OpenInBrowserCommand, "Открыть текущую страницу в системном браузере");
 
         HeaderActions.Add(_reloadAction);
-        HeaderActions.Add(_zoomPanelAction);
         HeaderActions.Add(_resetZoomAction);
         HeaderActions.Add(_openInBrowserAction);
         HeaderActions.Add(_resetSessionAction);
@@ -547,7 +551,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         var supportsClutter = (primaryShown && (primaryObj?.SupportsChatClutterBlocking ?? false))
             || (secondaryShown && (secondaryObj?.SupportsChatClutterBlocking ?? false));
 
-        _zoomPanelAction.IsVisible = primaryShown || secondaryShown;
+        IsZoomControlVisible = primaryShown || secondaryShown;
         _resetZoomAction.IsVisible = primaryShown || secondaryShown;
         _resetSessionAction.IsVisible = primaryShown || secondaryShown;
         _blockersAction.IsVisible = supportsClutter;
@@ -722,7 +726,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         var primaryReady = PrimaryChat is { IsShown: true, RuntimeMissing: false, ChannelUri: not null };
         var secondaryReady = SecondaryChat is { IsShown: true, RuntimeMissing: false, ChannelUri: not null };
         _reloadAction.IsEnabled = primaryReady || secondaryReady;
-        _zoomPanelAction.IsEnabled = primaryReady || secondaryReady;
+        IsZoomControlEnabled = primaryReady || secondaryReady;
         _resetZoomAction.IsEnabled = primaryReady || secondaryReady;
         _resetSessionAction.IsEnabled = primaryReady || secondaryReady;
     }
@@ -882,8 +886,8 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
             trimmedName is not null
                 ? $"Подключите площадку {platform.DisplayName}, чтобы отслеживать эфир на канале «{trimmedName}» и автоматически открыть чат."
                 : $"Подключите площадку {platform.DisplayName}, чтобы отслеживать эфир и автоматически открыть чат.",
-            new RelayCommand(() => StartPlatformConnection(platform.Id)),
-            "Подключить площадку");
+            platform.IsEnabled ? new RelayCommand(() => StartPlatformConnection(platform.Id)) : null,
+            platform.IsEnabled ? "Подключить площадку" : null);
     }
 
     private IReadOnlyList<ChatSwitchChannelOption> BuildSwitchChannelChoices(
@@ -1052,7 +1056,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsZoomControlEnabled))]
     private void ToggleZoomPanel() => IsZoomPanelOpen = !IsZoomPanelOpen;
 
     [RelayCommand(CanExecute = nameof(CanZoomIn))]

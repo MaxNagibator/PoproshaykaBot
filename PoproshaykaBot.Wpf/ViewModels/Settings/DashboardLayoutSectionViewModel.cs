@@ -89,6 +89,10 @@ public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
 
     public bool TreeEdited => _draft.Version > 0;
 
+    public bool KeepDraftCollapsed => _draft.OwnsCollapsedState;
+
+    public void AcceptSaved() => _draft.AcceptSaved();
+
     public double Scale
     {
         get => _scale;

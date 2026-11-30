@@ -566,6 +566,46 @@ public sealed class MultistreamLayoutTests
         });
     }
 
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public async Task Channel_text_fields_commit_on_lost_focus_instead_of_every_keystroke()
+    {
+        await using var harness = CreateHarness();
+        var view = new MultistreamPageView { DataContext = harness.Page };
+        var host = HostWithMainWindowFont(view);
+        ArrangeWithResponsivePass(host, view, new(1180, 760));
+
+        var catalogView = Descendants<ChannelCatalogSettingsSectionView>(view).Single();
+        var nameBox = Descendants<TextBox>(catalogView)
+            .Single(box => System.Windows.Automation.AutomationProperties.GetName(box) == "Название канала");
+        var obsCombo = Descendants<ComboBox>(catalogView)
+            .Single(combo => System.Windows.Automation.AutomationProperties.GetName(combo) == "Выход OBS");
+
+        var editedCount = 0;
+        harness.Editor.Edited += (_, _) => editedCount++;
+
+        var nameBinding = System.Windows.Data.BindingOperations.GetBinding(nameBox, TextBox.TextProperty);
+        var obsBinding = System.Windows.Data.BindingOperations.GetBinding(obsCombo, ComboBox.TextProperty);
+        Assert.Multiple(() =>
+        {
+            Assert.That(nameBinding?.UpdateSourceTrigger, Is.EqualTo(System.Windows.Data.UpdateSourceTrigger.LostFocus));
+            Assert.That(obsBinding?.UpdateSourceTrigger, Is.EqualTo(System.Windows.Data.UpdateSourceTrigger.LostFocus));
+        });
+
+        nameBox.Text = "Новое имя";
+        obsCombo.Text = "YouTube Alt";
+        Assert.That(editedCount, Is.Zero, "Ввод символов не должен сохранять каталог до потери фокуса.");
+
+        System.Windows.Data.BindingOperations.GetBindingExpression(nameBox, TextBox.TextProperty)!.UpdateSource();
+        System.Windows.Data.BindingOperations.GetBindingExpression(obsCombo, ComboBox.TextProperty)!.UpdateSource();
+        Assert.Multiple(() =>
+        {
+            Assert.That(editedCount, Is.EqualTo(2));
+            Assert.That(harness.Editor.SelectedChannel?.DisplayName, Is.EqualTo("Новое имя"));
+            Assert.That(harness.Editor.SelectedChannel?.ObsOutputName, Is.EqualTo("YouTube Alt"));
+        });
+    }
+
     private static void AssertBannerTextFitsInsideContainer(
         Border banner,
         ScrollViewer detailScroll,

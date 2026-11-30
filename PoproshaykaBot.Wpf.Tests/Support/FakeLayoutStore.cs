@@ -21,6 +21,11 @@ internal sealed class FakeLayoutStore(DashboardLayoutSettings? persisted)
         return JsonStoreClone.DeepCloneNullable(_current);
     }
 
+    public override bool TryCreateBackup(string suffix = "pre-migration")
+    {
+        return _current is not null;
+    }
+
     public override void SaveDashboard(DashboardLayoutSettings layout)
     {
         if (FailSaves)

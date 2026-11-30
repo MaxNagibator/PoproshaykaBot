@@ -325,6 +325,107 @@ public sealed class ObsOutputChannelBinderTests
         Assert.That(result, Is.Empty);
     }
 
+    [Test]
+    public async Task BoundOutputStart_WhenAlreadyActiveAndDebugSessionActive_DoesNotStartConnection()
+    {
+        _obsStore.Save(new ObsIntegrationSettings { Enabled = true });
+        _catalogStore.Save(new ChannelsSettings
+        {
+            Channels =
+            [
+                new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC1", DisplayName = "Edu", IsConfigured = true, ObsOutputName = "YouTube Edu" },
+            ],
+            Platforms = [new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = "UC1" }],
+        });
+
+        var connection = Substitute.For<IBotConnectionController>();
+        connection.GetPhase(StreamingPlatform.YouTube).Returns(BotLifecyclePhase.Idle);
+
+        var targetProvider = Substitute.For<PoproshaykaBot.Core.Debugging.ITargetChannelProvider>();
+        targetProvider.DebugPlatform.Returns(StreamingPlatform.YouTube);
+        targetProvider.Current.Returns(new PoproshaykaBot.Core.Debugging.TargetChannelState("debug", "debug", true, false));
+
+        using var binder = new ObsOutputChannelBinder(
+            _obsClient,
+            _obsStore,
+            _catalogStore,
+            NullLogger<ObsOutputChannelBinder>.Instance,
+            connectionController: connection,
+            targetChannelProvider: targetProvider);
+
+        await binder.StartAsync(CancellationToken.None);
+        RaiseStartEvent("aitum-suite", "YouTube Edu");
+        await binder.WaitPendingAsync();
+        await binder.StopAsync(CancellationToken.None);
+
+        connection.DidNotReceiveWithAnyArgs().StartConnection(default);
+    }
+
+    [Test]
+    public async Task BoundOutputStart_DuringDisconnecting_StartsConnectionOnceDisconnected()
+    {
+        _obsStore.Save(new ObsIntegrationSettings { Enabled = true });
+        _catalogStore.Save(new ChannelsSettings
+        {
+            Channels =
+            [
+                new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC1", DisplayName = "Edu", IsConfigured = true, ObsOutputName = "YouTube Edu" },
+            ],
+            Platforms = [new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = "UC1" }],
+        });
+
+        var phase = BotLifecyclePhase.Disconnecting;
+        var connection = Substitute.For<IBotConnectionController>();
+        connection.GetPhase(StreamingPlatform.YouTube).Returns(_ => phase);
+
+        using var binder = new ObsOutputChannelBinder(
+            _obsClient,
+            _obsStore,
+            _catalogStore,
+            NullLogger<ObsOutputChannelBinder>.Instance,
+            connectionController: connection,
+            eventBus: _eventBus);
+
+        await binder.StartAsync(CancellationToken.None);
+        RaiseStartEvent("aitum-suite", "YouTube Edu");
+        await binder.WaitPendingAsync();
+        connection.DidNotReceiveWithAnyArgs().StartConnection(default);
+
+        phase = BotLifecyclePhase.Disconnected;
+        await _eventBus.PublishAsync(new PlatformConnectionChanged(StreamingPlatform.YouTube, BotLifecyclePhase.Disconnected));
+        await binder.WaitPendingAsync();
+        await binder.StopAsync(CancellationToken.None);
+
+        connection.Received(1).StartConnection(StreamingPlatform.YouTube);
+    }
+
+    [Test]
+    public async Task ProcessOutputStarted_AfterDispose_DoesNotThrowObjectDisposedException()
+    {
+        _obsStore.Save(new ObsIntegrationSettings { Enabled = true });
+        _catalogStore.Save(new ChannelsSettings
+        {
+            Channels =
+            [
+                new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC1", DisplayName = "Edu", IsConfigured = true, ObsOutputName = "YouTube Edu" },
+            ],
+            Platforms = [new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = "UC1" }],
+        });
+
+        var binder = new ObsOutputChannelBinder(
+            _obsClient,
+            _obsStore,
+            _catalogStore,
+            NullLogger<ObsOutputChannelBinder>.Instance);
+
+        await binder.StartAsync(CancellationToken.None);
+        RaiseStartEvent("aitum-suite", "YouTube Edu");
+        var pending = binder.WaitPendingAsync();
+        binder.Dispose();
+
+        Assert.DoesNotThrowAsync(async () => await pending);
+    }
+
     private void RaiseStartEvent(string eventKind, string outputName)
     {
         switch (eventKind)

@@ -190,6 +190,38 @@ public sealed class DashboardLayoutCoordinatorTests
         }
     }
 
+    [Test]
+    public void MigrateIfLegacyOrIncompatible_WhenBackupFails_LeavesFileUntouchedAndReturnsNull()
+    {
+        var layoutPath = Path.Combine(_directory.FullName, "dashboard-layout.json");
+        var legacyJson = """
+            {
+              "dashboard": {
+                "columnCount": 0,
+                "rowCount": 2,
+                "tiles": [
+                  { "id": "stream-channels", "typeId": "stream-channels", "order": 0, "row": 0, "column": 0, "columnSpan": 1, "rowSpan": 1, "isVisible": true }
+                ]
+              }
+            }
+            """;
+        File.WriteAllText(layoutPath, legacyJson);
+
+        var coordinator = new DashboardLayoutCoordinator(new FailingBackupLayoutStore(layoutPath));
+        var migrated = coordinator.MigrateIfLegacyOrIncompatible(TwoColumnsWithMarkers);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(migrated, Is.Null);
+            Assert.That(File.ReadAllText(layoutPath), Is.EqualTo(legacyJson));
+        }
+    }
+
+    private sealed class FailingBackupLayoutStore(string filePath) : DashboardLayoutStore(null, filePath)
+    {
+        public override bool TryCreateBackup(string suffix = "pre-migration") => false;
+    }
+
     private static DashboardLayoutSettings TwoColumnsWithMarkers()
     {
         return new()

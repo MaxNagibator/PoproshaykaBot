@@ -417,7 +417,7 @@
                                                 </Style>
                                             </TextBlock.Style>
                                         </TextBlock>
-                                        <TextBox Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}"
+                                        <TextBox Text="{Binding DisplayName, UpdateSourceTrigger=LostFocus}"
                                                  AutomationProperties.Name="Название канала">
                                             <TextBox.Style>
                                                 <Style TargetType="TextBox" BasedOn="{StaticResource TextBox.Form}">
@@ -627,7 +627,8 @@
                                                           IsEditable="True"
                                                           MinWidth="220"
                                                           ItemsSource="{Binding DataContext.AvailableObsOutputs, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                          Text="{Binding ObsOutputName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                          Text="{Binding ObsOutputName, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                          DropDownClosed="OnObsOutputComboBoxDropDownClosed"
                                                           Style="{StaticResource ComboBox.Form}"
                                                           AutomationProperties.Name="Выход OBS"
                                                           ToolTip="При старте этого выхода OBS канал станет активным и подключится к чату" />
@@ -661,6 +662,12 @@
                                                        Style="{StaticResource Form.Hint}"
                                                        TextWrapping="Wrap"
                                                        Margin="0,4,0,0" />
+                                            <TextBlock Text="{Binding ObsOutputDuplicateWarning}"
+                                                       Style="{StaticResource Form.Hint}"
+                                                       Foreground="{DynamicResource State.WarningText}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,4,0,0"
+                                                       Visibility="{Binding ObsOutputDuplicateWarning, Converter={StaticResource NullToVisibility}}" />
                                         </StackPanel>
                                     </keepshell:SettingRowPanel>
 

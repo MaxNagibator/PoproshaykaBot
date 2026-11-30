@@ -1,4 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using PoproshaykaBot.Core.Debugging;
+using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings.Stores;
@@ -23,7 +25,9 @@ public static class ObsServiceCollectionExtensions
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ObsOutputChannelBinder>>(),
             sp.GetService<IChannelSwitchCoordinator>(),
             sp.GetService<IBotConnectionController>(),
-            sp.GetService<IChatPlatformRegistry>()));
+            sp.GetService<IChatPlatformRegistry>(),
+            sp.GetService<ITargetChannelProvider>(),
+            sp.GetService<IEventBus>()));
 
         return services;
     }

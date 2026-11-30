@@ -48,7 +48,11 @@ public sealed class DashboardLayoutCoordinator
                 return null;
             }
 
-            _store.TryCreateBackup("pre-migration");
+            if (!_store.TryCreateBackup("pre-migration"))
+            {
+                _logger?.LogWarning("Миграция раскладки дашборда пропущена: не удалось создать резервную копию прежнего файла");
+                return null;
+            }
 
             var target = DashboardLayoutReconciler.ResetToSafePreset(createSafeDefault(), current);
 
@@ -93,7 +97,11 @@ public sealed class DashboardLayoutCoordinator
         return snapshot.Layout;
     }
 
-    public DashboardLayoutCommitResult Commit(DashboardLayoutSettings layout, int baseRevision, bool keepDraftRoot = false)
+    public DashboardLayoutCommitResult Commit(
+        DashboardLayoutSettings layout,
+        int baseRevision,
+        bool keepDraftRoot = false,
+        bool keepDraftCollapsed = false)
     {
         ArgumentNullException.ThrowIfNull(layout);
 
@@ -104,7 +112,7 @@ public sealed class DashboardLayoutCoordinator
         {
             merged = baseRevision != _revision;
 
-            DashboardLayoutReconciler.MergeConcurrentEdits(layout, _store.LoadDashboard(), keepDraftRoot);
+            DashboardLayoutReconciler.MergeConcurrentEdits(layout, _store.LoadDashboard(), keepDraftRoot, keepDraftCollapsed);
 
             if (merged)
             {

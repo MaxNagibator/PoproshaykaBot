@@ -309,7 +309,11 @@ public static class DashboardLayoutReconciler
         return true;
     }
 
-    public static void MergeConcurrentEdits(DashboardLayoutSettings layout, DashboardLayoutSettings? persisted, bool keepDraftRoot = false)
+    public static void MergeConcurrentEdits(
+        DashboardLayoutSettings layout,
+        DashboardLayoutSettings? persisted,
+        bool keepDraftRoot = false,
+        bool keepDraftCollapsed = false)
     {
         ArgumentNullException.ThrowIfNull(layout);
 
@@ -318,18 +322,21 @@ public static class DashboardLayoutReconciler
             return;
         }
 
-        var collapsed = new Dictionary<string, bool>(StringComparer.Ordinal);
-
-        foreach (var tile in persisted.Tiles)
+        if (!keepDraftCollapsed)
         {
-            collapsed.TryAdd(tile.TypeId, tile.IsCollapsed);
-        }
+            var collapsed = new Dictionary<string, bool>(StringComparer.Ordinal);
 
-        foreach (var tile in layout.Tiles)
-        {
-            if (collapsed.TryGetValue(tile.TypeId, out var isCollapsed))
+            foreach (var tile in persisted.Tiles)
             {
-                tile.IsCollapsed = isCollapsed;
+                collapsed.TryAdd(tile.TypeId, tile.IsCollapsed);
+            }
+
+            foreach (var tile in layout.Tiles)
+            {
+                if (collapsed.TryGetValue(tile.TypeId, out var isCollapsed))
+                {
+                    tile.IsCollapsed = isCollapsed;
+                }
             }
         }
 
