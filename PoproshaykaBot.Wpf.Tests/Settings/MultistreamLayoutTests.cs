@@ -608,6 +608,7 @@ public sealed class MultistreamLayoutTests
     {
         ApplyScale(scale);
         await using var harness = CreateHarness();
+        harness.Page.SelectPlatformCommand.Execute(harness.Page.Cards[1]);
         harness.Page.Cards[1].Status.ChannelName = "@VeryLongYouTubeChannelHandleForTestingClipping";
         harness.Page.Cards[1].Status.ConnectionActionLabel = "Отменить подключение";
 
@@ -616,29 +617,30 @@ public sealed class MultistreamLayoutTests
         ArrangeWithResponsivePass(host, view, new(width, height));
 
         var platformCards = (ListBox)view.FindName("PlatformCards")!;
+        var detailScroll = (ScrollViewer)view.FindName("DetailScroll")!;
         var container = (ListBoxItem)platformCards.ItemContainerGenerator.ContainerFromItem(harness.Page.Cards[1]);
         var cardBorder = Descendants<Border>(container).First(b => b.Name == "CardBorder");
         var cardInnerRight = cardBorder.ActualWidth - cardBorder.Padding.Right - cardBorder.BorderThickness.Right;
 
         var titleText = Descendants<TextBlock>(cardBorder).First(t => t.Text == "YouTube");
-        var titleBounds = titleText.TransformToAncestor(cardBorder).TransformBounds(new(titleText.RenderSize));
         var naturalTitle = MeasureUnconstrainedWidth(titleText);
         var countText = Descendants<TextBlock>(cardBorder)
             .First(t => t.Text == harness.Page.Cards[1].Status.ChannelCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var countBounds = countText.TransformToAncestor(cardBorder).TransformBounds(new(countText.RenderSize));
-        var connectBtn = Descendants<Button>(cardBorder).Single(IsEffectivelyVisible);
-        var btnBounds = connectBtn.TransformToAncestor(cardBorder).TransformBounds(new(connectBtn.RenderSize));
+        var connectBtn = Descendants<Button>(detailScroll)
+            .Single(b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "MultistreamConnectYouTube" && IsEffectivelyVisible(b));
+        var btnBounds = connectBtn.TransformToAncestor(detailScroll).TransformBounds(new(connectBtn.RenderSize));
 
         Assert.Multiple(() =>
         {
+            Assert.That(Descendants<Button>(cardBorder).Where(IsEffectivelyVisible), Is.Empty,
+                $"Карточка площадки YouTube не должна содержать вложенных кнопок подключения (@ {scale})");
             Assert.That(titleText.ActualWidth, Is.GreaterThanOrEqualTo(naturalTitle - 1.0),
-                $"Название «YouTube» сжато при «Отменить подключение» (@ {scale}): Actual={titleText.ActualWidth:F1}, Natural={naturalTitle:F1}");
-            Assert.That(titleBounds.Right, Is.LessThanOrEqualTo(btnBounds.Left + 0.5),
-                $"Название «YouTube» налезает на «Отменить подключение» (@ {scale}): TitleRight={titleBounds.Right:F1}, BtnLeft={btnBounds.Left:F1}");
-            Assert.That(btnBounds.Right, Is.LessThanOrEqualTo(cardInnerRight + 0.5),
-                $"Кнопка «Отменить подключение» обрезана (@ {scale}): Right={btnBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
+                $"Название «YouTube» сжато при длинном имени канала (@ {scale}): Actual={titleText.ActualWidth:F1}, Natural={naturalTitle:F1}");
             Assert.That(countBounds.Right, Is.LessThanOrEqualTo(cardInnerRight + 0.5),
                 $"Счётчик каналов вылез за карточку при длинном имени канала (@ {scale}): Right={countBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
+            Assert.That(btnBounds.Right, Is.LessThanOrEqualTo(detailScroll.ViewportWidth + 0.5),
+                $"Кнопка «Отменить подключение» в заголовке площадки обрезана (@ {scale}): Right={btnBounds.Right:F1}, Viewport={detailScroll.ViewportWidth:F1}");
         });
     }
 

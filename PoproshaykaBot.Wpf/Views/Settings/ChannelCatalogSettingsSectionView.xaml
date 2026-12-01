@@ -34,7 +34,21 @@
                                     BorderThickness="1"
                                     CornerRadius="{DynamicResource Radius.M}"
                                     Padding="{TemplateBinding Padding}">
-                                <ContentPresenter />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="SelectionIndicator"
+                                            Grid.Column="0"
+                                            Width="3"
+                                            Margin="0,2,8,2"
+                                            CornerRadius="1.5"
+                                            Background="Transparent"
+                                            Visibility="Collapsed"
+                                            IsHitTestVisible="False" />
+                                    <ContentPresenter Grid.Column="1" />
+                                </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
@@ -42,8 +56,10 @@
                                     <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource Border.Default}" />
                                 </Trigger>
                                 <Trigger Property="IsSelected" Value="True">
-                                    <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource Accent.Soft}" />
-                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource Accent.Primary}" />
+                                    <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource Bg.SurfaceAlt}" />
+                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource Border.Strong}" />
+                                    <Setter TargetName="SelectionIndicator" Property="Background" Value="{DynamicResource Accent.Primary}" />
+                                    <Setter TargetName="SelectionIndicator" Property="Visibility" Value="Visible" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -323,11 +339,25 @@
                                                     </Style>
                                                 </Button.Style>
                                             </Button>
-                                            <Border Style="{StaticResource Badge.Success}"
+                                            <Border Background="{DynamicResource State.SuccessSoft}"
+                                                    CornerRadius="{DynamicResource Radius.Pill}"
+                                                    Padding="8,2"
                                                     HorizontalAlignment="Left"
                                                     VerticalAlignment="Center"
                                                     Visibility="{Binding IsActive, Converter={StaticResource BoolToVisibility}}">
-                                                <TextBlock Text="Активный" FontSize="{DynamicResource Font.Size.Caption}" />
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.Check}"
+                                                                              Width="11"
+                                                                              Height="11"
+                                                                              Foreground="{DynamicResource State.SuccessText}"
+                                                                              VerticalAlignment="Center"
+                                                                              Margin="0,0,4,0" />
+                                                    <TextBlock Text="Активный"
+                                                               Foreground="{DynamicResource State.SuccessText}"
+                                                               FontSize="{DynamicResource Font.Size.Caption}"
+                                                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
                                             </Border>
                                         </Grid>
                                         <Border Style="{StaticResource Badge.Info}"
@@ -385,26 +415,113 @@
                         </ContentControl.Style>
                         <ContentControl.ContentTemplate>
                             <DataTemplate DataType="{x:Type vm:ChannelCatalogItemViewModel}">
-                                <StackPanel>
-                                    <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                                <StackPanel Grid.IsSharedSizeScope="True">
+                                    <WrapPanel Margin="0,0,0,2" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding EditorHeading}"
                                                    Style="{StaticResource Form.SectionTitle}"
                                                    FontSize="{DynamicResource Font.Size.M}"
                                                    VerticalAlignment="Center"
                                                    Margin="0,0,8,0" />
-                                        <Border Style="{StaticResource Badge}"
-                                                VerticalAlignment="Center"
-                                                ToolTip="{Binding ChannelId}">
-                                            <TextBlock Text="{Binding ChannelId, StringFormat='ID: {0}'}"
-                                                       Style="{StaticResource TextBlock.Mono}"
-                                                       Foreground="{DynamicResource Fg.Secondary}" />
-                                        </Border>
+                                        <Button Command="{Binding CopyChannelIdCommand}"
+                                                AutomationProperties.AutomationId="ChannelEditorCopyId"
+                                                AutomationProperties.Name="{Binding ChannelId, StringFormat='Скопировать ID канала {0}'}"
+                                                ToolTip="{Binding ChannelId, StringFormat='Скопировать ID: {0}'}"
+                                                Cursor="Hand"
+                                                VerticalAlignment="Center">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="Bd"
+                                                            Background="{DynamicResource Bg.SurfaceMute}"
+                                                            BorderBrush="{DynamicResource Border.Subtle}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="{DynamicResource Radius.Pill}"
+                                                            Padding="8,2">
+                                                        <ContentPresenter HorizontalAlignment="Center"
+                                                                          VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Border.Strong}" />
+                                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg.SurfaceAlt}" />
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="Bd" Property="Opacity" Value="0.85" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock FontSize="{DynamicResource Font.Size.Caption}"
+                                                           VerticalAlignment="Center">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Mono}">
+                                                            <Setter Property="Text" Value="{Binding ChannelId, StringFormat='ID: {0}'}" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource Fg.Secondary}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsIdCopied}" Value="True">
+                                                                    <Setter Property="Text" Value="ID скопирован" />
+                                                                    <Setter Property="Foreground" Value="{DynamicResource State.SuccessText}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <iconPacks:PackIconLucide Width="11"
+                                                                          Height="11"
+                                                                          Margin="5,0,0,0"
+                                                                          VerticalAlignment="Center">
+                                                    <iconPacks:PackIconLucide.Style>
+                                                        <Style TargetType="iconPacks:PackIconLucide">
+                                                            <Setter Property="Kind" Value="{x:Static iconPacks:PackIconLucideKind.Copy}" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource Fg.Muted}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsIdCopied}" Value="True">
+                                                                    <Setter Property="Kind" Value="{x:Static iconPacks:PackIconLucideKind.Check}" />
+                                                                    <Setter Property="Foreground" Value="{DynamicResource State.SuccessText}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </iconPacks:PackIconLucide.Style>
+                                                </iconPacks:PackIconLucide>
+                                            </StackPanel>
+                                        </Button>
                                     </WrapPanel>
+                                    <TextBlock Text="Изменения сохраняются автоматически."
+                                               Style="{StaticResource Form.Hint}"
+                                               FontSize="{DynamicResource Font.Size.Caption}"
+                                               Margin="0,2,0,14"
+                                               AutomationProperties.AutomationId="ChannelEditorAutosaveHint" />
 
-                                    <Grid Margin="0,0,0,12">
+                                    <Grid Margin="0,0,0,14">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition>
+                                                <ColumnDefinition.Style>
+                                                    <Style TargetType="ColumnDefinition">
+                                                        <Setter Property="Width" Value="200" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                <Setter Property="Width" Value="0" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ColumnDefinition.Style>
+                                            </ColumnDefinition>
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" SharedSizeGroup="EditorClearAction" />
+                                            <ColumnDefinition>
+                                                <ColumnDefinition.Style>
+                                                    <Style TargetType="ColumnDefinition">
+                                                        <Setter Property="Width" Value="Auto" />
+                                                        <Setter Property="SharedSizeGroup" Value="EditorTrailingActions" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                <Setter Property="Width" Value="0" />
+                                                                <Setter Property="SharedSizeGroup" Value="{x:Null}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ColumnDefinition.Style>
+                                            </ColumnDefinition>
                                         </Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto" />
@@ -416,13 +533,11 @@
                                                     <Setter Property="Grid.Row" Value="0" />
                                                     <Setter Property="Grid.Column" Value="0" />
                                                     <Setter Property="Grid.ColumnSpan" Value="1" />
-                                                    <Setter Property="Width" Value="188" />
                                                     <Setter Property="Margin" Value="0,0,12,0" />
                                                     <Setter Property="TextWrapping" Value="Wrap" />
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                            <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                            <Setter Property="Width" Value="Auto" />
+                                                            <Setter Property="Grid.ColumnSpan" Value="4" />
                                                             <Setter Property="HorizontalAlignment" Value="Left" />
                                                             <Setter Property="Margin" Value="0,0,0,6" />
                                                         </DataTrigger>
@@ -431,9 +546,236 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                         <TextBox Text="{Binding DisplayName, UpdateSourceTrigger=LostFocus}"
+                                                 MinWidth="140"
                                                  AutomationProperties.Name="Название канала">
                                             <TextBox.Style>
                                                 <Style TargetType="TextBox" BasedOn="{StaticResource TextBox.Form}">
+                                                    <Setter Property="Grid.Row" Value="0" />
+                                                    <Setter Property="Grid.Column" Value="1" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                            <Setter Property="Grid.Row" Value="1" />
+                                                            <Setter Property="Grid.Column" Value="1" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBox.Style>
+                                        </TextBox>
+                                    </Grid>
+
+                                    <ItemsControl ItemsSource="{Binding Roles}"
+                                                  Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type vm:ChannelAccountRoleViewModel}">
+                                                <Grid Margin="0,0,0,18"
+                                                      Visibility="{Binding CanManageAccount, Converter={StaticResource BoolToVisibility}}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition>
+                                                            <ColumnDefinition.Style>
+                                                                <Style TargetType="ColumnDefinition">
+                                                                    <Setter Property="Width" Value="200" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                            <Setter Property="Width" Value="0" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </ColumnDefinition.Style>
+                                                        </ColumnDefinition>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" SharedSizeGroup="EditorClearAction" />
+                                                        <ColumnDefinition>
+                                                            <ColumnDefinition.Style>
+                                                                <Style TargetType="ColumnDefinition">
+                                                                    <Setter Property="Width" Value="Auto" />
+                                                                    <Setter Property="SharedSizeGroup" Value="EditorTrailingActions" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                            <Setter Property="Width" Value="0" />
+                                                                            <Setter Property="SharedSizeGroup" Value="{x:Null}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </ColumnDefinition.Style>
+                                                        </ColumnDefinition>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+                                                    <TextBlock Text="{Binding Title}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Form.Label}">
+                                                                <Setter Property="Grid.Row" Value="0" />
+                                                                <Setter Property="Grid.Column" Value="0" />
+                                                                <Setter Property="Grid.ColumnSpan" Value="1" />
+                                                                <Setter Property="TextWrapping" Value="Wrap" />
+                                                                <Setter Property="VerticalAlignment" Value="Top" />
+                                                                <Setter Property="Margin" Value="0,8,12,0" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                        <Setter Property="Grid.ColumnSpan" Value="4" />
+                                                                        <Setter Property="HorizontalAlignment" Value="Left" />
+                                                                        <Setter Property="Margin" Value="0,0,0,6" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <ComboBox ItemsSource="{Binding Accounts}"
+                                                              SelectedItem="{Binding SelectedAccount, Mode=TwoWay}"
+                                                              IsSynchronizedWithCurrentItem="False"
+                                                              DisplayMemberPath="DisplayName"
+                                                              MinWidth="140"
+                                                              AutomationProperties.Name="{Binding Title}"
+                                                              IsEnabled="{Binding CanSelectAccount}">
+                                                        <ComboBox.Style>
+                                                            <Style TargetType="ComboBox" BasedOn="{StaticResource ComboBox.Form}">
+                                                                <Setter Property="Grid.Row" Value="0" />
+                                                                <Setter Property="Grid.Column" Value="1" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                        <Setter Property="Grid.Row" Value="1" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </ComboBox.Style>
+                                                    </ComboBox>
+                                                    <Button Command="{Binding ClearAssignmentCommand}"
+                                                            ToolTip="Убрать назначенный аккаунт"
+                                                            AutomationProperties.AutomationId="{Binding ClearAutomationId}"
+                                                            AutomationProperties.Name="{Binding Title, StringFormat='Убрать аккаунт. {0}'}"
+                                                            Padding="8,4"
+                                                            Margin="4,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <Button.Style>
+                                                            <Style TargetType="Button" BasedOn="{StaticResource Button.Ghost}">
+                                                                <Setter Property="Grid.Row" Value="0" />
+                                                                <Setter Property="Grid.Column" Value="2" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasAssignedAccount}" Value="False">
+                                                                        <Setter Property="Visibility" Value="Hidden" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                        <Setter Property="Grid.Row" Value="1" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                        <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.X}"
+                                                                                  Width="14"
+                                                                                  Height="14" />
+                                                    </Button>
+                                                    <Grid VerticalAlignment="Center">
+                                                        <Grid.Style>
+                                                            <Style TargetType="Grid">
+                                                                <Setter Property="Grid.Row" Value="0" />
+                                                                <Setter Property="Grid.Column" Value="3" />
+                                                                <Setter Property="Grid.ColumnSpan" Value="1" />
+                                                                <Setter Property="Margin" Value="8,0,0,0" />
+                                                                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                        <Setter Property="Grid.Row" Value="2" />
+                                                                        <Setter Property="Grid.Column" Value="0" />
+                                                                        <Setter Property="Grid.ColumnSpan" Value="4" />
+                                                                        <Setter Property="Margin" Value="0,8,0,0" />
+                                                                        <Setter Property="HorizontalAlignment" Value="Left" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Grid.Style>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" SharedSizeGroup="RoleVerify" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button Grid.Column="0"
+                                                                Content="Проверить"
+                                                                AutomationProperties.Name="{Binding Title, StringFormat='Проверить доступ. {0}'}"
+                                                                Style="{StaticResource Button.Secondary}"
+                                                                Command="{Binding VerifyCommand}" />
+                                                        <Button Grid.Column="1"
+                                                                Content="{Binding AuthorizationLabel}"
+                                                                AutomationProperties.AutomationId="{Binding AuthorizationAutomationId}"
+                                                                Style="{StaticResource Button.Secondary}"
+                                                                Command="{Binding AuthorizeCommand}"
+                                                                HorizontalAlignment="Stretch"
+                                                                Margin="8,0,0,0"
+                                                                Visibility="{Binding CanAuthorize, Converter={StaticResource BoolToVisibility}}" />
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding Status}"
+                                                               keepshell:SeverityBrushBehavior.Foreground="{Binding StatusSeverity}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,6,0,0">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Form.Hint}">
+                                                                <Setter Property="Grid.Row" Value="1" />
+                                                                <Setter Property="Grid.Column" Value="1" />
+                                                                <Setter Property="Grid.ColumnSpan" Value="3" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                        <Setter Property="Grid.Row" Value="3" />
+                                                                        <Setter Property="Grid.Column" Value="0" />
+                                                                        <Setter Property="Grid.ColumnSpan" Value="4" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <Grid Margin="0,0,0,14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition>
+                                                <ColumnDefinition.Style>
+                                                    <Style TargetType="ColumnDefinition">
+                                                        <Setter Property="Width" Value="200" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                <Setter Property="Width" Value="0" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ColumnDefinition.Style>
+                                            </ColumnDefinition>
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="Мониторинг">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Form.Label}">
+                                                    <Setter Property="Grid.Row" Value="0" />
+                                                    <Setter Property="Grid.Column" Value="0" />
+                                                    <Setter Property="Grid.ColumnSpan" Value="1" />
+                                                    <Setter Property="Margin" Value="0,0,12,0" />
+                                                    <Setter Property="TextWrapping" Value="Wrap" />
+                                                    <Setter Property="VerticalAlignment" Value="Center" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                            <Setter Property="Grid.ColumnSpan" Value="2" />
+                                                            <Setter Property="HorizontalAlignment" Value="Left" />
+                                                            <Setter Property="Margin" Value="0,0,0,6" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <CheckBox Content="Фоновый мониторинг эфира"
+                                                  IsChecked="{Binding MonitoringEnabled, Mode=TwoWay}"
+                                                  IsEnabled="{Binding SupportsMonitoring}"
+                                                  HorizontalAlignment="Left"
+                                                  VerticalAlignment="Center">
+                                            <CheckBox.Style>
+                                                <Style TargetType="CheckBox" BasedOn="{StaticResource CheckBox.Default}">
                                                     <Setter Property="Grid.Row" Value="0" />
                                                     <Setter Property="Grid.Column" Value="1" />
                                                     <Setter Property="Grid.ColumnSpan" Value="1" />
@@ -445,236 +787,181 @@
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
-                                            </TextBox.Style>
-                                        </TextBox>
+                                            </CheckBox.Style>
+                                        </CheckBox>
                                     </Grid>
 
-                                    <ItemsControl ItemsSource="{Binding Roles}"
-                                                  Grid.IsSharedSizeScope="True"
-                                                  Focusable="False">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate DataType="{x:Type vm:ChannelAccountRoleViewModel}">
-                                                <Grid Margin="0,0,0,12"
-                                                      Visibility="{Binding CanManageAccount, Converter={StaticResource BoolToVisibility}}">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Grid.RowDefinitions>
-                                                        <RowDefinition Height="Auto" />
-                                                        <RowDefinition Height="Auto" />
-                                                    </Grid.RowDefinitions>
-                                                    <TextBlock Text="{Binding Title}">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Form.Label}">
-                                                                <Setter Property="Grid.Row" Value="0" />
-                                                                <Setter Property="Grid.Column" Value="0" />
-                                                                <Setter Property="Grid.ColumnSpan" Value="1" />
-                                                                <Setter Property="Width" Value="188" />
-                                                                <Setter Property="TextWrapping" Value="Wrap" />
-                                                                <Setter Property="VerticalAlignment" Value="Top" />
-                                                                <Setter Property="Margin" Value="0,8,12,0" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                                        <Setter Property="Grid.Row" Value="0" />
-                                                                        <Setter Property="Grid.Column" Value="0" />
-                                                                        <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                                        <Setter Property="Width" Value="Auto" />
-                                                                        <Setter Property="HorizontalAlignment" Value="Left" />
-                                                                        <Setter Property="Margin" Value="0,0,0,6" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                    <StackPanel>
-                                                        <StackPanel.Style>
-                                                            <Style TargetType="StackPanel">
-                                                                <Setter Property="Grid.Row" Value="0" />
-                                                                <Setter Property="Grid.Column" Value="1" />
-                                                                <Setter Property="Grid.ColumnSpan" Value="1" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                                        <Setter Property="Grid.Row" Value="1" />
-                                                                        <Setter Property="Grid.Column" Value="0" />
-                                                                        <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </StackPanel.Style>
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition>
-                                                                    <ColumnDefinition.Style>
-                                                                        <Style TargetType="ColumnDefinition">
-                                                                            <Setter Property="Width" Value="Auto" />
-                                                                            <Setter Property="SharedSizeGroup" Value="RoleActions" />
-                                                                            <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                                                    <Setter Property="Width" Value="0" />
-                                                                                    <Setter Property="SharedSizeGroup" Value="{x:Null}" />
-                                                                                </DataTrigger>
-                                                                            </Style.Triggers>
-                                                                        </Style>
-                                                                    </ColumnDefinition.Style>
-                                                                </ColumnDefinition>
-                                                            </Grid.ColumnDefinitions>
-                                                            <Grid.RowDefinitions>
-                                                                <RowDefinition Height="Auto" />
-                                                                <RowDefinition Height="Auto" />
-                                                            </Grid.RowDefinitions>
-                                                            <Grid>
-                                                                <Grid.Style>
-                                                                    <Style TargetType="Grid">
-                                                                        <Setter Property="Grid.Row" Value="0" />
-                                                                        <Setter Property="Grid.Column" Value="0" />
-                                                                        <Setter Property="Grid.ColumnSpan" Value="1" />
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                                                <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Grid.Style>
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="*" />
-                                                                    <ColumnDefinition Width="Auto" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <ComboBox Grid.Column="0"
-                                                                          ItemsSource="{Binding Accounts}"
-                                                                          SelectedItem="{Binding SelectedAccount, Mode=TwoWay}"
-                                                                          IsSynchronizedWithCurrentItem="False"
-                                                                          DisplayMemberPath="DisplayName"
-                                                                          Style="{StaticResource ComboBox.Form}"
-                                                                          AutomationProperties.Name="{Binding Title}"
-                                                                          IsEnabled="{Binding CanSelectAccount}" />
-                                                                <Button Grid.Column="1"
-                                                                        Style="{StaticResource Button.Ghost}"
-                                                                        Command="{Binding ClearAssignmentCommand}"
-                                                                        ToolTip="Убрать назначенный аккаунт"
-                                                                        AutomationProperties.AutomationId="{Binding ClearAutomationId}"
-                                                                        AutomationProperties.Name="{Binding Title, StringFormat='Убрать аккаунт. {0}'}"
-                                                                        Padding="8,4"
-                                                                        Margin="4,0,0,0"
-                                                                        VerticalAlignment="Center"
-                                                                        Visibility="{Binding HasAssignedAccount, Converter={StaticResource BoolToVisibility}}">
-                                                                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.X}"
-                                                                                              Width="14"
-                                                                                              Height="14" />
-                                                                </Button>
-                                                            </Grid>
-                                                            <Grid VerticalAlignment="Center">
-                                                                <Grid.Style>
-                                                                    <Style TargetType="Grid">
-                                                                        <Setter Property="Grid.Row" Value="0" />
-                                                                        <Setter Property="Grid.Column" Value="1" />
-                                                                        <Setter Property="Grid.ColumnSpan" Value="1" />
-                                                                        <Setter Property="Margin" Value="8,0,0,0" />
-                                                                        <Setter Property="HorizontalAlignment" Value="Stretch" />
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                                                <Setter Property="Grid.Row" Value="1" />
-                                                                                <Setter Property="Grid.Column" Value="0" />
-                                                                                <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                                                <Setter Property="Margin" Value="0,8,0,0" />
-                                                                                <Setter Property="HorizontalAlignment" Value="Left" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Grid.Style>
-                                                                <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="RoleVerify" />
-                                                                    <ColumnDefinition Width="*" />
-                                                                </Grid.ColumnDefinitions>
-                                                                <Button Grid.Column="0"
-                                                                        Content="Проверить"
-                                                                        AutomationProperties.Name="{Binding Title, StringFormat='Проверить доступ. {0}'}"
-                                                                        Style="{StaticResource Button.Secondary}"
-                                                                        Command="{Binding VerifyCommand}" />
-                                                                <Button Grid.Column="1"
-                                                                        Content="{Binding AuthorizationLabel}"
-                                                                        AutomationProperties.AutomationId="{Binding AuthorizationAutomationId}"
-                                                                        Style="{StaticResource Button.Secondary}"
-                                                                        Command="{Binding AuthorizeCommand}"
-                                                                        HorizontalAlignment="Stretch"
-                                                                        Margin="8,0,0,0"
-                                                                        Visibility="{Binding CanAuthorize, Converter={StaticResource BoolToVisibility}}" />
-                                                            </Grid>
-                                                        </Grid>
-                                                        <TextBlock Text="{Binding Status}"
-                                                                   Style="{StaticResource Form.Hint}"
-                                                                   keepshell:SeverityBrushBehavior.Foreground="{Binding StatusSeverity}"
-                                                                   TextWrapping="Wrap"
-                                                                   Margin="0,4,0,0" />
-                                                    </StackPanel>
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-
-                                    <keepshell:SettingRowPanel Margin="0,0,0,12">
-                                        <TextBlock Text="Мониторинг"
-                                                   Style="{StaticResource Form.Label}"
-                                                   TextWrapping="Wrap"
-                                                   Margin="0,0,12,0" />
-                                        <CheckBox Content="Фоновый мониторинг эфира"
-                                                  Style="{StaticResource CheckBox.Default}"
-                                                  IsChecked="{Binding MonitoringEnabled, Mode=TwoWay}"
-                                                  IsEnabled="{Binding SupportsMonitoring}" />
-                                    </keepshell:SettingRowPanel>
-
-                                    <keepshell:SettingRowPanel Margin="0,0,0,4">
-                                        <TextBlock Text="Выход OBS"
-                                                   Style="{StaticResource Form.Label}"
-                                                   TextWrapping="Wrap"
-                                                   Margin="0,0,12,0" />
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition>
+                                                <ColumnDefinition.Style>
+                                                    <Style TargetType="ColumnDefinition">
+                                                        <Setter Property="Width" Value="200" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                <Setter Property="Width" Value="0" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ColumnDefinition.Style>
+                                            </ColumnDefinition>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" SharedSizeGroup="EditorClearAction" />
+                                            <ColumnDefinition>
+                                                <ColumnDefinition.Style>
+                                                    <Style TargetType="ColumnDefinition">
+                                                        <Setter Property="Width" Value="Auto" />
+                                                        <Setter Property="SharedSizeGroup" Value="EditorTrailingActions" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                                <Setter Property="SharedSizeGroup" Value="{x:Null}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ColumnDefinition.Style>
+                                            </ColumnDefinition>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="Выход OBS">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Form.Label}">
+                                                    <Setter Property="Grid.Row" Value="0" />
+                                                    <Setter Property="Grid.Column" Value="0" />
+                                                    <Setter Property="Grid.ColumnSpan" Value="1" />
+                                                    <Setter Property="Margin" Value="0,8,12,0" />
+                                                    <Setter Property="VerticalAlignment" Value="Top" />
+                                                    <Setter Property="TextWrapping" Value="Wrap" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                            <Setter Property="Grid.ColumnSpan" Value="4" />
+                                                            <Setter Property="HorizontalAlignment" Value="Left" />
+                                                            <Setter Property="Margin" Value="0,0,0,6" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <Grid>
+                                            <Grid.Style>
+                                                <Style TargetType="Grid">
+                                                    <Setter Property="Grid.Row" Value="0" />
+                                                    <Setter Property="Grid.Column" Value="1" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                            <Setter Property="Grid.Row" Value="1" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Grid.Style>
+                                            <ComboBox x:Name="ObsOutputComboBox"
+                                                      IsEditable="True"
+                                                      MinWidth="140"
+                                                      ItemsSource="{Binding DataContext.AvailableObsOutputs, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                      Text="{Binding ObsOutputName, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                      DropDownClosed="OnObsOutputComboBoxDropDownClosed"
+                                                      Style="{StaticResource ComboBox.Form}"
+                                                      AutomationProperties.Name="Выход OBS"
+                                                      ToolTip="При старте этого выхода OBS канал станет активным и подключится к чату" />
+                                            <TextBlock Text="Не привязан"
+                                                       IsHitTestVisible="False"
+                                                       VerticalAlignment="Center"
+                                                       Margin="13,0,34,0"
+                                                       Foreground="{DynamicResource Fg.Muted}"
+                                                       FontSize="{DynamicResource Font.Size.Body}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding Text, ElementName=ObsOutputComboBox}" Value="" />
+                                                                    <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=ObsOutputComboBox}" Value="False" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </MultiDataTrigger>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding Text, ElementName=ObsOutputComboBox}" Value="{x:Null}" />
+                                                                    <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=ObsOutputComboBox}" Value="False" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                        <Button Command="{Binding ClearObsOutputCommand}"
+                                                ToolTip="Отвязать выход OBS"
+                                                AutomationProperties.Name="Отвязать выход OBS"
+                                                Padding="8,4"
+                                                Margin="4,0,0,0"
+                                                VerticalAlignment="Center">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource Button.Ghost}">
+                                                    <Setter Property="Grid.Row" Value="0" />
+                                                    <Setter Property="Grid.Column" Value="2" />
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasObsOutput}" Value="False">
+                                                            <Setter Property="Visibility" Value="Hidden" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                            <Setter Property="Grid.Row" Value="1" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                            <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.X}"
+                                                                      Width="14"
+                                                                      Height="14" />
+                                        </Button>
+                                        <Button Command="{Binding DataContext.RefreshObsOutputsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                ToolTip="Обновить список выходов из OBS"
+                                                AutomationProperties.Name="Обновить список выходов из OBS"
+                                                Padding="8,4"
+                                                VerticalAlignment="Center"
+                                                HorizontalAlignment="Left">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource Button.Ghost}">
+                                                    <Setter Property="Grid.Row" Value="0" />
+                                                    <Setter Property="Grid.Column" Value="3" />
+                                                    <Setter Property="Margin" Value="8,0,0,0" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                            <Setter Property="Grid.Row" Value="1" />
+                                                            <Setter Property="Margin" Value="4,0,0,0" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                            <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.RefreshCw}"
+                                                                      Width="14"
+                                                                      Height="14" />
+                                        </Button>
                                         <StackPanel>
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <ComboBox Grid.Column="0"
-                                                          IsEditable="True"
-                                                          MinWidth="220"
-                                                          ItemsSource="{Binding DataContext.AvailableObsOutputs, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                          Text="{Binding ObsOutputName, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                                          DropDownClosed="OnObsOutputComboBoxDropDownClosed"
-                                                          Style="{StaticResource ComboBox.Form}"
-                                                          AutomationProperties.Name="Выход OBS"
-                                                          ToolTip="При старте этого выхода OBS канал станет активным и подключится к чату" />
-                                                <Button Grid.Column="1"
-                                                        Style="{StaticResource Button.Ghost}"
-                                                        Command="{Binding ClearObsOutputCommand}"
-                                                        ToolTip="Отвязать выход OBS"
-                                                        AutomationProperties.Name="Отвязать выход OBS"
-                                                        Padding="8,4"
-                                                        Margin="4,0,0,0"
-                                                        VerticalAlignment="Center"
-                                                        Visibility="{Binding HasObsOutput, Converter={StaticResource BoolToVisibility}}">
-                                                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.X}"
-                                                                              Width="14"
-                                                                              Height="14" />
-                                                </Button>
-                                                <Button Grid.Column="2"
-                                                        Style="{StaticResource Button.Ghost}"
-                                                        Command="{Binding DataContext.RefreshObsOutputsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        ToolTip="Обновить список выходов из OBS"
-                                                        AutomationProperties.Name="Обновить список выходов из OBS"
-                                                        Padding="8,4"
-                                                        Margin="4,0,0,0"
-                                                        VerticalAlignment="Center">
-                                                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.RefreshCw}"
-                                                                              Width="14"
-                                                                              Height="14" />
-                                                </Button>
-                                            </Grid>
+                                            <StackPanel.Style>
+                                                <Style TargetType="StackPanel">
+                                                    <Setter Property="Grid.Row" Value="1" />
+                                                    <Setter Property="Grid.Column" Value="1" />
+                                                    <Setter Property="Grid.ColumnSpan" Value="3" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsNarrowLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                            <Setter Property="Grid.Row" Value="2" />
+                                                            <Setter Property="Grid.Column" Value="0" />
+                                                            <Setter Property="Grid.ColumnSpan" Value="4" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </StackPanel.Style>
                                             <TextBlock Text="Опционально: имя основного или дополнительного выхода OBS для автопереключения и подключения чата."
                                                        Style="{StaticResource Form.Hint}"
                                                        TextWrapping="Wrap"
-                                                       Margin="0,4,0,0" />
+                                                       Margin="0,6,0,0" />
                                             <TextBlock Text="{Binding ObsOutputDuplicateWarning}"
                                                        Style="{StaticResource Form.Hint}"
                                                        Foreground="{DynamicResource State.WarningText}"
@@ -682,21 +969,23 @@
                                                        Margin="0,4,0,0"
                                                        Visibility="{Binding ObsOutputDuplicateWarning, Converter={StaticResource NullToVisibility}}" />
                                         </StackPanel>
-                                    </keepshell:SettingRowPanel>
+                                    </Grid>
 
                                     <Border BorderThickness="0,1,0,0"
-                                            BorderBrush="{DynamicResource Border.Subtle}"
-                                            Margin="0,12,0,0"
-                                            Padding="0,10,0,0">
+                                            BorderBrush="{DynamicResource Border.Default}"
+                                            Margin="0,16,0,0"
+                                            Padding="0,12,0,0">
                                         <DockPanel>
                                             <Button DockPanel.Dock="Right"
                                                     Content="Удалить канал"
+                                                    AutomationProperties.Name="{Binding DisplayName, StringFormat='Удалить канал «{0}»'}"
                                                     Style="{StaticResource ChannelRemoveButtonStyle}"
                                                     Command="{Binding RemoveCommand}"
                                                     Margin="12,0,0,0"
                                                     VerticalAlignment="Center" />
-                                            <TextBlock Text="Удаление сразу уберёт канал из каталога."
+                                            <TextBlock Text="Уберёт канал и его настройки из каталога после подтверждения."
                                                        Style="{StaticResource Form.Hint}"
+                                                       TextWrapping="Wrap"
                                                        Margin="0"
                                                        VerticalAlignment="Center" />
                                         </DockPanel>
@@ -711,9 +1000,9 @@
 
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="3*" />
                 <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="2*" />
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -743,6 +1032,7 @@
                     <DockPanel Margin="0,0,0,8" IsEnabled="{Binding CanResolveChannel}">
                         <Button DockPanel.Dock="Right"
                                 Content="Добавить канал"
+                                AutomationProperties.Name="{Binding PlatformDisplayName, StringFormat='Добавить канал {0}'}"
                                 Style="{StaticResource Button.Secondary}"
                                 Command="{Binding AddChannelCommand}"
                                 Margin="8,0,0,0" />

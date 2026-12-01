@@ -118,6 +118,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     [NotifyPropertyChangedFor(nameof(ConnectButtonAutomationName))]
     [NotifyPropertyChangedFor(nameof(IsDisconnectConfirmationArmed))]
     [NotifyPropertyChangedFor(nameof(IsConnectBlockedBySetup))]
+    [NotifyPropertyChangedFor(nameof(IsConnectButtonPrimary))]
     [NotifyCanExecuteChangedFor(nameof(ToggleConnectCommand))]
     private BotLifecyclePhase _phase;
 
@@ -309,6 +310,11 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     public bool IsConnectBlockedBySetup =>
         Phase is not (BotLifecyclePhase.Connecting or BotLifecyclePhase.Connected or BotLifecyclePhase.Disconnecting)
         && !OnboardingBanner.IsProfileReady;
+
+    public bool IsConnectButtonPrimary =>
+        Phase is not (BotLifecyclePhase.Connected or BotLifecyclePhase.Disconnecting)
+        && !IsConnectBlockedBySetup
+        && !IsDisconnectConfirmationArmed;
 
     public string ConnectButtonTooltip
     {
@@ -1070,6 +1076,13 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
                 break;
 
             case BotLifecyclePhase.Connected:
+                if (!_dialogService.Confirm(
+                        $"Отключение площадки {platformName}",
+                        $"Отключить площадку {platformName}? Бот перестанет читать чат и отправлять сообщения на {platformName}."))
+                {
+                    return;
+                }
+
                 _logger.PlatformDisconnectRequested(platformName);
 
                 try
@@ -1191,6 +1204,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             or null)
         {
             OnPropertyChanged(nameof(IsConnectBlockedBySetup));
+            OnPropertyChanged(nameof(IsConnectButtonPrimary));
             OnPropertyChanged(nameof(ConnectButtonTooltip));
             ToggleConnectCommand.NotifyCanExecuteChanged();
         }
@@ -1202,6 +1216,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         DebugBanner.Refresh();
         RefreshPartialFailureStatus();
         OnPropertyChanged(nameof(IsConnectBlockedBySetup));
+        OnPropertyChanged(nameof(IsConnectButtonPrimary));
         OnPropertyChanged(nameof(ConnectButtonTooltip));
         ToggleConnectCommand.NotifyCanExecuteChanged();
     }
@@ -1367,6 +1382,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     private void OnDisconnectConfirmationChanged()
     {
         OnPropertyChanged(nameof(IsDisconnectConfirmationArmed));
+        OnPropertyChanged(nameof(IsConnectButtonPrimary));
         OnPropertyChanged(nameof(ConnectButtonText));
         OnPropertyChanged(nameof(ConnectButtonTooltip));
         OnPropertyChanged(nameof(ConnectButtonAutomationName));

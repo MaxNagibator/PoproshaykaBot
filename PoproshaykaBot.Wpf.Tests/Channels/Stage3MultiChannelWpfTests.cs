@@ -4,6 +4,8 @@ using System.Reflection;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using KeepShell.Services;
+using KeepShell.Services.Modal;
 using KeepShell.Services.Platform;
 using KeepShell.ViewModels;
 using Microsoft.Extensions.Logging;
@@ -844,6 +846,173 @@ public sealed class Stage3MultiChannelWpfTests
             Assert.That(catalog.Load().Channels, Is.Empty);
             Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.Null);
         });
+    }
+
+    [Test]
+    public void ValidateAssignments_is_scoped_to_selected_platform_and_switching_clears_foreign_warning()
+    {
+        var accounts = new AccountsStore(filePath: Path.Combine(_root, "accounts-scope.json"));
+        accounts.UpsertContext(PlatformAuthRole.Broadcaster, "tw-bc-90", "streamer90",
+            new() { UserId = "90", Login = "streamer90", AccessToken = "tok-bc", RefreshToken = "ref-bc" });
+        var ytAccounts = new YouTubeAccountsStore(NullLogger<YouTubeAccountsStore>.Instance, Path.Combine(_root, "yt-scope.json"));
+        ytAccounts.UpsertContext(PlatformAuthRole.Bot, "yt-bot", "YT Bot",
+            new() { ChannelId = "UC_BOT", ChannelTitle = "YT Bot", AccessToken = "tok-yt" });
+
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-scope.json"));
+        catalog.Save(new()
+        {
+            Channels =
+            [
+                new() { Platform = StreamingPlatform.Twitch, ChannelId = "10", DisplayName = "thevsakeeper", IsConfigured = true },
+                new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC_MAIN", DisplayName = "@bob217", IsConfigured = true, BotAccountId = "UC_BOT", BotVerifiedSubjectId = "UC_BOT" },
+            ],
+        });
+
+        var twitchAdapter = new NullResolveAdapter(StreamingPlatform.Twitch);
+        var youtubeAdapter = new NullResolveAdapter(StreamingPlatform.YouTube);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(
+            catalog, [twitchAdapter, youtubeAdapter], twitchAccountsStore: accounts, youtubeAccountsStore: ytAccounts);
+        editor.Load();
+
+        var broadcaster = editor.VisibleChannels.Single().Roles.Single(r => r.Role == PlatformAuthRole.Broadcaster);
+        broadcaster.SelectedAccount = broadcaster.Accounts.Single(o => o.AccountId == "90");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.ValidateAssignments(), Does.Contain("thevsakeeper").And.Contain("Twitch"));
+            Assert.That(editor.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(editor.StatusNotice, Does.Contain("Twitch"));
+        });
+
+        editor.SelectedPlatform = StreamingPlatform.YouTube;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.ValidateAssignments(), Is.Null);
+            Assert.That(editor.StatusNotice, Is.Null);
+        });
+
+        editor.SelectedPlatform = StreamingPlatform.Twitch;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.ValidateAssignments(), Does.Contain("thevsakeeper"));
+            Assert.That(editor.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(editor.StatusNotice, Does.Contain("thevsakeeper"));
+        });
+    }
+
+    [Test]
+    public async Task RemoveChannel_requires_confirmation_and_keeps_channel_when_cancelled()
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-confirm.json"));
+        catalog.Save(new()
+        {
+            Channels = [new() { Platform = StreamingPlatform.Twitch, ChannelId = "10", DisplayName = "Канал 10", IsConfigured = true }],
+            Platforms = [new() { Platform = StreamingPlatform.Twitch, ActiveChannelId = "10" }],
+        });
+
+        var dialogs = new StubDialogService { ConfirmResult = false };
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, dialogService: dialogs);
+        editor.Load();
+
+        await editor.VisibleChannels.Single().RemoveCommand.ExecuteAsync(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(dialogs.ConfirmCalls, Is.EqualTo(1));
+            Assert.That(editor.VisibleChannels, Has.Count.EqualTo(1));
+            Assert.That(catalog.Load().Channels, Has.Count.EqualTo(1));
+        });
+
+        dialogs.ConfirmResult = true;
+        await editor.VisibleChannels.Single().RemoveCommand.ExecuteAsync(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(dialogs.ConfirmCalls, Is.EqualTo(2));
+            Assert.That(editor.VisibleChannels, Is.Empty);
+            Assert.That(catalog.Load().Channels, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void CopyChannelId_copies_id_to_clipboard_and_sets_copied_feedback()
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-copy.json"));
+        catalog.Save(new()
+        {
+            Channels = [new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC_COPY_123", DisplayName = "@bob217", IsConfigured = true }],
+        });
+
+        var clipboard = new StubClipboardService();
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, clipboard: clipboard);
+        editor.SelectedPlatform = StreamingPlatform.YouTube;
+        editor.Load();
+
+        var item = editor.VisibleChannels.Single();
+        item.CopyChannelIdCommand.Execute(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(clipboard.LastText, Is.EqualTo("UC_COPY_123"));
+            Assert.That(item.IsIdCopied, Is.True);
+        });
+    }
+
+    [Test]
+    public async Task CheckPlatformChannelsAsync_youtube_ready_details_is_concise_without_trailing_fragment()
+    {
+        var ytAccounts = new YouTubeAccountsStore(NullLogger<YouTubeAccountsStore>.Instance, Path.Combine(_root, "yt-ready.json"));
+        ytAccounts.UpsertContext(PlatformAuthRole.Bot, "default", "YT Bot",
+            new() { ChannelId = "UC_BOT", ChannelTitle = "YT Bot", AccessToken = "tok-yt" });
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-ready.json"));
+        catalog.Save(new()
+        {
+            Channels = [new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC_MAIN", DisplayName = "@bob217", IsConfigured = true, BotAccountId = "UC_BOT", BotContextId = "default", BotVerifiedSubjectId = "UC_BOT" }],
+        });
+
+        var adapter = new NullResolveAdapter(StreamingPlatform.YouTube);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], youtubeAccountsStore: ytAccounts);
+        editor.SelectedPlatform = StreamingPlatform.YouTube;
+        editor.Load();
+
+        var state = await editor.CheckPlatformChannelsAsync(StreamingPlatform.YouTube, force: false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.Kind, Is.EqualTo(MultistreamStepCheckKind.Ready));
+            Assert.That(state.Details, Is.Not.Null);
+            Assert.That(state.Details, Does.Not.Contain("для полной проверки."));
+        });
+    }
+
+    private sealed class StubDialogService : IDialogService
+    {
+        public bool ConfirmResult { get; set; }
+        public int ConfirmCalls { get; private set; }
+        public Task<bool> ShowAsync(IDialogViewModel viewModel) => Task.FromResult(false);
+        public Task<bool> ReplaceAsync(IDialogViewModel viewModel) => Task.FromResult(false);
+        public bool Confirm(string title, string message, bool defaultYes = false)
+        {
+            ConfirmCalls++;
+            return ConfirmResult;
+        }
+        public bool ConfirmWarning(string title, string message, bool defaultYes = false) =>
+            Confirm(title, message, defaultYes);
+        public void Info(string title, string message) { }
+        public void Warning(string title, string message) { }
+        public void Error(string title, string message) { }
+    }
+
+    private sealed class StubClipboardService : IClipboardService
+    {
+        public string? LastText { get; private set; }
+        public bool TrySetText(string? text)
+        {
+            LastText = text;
+            return true;
+        }
     }
 
     private sealed class CapturingLogger<T> : ILogger<T>

@@ -236,56 +236,57 @@
                                                        FontSize="{DynamicResource Font.Size.Caption}" />
                                         </Border>
                                     </Grid>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Content="{Binding Status.ConnectionActionLabel}"
-                                                Style="{StaticResource Button.Secondary}"
-                                                Visibility="{Binding Status.ShowConnectionAction, Converter={StaticResource BoolToVisibility}}"
-                                                Command="{Binding Status.ToggleConnectionCommand}"
-                                                AutomationProperties.AutomationId="{Binding Status.Platform, StringFormat='MultistreamConnect{0}'}"
-                                                AutomationProperties.Name="{Binding Status.ConnectionActionName}"
-                                                MinHeight="26"
-                                                Padding="10,2"
-                                                FontSize="{DynamicResource Font.Size.S}"
-                                                Margin="8,0,0,0"
-                                                VerticalAlignment="Center" />
-                                        <Border Margin="8,0,0,0"
-                                                VerticalAlignment="Center">
-                                            <Border.Style>
-                                                <Style TargetType="Border" BasedOn="{StaticResource PlatformBadgeStyle}">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Status.ShowConnectionAction}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding Status.StatusBadgeText}" Value="{x:Null}">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <TextBlock Text="{Binding Status.StatusBadgeText}"
-                                                       FontSize="{DynamicResource Font.Size.Caption}" />
-                                        </Border>
-                                    </StackPanel>
+                                    <Border Grid.Column="2"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center">
+                                        <Border.Style>
+                                            <Style TargetType="Border" BasedOn="{StaticResource PlatformBadgeStyle}">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Status.StatusBadgeText}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding Status.StatusBadgeText}"
+                                                   FontSize="{DynamicResource Font.Size.Caption}" />
+                                    </Border>
                                 </Grid>
 
-                                <Grid Margin="0,5,0,0" HorizontalAlignment="Stretch">
+                                <Grid Margin="0,6,0,0" HorizontalAlignment="Stretch">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
-                                        <Ellipse Width="6"
-                                                 Height="6"
-                                                 VerticalAlignment="Center"
-                                                 Margin="0,0,4,0"
-                                                 ToolTip="{Binding Status.BroadcastText}"
-                                                 keepshell:SeverityBrushBehavior.Fill="{Binding Status.BroadcastSeverity}" />
-                                        <Ellipse Width="6"
-                                                 Height="6"
-                                                 VerticalAlignment="Center"
-                                                 ToolTip="{Binding Status.ChatText}"
-                                                 keepshell:SeverityBrushBehavior.Fill="{Binding Status.ChatSeverity}" />
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <StackPanel Orientation="Horizontal"
+                                                    VerticalAlignment="Center"
+                                                    Margin="0,0,8,0"
+                                                    ToolTip="{Binding Status.BroadcastText}">
+                                            <Ellipse Width="6"
+                                                     Height="6"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,4,0"
+                                                     keepshell:SeverityBrushBehavior.Fill="{Binding Status.BroadcastSeverity}" />
+                                            <TextBlock Text="Эфир"
+                                                       FontSize="{DynamicResource Font.Size.Caption}"
+                                                       Foreground="{DynamicResource Fg.Muted}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal"
+                                                    VerticalAlignment="Center"
+                                                    ToolTip="{Binding Status.ChatText}">
+                                            <Ellipse Width="6"
+                                                     Height="6"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,4,0"
+                                                     keepshell:SeverityBrushBehavior.Fill="{Binding Status.ChatSeverity}" />
+                                            <TextBlock Text="Чат"
+                                                       FontSize="{DynamicResource Font.Size.Caption}"
+                                                       Foreground="{DynamicResource Fg.Muted}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
                                     </StackPanel>
                                     <TextBlock Grid.Column="1"
                                                Text="{Binding Status.ChannelName}"
@@ -421,6 +422,13 @@
                                                 </StackPanel>
                                             </Border>
 
+                                            <Button Content="{Binding Status.ConnectionActionLabel}"
+                                                    Style="{StaticResource Button.Secondary}"
+                                                    Visibility="{Binding Status.ShowConnectionAction, Converter={StaticResource BoolToVisibility}}"
+                                                    Command="{Binding Status.ToggleConnectionCommand}"
+                                                    AutomationProperties.AutomationId="{Binding Status.Platform, StringFormat='MultistreamConnect{0}'}"
+                                                    AutomationProperties.Name="{Binding Status.ConnectionActionName}"
+                                                    VerticalAlignment="Center" />
                                             <Button Content="{Binding DataContext.HeaderSetupActionLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     Style="{StaticResource Button.Primary}"
                                                     Command="{Binding DataContext.OpenSelectedPlatformParametersCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -524,6 +532,49 @@
                                     <Setter Property="ToolTip" Value="{Binding Tooltip}" />
                                     <Setter Property="Padding" Value="{DynamicResource Padding.Control.Compact}" />
                                     <Setter Property="MinHeight" Value="{DynamicResource Control.Height.Compact}" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="Bd"
+                                                        Background="Transparent"
+                                                        BorderBrush="Transparent"
+                                                        BorderThickness="1"
+                                                        CornerRadius="{DynamicResource Radius.S}"
+                                                        SnapsToDevicePixels="True">
+                                                    <Grid>
+                                                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                                          HorizontalAlignment="Center"
+                                                                          VerticalAlignment="Center" />
+                                                        <Border x:Name="ActiveUnderline"
+                                                                Height="2"
+                                                                Margin="8,0,8,0"
+                                                                VerticalAlignment="Bottom"
+                                                                CornerRadius="1"
+                                                                Background="{DynamicResource Accent.Primary}"
+                                                                Visibility="Collapsed"
+                                                                IsHitTestVisible="False" />
+                                                    </Grid>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg.SurfaceMute}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg.SurfaceMute}" />
+                                                        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Border.Strong}" />
+                                                        <Setter TargetName="ActiveUnderline" Property="Visibility" Value="Visible" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+                                                        <Setter Property="FontWeight" Value="{DynamicResource Font.Weight.SemiBold}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45" />
+                                                        <Setter Property="Cursor" Value="Arrow" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding Tooltip}" Value="">
                                             <Setter Property="ToolTip" Value="{x:Null}" />
@@ -621,16 +672,29 @@
                                                Margin="0,2,0,0"
                                                Visibility="{Binding CurrentStepCheck.Details, Converter={StaticResource NullToVisibility}}" />
                                 </StackPanel>
-                                <Button Grid.Column="2"
-                                        Content="Перепроверить"
-                                        Style="{StaticResource Button.Secondary}"
-                                        Command="{Binding RecheckCurrentStepCommand}"
-                                        AutomationProperties.AutomationId="MultistreamRecheckStep"
-                                        MinHeight="28"
-                                        Padding="10,3"
-                                        FontSize="{DynamicResource Font.Size.S}"
-                                        Margin="12,0,0,0"
-                                        VerticalAlignment="Center" />
+                                <WrapPanel Grid.Column="2"
+                                           Orientation="Horizontal"
+                                           VerticalAlignment="Center"
+                                           Margin="12,0,0,0">
+                                    <Button Content="Перепроверить"
+                                            Style="{StaticResource Button.Secondary}"
+                                            Command="{Binding RecheckCurrentStepCommand}"
+                                            AutomationProperties.AutomationId="MultistreamRecheckStep"
+                                            MinHeight="28"
+                                            Padding="10,3"
+                                            FontSize="{DynamicResource Font.Size.S}"
+                                            VerticalAlignment="Center" />
+                                    <Button Content="Перейти на «Обзор»"
+                                            Style="{StaticResource Button.Primary}"
+                                            Command="{Binding OpenOverviewCommand}"
+                                            AutomationProperties.AutomationId="MultistreamGoToOverview"
+                                            Visibility="{Binding IsIntegratedReadyActionVisible, Converter={StaticResource BoolToVisibility}}"
+                                            MinHeight="28"
+                                            Padding="12,4"
+                                            FontSize="{DynamicResource Font.Size.S}"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center" />
+                                </WrapPanel>
                             </Grid>
                         </Border>
 
@@ -662,7 +726,7 @@
                                     Padding="14,10"
                                     Margin="0,0,0,0"
                                     AutomationProperties.AutomationId="MultistreamReadyBanner"
-                                    Visibility="{Binding IsPlatformReadyBannerVisible, Converter={StaticResource BoolToVisibility}}">
+                                    Visibility="{Binding IsStandaloneReadyBannerVisible, Converter={StaticResource BoolToVisibility}}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />

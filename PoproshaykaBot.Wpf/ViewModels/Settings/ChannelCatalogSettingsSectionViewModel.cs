@@ -46,6 +46,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private readonly IChannelSwitchCoordinator? _switchCoordinator;
     private readonly ObsIntegrationService? _obsIntegration;
     private readonly ObsIntegrationStore? _obsIntegrationStore;
+    private readonly IDialogService? _dialogService;
+    private readonly IClipboardService? _clipboard;
     private readonly TimeProvider _timeProvider;
     private readonly IUiDispatcher? _uiDispatcher;
     private readonly TimeSpan _textEditDebounceDelay;
@@ -66,6 +68,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private readonly Dictionary<RoleVerifyKey, (string? AccountId, string ContextId, bool HasRoleGrant)> _lastRoleAssignments = [];
     private readonly Dictionary<RoleVerifyKey, CancellationTokenSource> _roleVerifyCts = [];
     private readonly Dictionary<RoleVerifyKey, IUiTimer> _roleVerifyTimers = [];
+    private readonly Dictionary<ChannelKey, CancellationTokenSource> _copyFeedbackCts = [];
+    private readonly Dictionary<ChannelKey, IUiTimer> _copyFeedbackTimers = [];
     private CancellationTokenSource? _textEditDelayCts;
     private StreamingPlatform? _pendingTextCommitPlatform;
     private bool _suppressUpdates;
@@ -140,7 +144,9 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         ObsIntegrationStore? obsIntegrationStore = null,
         IUiDispatcher? uiDispatcher = null,
         TimeSpan? textEditDebounceDelay = null,
-        TimeSpan? autoVerifyDelay = null)
+        TimeSpan? autoVerifyDelay = null,
+        IDialogService? dialogService = null,
+        IClipboardService? clipboard = null)
     {
         ArgumentNullException.ThrowIfNull(catalogStore);
         _catalogStore = catalogStore;
@@ -153,6 +159,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         _switchCoordinator = switchCoordinator;
         _obsIntegration = obsIntegration;
         _obsIntegrationStore = obsIntegrationStore;
+        _dialogService = dialogService;
+        _clipboard = clipboard;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _uiDispatcher = uiDispatcher;
         _textEditDebounceDelay = textEditDebounceDelay ?? TimeSpan.FromMilliseconds(500);
@@ -217,6 +225,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         _disposed = true;
         StopTextDebounce();
         CancelAllRoleVerifications();
+        CancelAllCopyFeedback();
     }
 
     internal void SetCredentialDrafts(OAuthSettingsViewModel? twitch, YouTubeSettingsSectionViewModel? youtube)
@@ -361,6 +370,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         _draftGeneration++;
         StopTextDebounce();
         CancelAllRoleVerifications();
+        CancelAllCopyFeedback();
         _suppressUpdates = true;
         try
         {
@@ -374,6 +384,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             _draftPreselectedNext.Clear();
             _lastRoleAssignments.Clear();
             StatusNotice = null;
+            _lastValidationWarning = null;
 
             var settings = _catalogStore.Load();
             foreach (var routing in settings.Platforms)
@@ -645,7 +656,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     public string? ValidateAssignments()
     {
-        foreach (var channel in _allChannels)
+        foreach (var channel in _allChannels.Where(channel => channel.Platform == SelectedPlatform))
         {
             var pending = channel.Roles.FirstOrDefault(role => (role.IsEdited || role.HasPendingVerificationInSession) && role.NeedsVerification);
             if (pending is not null)
@@ -667,7 +678,9 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     {
         FlushPendingEdits();
         StatusNotice = null;
+        _lastValidationWarning = null;
         RefreshPlatformView();
+        RefreshValidationNotice();
     }
 
     private bool CanAuthorizeOwnChannel() => !IsAuthorizingAccount && CanAuthorizeAccount(SelectedPlatform);
@@ -1052,8 +1065,21 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     private async Task RemoveChannelAsync(ChannelCatalogItemViewModel item)
     {
+        if (_dialogService is not null)
+        {
+            var isActive = string.Equals(_draftActiveChannels.GetValueOrDefault(item.Platform), item.ChannelId, StringComparison.Ordinal);
+            var prompt = isActive
+                ? $"Удалить активный канал «{item.DisplayName}»?\n\nОн исчезнет из каталога, а его роли и привязка OBS будут сброшены."
+                : $"Удалить канал «{item.DisplayName}» из каталога?\n\nЕго роли и привязка OBS будут сброшены.";
+            if (!_dialogService.ConfirmWarning("Удаление канала", prompt))
+            {
+                return;
+            }
+        }
+
         FlushPendingEdits();
         CancelChannelVerifications(item.Platform, item.ChannelId);
+        CancelCopyFeedback(new(item.Platform, item.ChannelId));
         var wasActive = string.Equals(_draftActiveChannels.GetValueOrDefault(item.Platform), item.ChannelId, StringComparison.Ordinal);
         var next = wasActive
             ? _allChannels.FirstOrDefault(c => c.Platform == item.Platform && !ReferenceEquals(c, item))
@@ -1267,7 +1293,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             AuthorizeRoleAsync,
             SetActiveAsync,
             RemoveChannelAsync,
-            () => OnChannelTextEdited(created!))
+            () => OnChannelTextEdited(created!),
+            CopyChannelId)
         {
             IsNew = isNew,
         };
@@ -1510,15 +1537,94 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         _roleVerifyCts.Clear();
     }
 
-    private void CommitCatalogChange(bool applyActive, StreamingPlatform? changedPlatform = null)
+    private void CopyChannelId(ChannelCatalogItemViewModel item)
     {
-        if (_suppressUpdates)
+        if (_disposed || _clipboard is null || !_clipboard.TrySetText(item.ChannelId))
         {
             return;
         }
 
-        RefreshObsOutputDuplicateWarnings(SelectedPlatform);
+        var key = new ChannelKey(item.Platform, item.ChannelId);
+        CancelCopyFeedback(key);
+        item.IsIdCopied = true;
 
+        if (_uiDispatcher is not null)
+        {
+            IUiTimer? timer = null;
+            timer = _uiDispatcher.CreateTimer(TimeSpan.FromSeconds(2), () =>
+            {
+                timer?.Stop();
+                if (_copyFeedbackTimers.TryGetValue(key, out var active) && ReferenceEquals(active, timer))
+                {
+                    _copyFeedbackTimers.Remove(key);
+                }
+
+                item.IsIdCopied = false;
+            });
+            _copyFeedbackTimers[key] = timer;
+            timer.Start();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _copyFeedbackCts[key] = cts;
+        _ = UiAsync.RunGuardedAsync(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), _timeProvider, cts.Token);
+            if (!cts.IsCancellationRequested && !_disposed)
+            {
+                item.IsIdCopied = false;
+            }
+        }, exception => _logger?.LogDebug(exception, "Ошибка сброса индикатора копирования ID канала"));
+    }
+
+    private void CancelCopyFeedback(ChannelKey key)
+    {
+        if (_copyFeedbackTimers.Remove(key, out var timer))
+        {
+            timer.Stop();
+        }
+
+        if (_copyFeedbackCts.Remove(key, out var cts))
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void CancelAllCopyFeedback()
+    {
+        foreach (var timer in _copyFeedbackTimers.Values)
+        {
+            timer.Stop();
+        }
+
+        _copyFeedbackTimers.Clear();
+        foreach (var cts in _copyFeedbackCts.Values)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            cts.Dispose();
+        }
+
+        _copyFeedbackCts.Clear();
+    }
+
+    private void RefreshValidationNotice()
+    {
         if (ValidateAssignments() is { } validationWarning)
         {
             _lastValidationWarning = validationWarning;
@@ -1530,6 +1636,17 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             StatusNotice = null;
             _lastValidationWarning = null;
         }
+    }
+
+    private void CommitCatalogChange(bool applyActive, StreamingPlatform? changedPlatform = null)
+    {
+        if (_suppressUpdates)
+        {
+            return;
+        }
+
+        RefreshObsOutputDuplicateWarnings(SelectedPlatform);
+        RefreshValidationNotice();
 
         RefreshPreselectedNextOptions();
         var written = _catalogStore.Mutate(settings => ApplyTo(settings, applyActive));
@@ -1696,10 +1813,10 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             return MultistreamStepCheckState.Warning("Есть незавершённые настройки каналов", details, checkedAt);
         }
 
-        var readyDetails = $"Проверено каналов: {channels.Length}, подтверждено ролей: {verifiedCount}.";
+        var readyDetails = $"Каналов: {channels.Length}, подтверждено ролей: {verifiedCount}.";
         if (skippedQuotaCount > 0)
         {
-            readyDetails += $" Ранее подтверждённые роли YouTube ({skippedQuotaCount}) не перепроверялись для экономии квоты – нажмите «Перепроверить» для полной проверки.";
+            readyDetails += $" Ранее проверенные роли YouTube ({skippedQuotaCount}) пропущены для экономии квоты.";
         }
 
         return MultistreamStepCheckState.Ready("Каналы и роли готовы", readyDetails, checkedAt);
@@ -1735,6 +1852,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
     private readonly Action _onTextEdited;
     private readonly Func<ChannelCatalogItemViewModel, Task> _setActive;
     private readonly Func<ChannelCatalogItemViewModel, Task> _remove;
+    private readonly Action<ChannelCatalogItemViewModel>? _copyChannelId;
     private readonly List<string> _aliases;
     private readonly Dictionary<string, string> _parameters;
     private readonly string _channelUrl;
@@ -1773,6 +1891,9 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(AutomationSummary))]
     private ChannelCardStatus _runtimeStatus = new("Статус эфира неизвестен", StatusSeverity.Info, null, "Чат: не подключён", StatusSeverity.None);
 
+    [ObservableProperty]
+    private bool _isIdCopied;
+
     public ChannelCatalogItemViewModel(
         ChannelCatalogEntry entry,
         bool isActive,
@@ -1782,7 +1903,8 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
         Func<ChannelCatalogItemViewModel, ChannelAccountRoleViewModel, Task> authorizeAsync,
         Func<ChannelCatalogItemViewModel, Task> setActive,
         Func<ChannelCatalogItemViewModel, Task> remove,
-        Action? onTextEdited = null)
+        Action? onTextEdited = null,
+        Action<ChannelCatalogItemViewModel>? copyChannelId = null)
     {
         Platform = entry.Platform;
         ChannelId = entry.ChannelId;
@@ -1794,6 +1916,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
         _onTextEdited = onTextEdited ?? onEdited;
         _setActive = setActive;
         _remove = remove;
+        _copyChannelId = copyChannelId;
 
         _displayName = string.IsNullOrWhiteSpace(entry.DisplayName) ? entry.ChannelId : entry.DisplayName;
         _handle = entry.Handle;
@@ -1984,6 +2107,9 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
 
         _onEdited();
     }
+
+    [RelayCommand]
+    private void CopyChannelId() => _copyChannelId?.Invoke(this);
 
     [RelayCommand]
     private Task MakeActiveAsync() => _setActive(this);

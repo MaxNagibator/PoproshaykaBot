@@ -174,21 +174,36 @@ public sealed partial class StreamMonitoringViewModel : ObservableObject, IDispo
 
     private void ApplyChatBotStatus(IChatPlatform platform)
     {
-        if (!platform.UsesChatStatusForBotIndicator || !_groupsByPlatform.TryGetValue(platform.Id, out var group))
+        if (!_groupsByPlatform.TryGetValue(platform.Id, out var group))
         {
+            return;
+        }
+
+        var active = platform.UsesChannelCatalog ? _catalogStore?.GetActiveChannel(platform.Id) : null;
+
+        if (!platform.UsesChatStatusForBotIndicator)
+        {
+            RefreshBroadcasterConfigWarning(platform, group, active);
+            group.UpdateVisibility();
             return;
         }
 
         if (!platform.IsEnabled)
         {
             group.Bot.Reset();
+            group.ResetBroadcasterMonitoring();
             group.UpdateVisibility();
             return;
         }
 
+        if (_catalogStore is not null && platform.UsesChannelCatalog
+            && active?.GetAccountAssignment(PlatformAuthRole.Broadcaster) is null)
+        {
+            group.ResetBroadcasterMonitoring();
+        }
+
         var phase = _connectionController?.GetPhase(platform.Id) ?? BotLifecyclePhase.Idle;
         var chat = platform.CaptureChatStatus(phase);
-        var active = platform.UsesChannelCatalog ? _catalogStore?.GetActiveChannel(platform.Id) : null;
         var lacksBotAuth = _authRegistry is not null
             && _authRegistry.TryGet(platform.Id, out var auth)
             && auth!.HasAuthorizationMaterial(PlatformAuthRole.Bot, active?.BotContextId) is false;
@@ -196,6 +211,50 @@ public sealed partial class StreamMonitoringViewModel : ObservableObject, IDispo
         var (text, severity, tooltip) = DescribeChatBotIndicator(platform.DisplayName, phase, chat, lacksBotAuth);
         group.Bot.ApplyCustom(text, severity, tooltip);
         group.UpdateVisibility();
+    }
+
+    private void RefreshBroadcasterConfigWarning(
+        IChatPlatform platform,
+        PlatformMonitoringGroupViewModel group,
+        ChannelCatalogEntry? active)
+    {
+        if (!platform.IsEnabled || !platform.UsesChannelCatalog || _catalogStore is null)
+        {
+            group.ClearBroadcasterConfigWarning();
+            return;
+        }
+
+        var broadcasterAssignment = active?.GetAccountAssignment(PlatformAuthRole.Broadcaster);
+        if (broadcasterAssignment is null)
+        {
+            group.ClearBroadcasterConfigWarning();
+            return;
+        }
+
+        var lacksBroadcasterAuth = _authRegistry is not null
+            && _authRegistry.TryGet(platform.Id, out var auth)
+            && auth!.HasAuthorizationMaterial(PlatformAuthRole.Broadcaster, broadcasterAssignment.ContextId) is false;
+
+        if (lacksBroadcasterAuth)
+        {
+            group.ApplyBroadcasterConfigWarning(
+                "Стример: вход",
+                $"Мониторинг стрима ({platform.DisplayName}), стример: нужна авторизация стримера");
+            return;
+        }
+
+        if (!broadcasterAssignment.IsVerified)
+        {
+            var channelName = string.IsNullOrWhiteSpace(active?.DisplayName)
+                ? active?.ChannelId ?? platform.DisplayName
+                : active.DisplayName;
+            group.ApplyBroadcasterConfigWarning(
+                "Стример: доступ",
+                $"Мониторинг стрима ({platform.DisplayName}), стример: проверьте доступ аккаунта на канале «{channelName}»");
+            return;
+        }
+
+        group.ClearBroadcasterConfigWarning();
     }
 
     private static (string Text, StatusSeverity Severity, string Tooltip) DescribeChatBotIndicator(
@@ -260,13 +319,24 @@ public sealed partial class StreamMonitoringViewModel : ObservableObject, IDispo
             return;
         }
 
+        var platform = _platformRegistry.Find(statusEvent.Platform);
         var resetOnDisconnect = statusEvent.Status == StreamMonitoringStatus.Disconnected
-            && _platformRegistry.Find(statusEvent.Platform) is { IsEnabled: false };
+            && platform is { IsEnabled: false };
+        var hasBroadcasterAssignment = platform is null
+            || _catalogStore is null
+            || !platform.UsesChannelCatalog
+            || _catalogStore.GetActiveChannel(platform.Id)?.GetAccountAssignment(PlatformAuthRole.Broadcaster) is not null;
 
         var pollingSuffix = statusEvent.Platform == StreamingPlatform.YouTube
             ? BuildYouTubePollingTooltipSuffix()
             : null;
-        group.Apply(statusEvent.Role, statusEvent.Status, statusEvent.Detail, resetOnDisconnect, pollingSuffix);
+        group.Apply(
+            statusEvent.Role,
+            statusEvent.Status,
+            statusEvent.Detail,
+            resetOnDisconnect,
+            pollingSuffix,
+            hasBroadcasterAssignment);
         RefreshVisibility();
     }
 
@@ -337,6 +407,8 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
     private readonly bool _singleActiveRole;
     private readonly bool _usesChatStatusForBotIndicator;
     private PlatformAuthRole? _activeMonitoringRole;
+    private (string Text, string Tooltip)? _broadcasterConfigWarning;
+    private bool _showingBroadcasterConfigWarning;
 
     [ObservableProperty]
     private bool _isVisible;
@@ -368,15 +440,49 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
         IsVisible = Bot.IsReported || Broadcaster.IsReported || Channels.IsReported;
     }
 
+    public void ResetBroadcasterMonitoring()
+    {
+        Broadcaster.Reset();
+        _activeMonitoringRole = null;
+    }
+
+    public void ApplyBroadcasterConfigWarning(string text, string tooltip)
+    {
+        _broadcasterConfigWarning = (text, tooltip);
+        if (!Broadcaster.IsReported || Broadcaster.Severity == StatusSeverity.None || _showingBroadcasterConfigWarning)
+        {
+            Broadcaster.ApplyCustom(text, StatusSeverity.Warning, tooltip);
+            _showingBroadcasterConfigWarning = true;
+        }
+    }
+
+    public void ClearBroadcasterConfigWarning()
+    {
+        _broadcasterConfigWarning = null;
+        if (_showingBroadcasterConfigWarning)
+        {
+            Broadcaster.Reset();
+            _showingBroadcasterConfigWarning = false;
+        }
+    }
+
     public void Apply(
         PlatformAuthRole role,
         StreamMonitoringStatus status,
         string? detail,
         bool resetWhenDisconnected = false,
-        string? tooltipSuffix = null)
+        string? tooltipSuffix = null,
+        bool hasBroadcasterAssignment = true)
     {
         if (_usesChatStatusForBotIndicator)
         {
+            if (!hasBroadcasterAssignment)
+            {
+                ResetBroadcasterMonitoring();
+                UpdateVisibility();
+                return;
+            }
+
             if (status != StreamMonitoringStatus.Disconnected)
             {
                 _activeMonitoringRole = role;
@@ -384,8 +490,7 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
             }
             else if (resetWhenDisconnected)
             {
-                Broadcaster.Reset();
-                _activeMonitoringRole = null;
+                ResetBroadcasterMonitoring();
             }
             else if (_activeMonitoringRole is null || _activeMonitoringRole == role)
             {
@@ -402,6 +507,11 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
             _ => Bot,
         };
 
+        if (role == PlatformAuthRole.Broadcaster && status != StreamMonitoringStatus.Disconnected)
+        {
+            _showingBroadcasterConfigWarning = false;
+        }
+
         var other = role == PlatformAuthRole.Broadcaster ? Bot : Broadcaster;
         var suppressSupersededDisconnect = _singleActiveRole
             && status == StreamMonitoringStatus.Disconnected
@@ -410,12 +520,34 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
 
         if ((resetWhenDisconnected || suppressSupersededDisconnect) && status == StreamMonitoringStatus.Disconnected)
         {
-            indicator.Reset();
+            if (role == PlatformAuthRole.Broadcaster && !resetWhenDisconnected && _broadcasterConfigWarning is { } warning)
+            {
+                Broadcaster.ApplyCustom(warning.Text, StatusSeverity.Warning, warning.Tooltip);
+                _showingBroadcasterConfigWarning = true;
+            }
+            else
+            {
+                if (role == PlatformAuthRole.Broadcaster)
+                {
+                    _showingBroadcasterConfigWarning = false;
+                }
+
+                indicator.Reset();
+            }
+        }
+        else if (role == PlatformAuthRole.Broadcaster
+                 && status == StreamMonitoringStatus.Disconnected
+                 && _broadcasterConfigWarning is { } configWarning)
+        {
+            Broadcaster.ApplyCustom(configWarning.Text, StatusSeverity.Warning, configWarning.Tooltip);
+            _showingBroadcasterConfigWarning = true;
         }
         else
         {
             indicator.Apply(status, detail, tooltipSuffix);
-            if (_singleActiveRole && status != StreamMonitoringStatus.Disconnected)
+            if (_singleActiveRole
+                && status != StreamMonitoringStatus.Disconnected
+                && !HasUnhealthySeverity(other))
             {
                 other.Reset();
             }
@@ -423,6 +555,9 @@ public sealed partial class PlatformMonitoringGroupViewModel : ObservableObject
 
         UpdateVisibility();
     }
+
+    private static bool HasUnhealthySeverity(StreamMonitoringIndicatorViewModel indicator) =>
+        indicator.IsReported && indicator.Severity is StatusSeverity.Warning or StatusSeverity.Error;
 
     public void ApplyChannelSnapshot(ChannelMonitoringSnapshot snapshot, string? tooltipSuffix = null)
     {

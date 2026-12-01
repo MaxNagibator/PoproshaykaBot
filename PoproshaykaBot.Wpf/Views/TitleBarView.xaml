@@ -263,8 +263,17 @@
                         Padding="14,3">
                     <Button.Style>
                         <Style TargetType="Button"
-                               BasedOn="{StaticResource Button.Primary}">
+                               BasedOn="{StaticResource Button.Secondary}">
                             <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsConnectButtonPrimary}"
+                                             Value="True">
+                                    <Setter Property="Background"
+                                            Value="{DynamicResource Accent.Primary}" />
+                                    <Setter Property="Foreground"
+                                            Value="{DynamicResource Fg.OnAccent}" />
+                                    <Setter Property="BorderBrush"
+                                            Value="{DynamicResource Accent.Primary}" />
+                                </DataTrigger>
                                 <DataTrigger Binding="{Binding IsDisconnectConfirmationArmed}"
                                              Value="True">
                                     <Setter Property="Background"
@@ -296,10 +305,10 @@
                         Width="36"
                         VerticalAlignment="Center"
                         Margin="0,0,8,0"
-                        ToolTip="Перезапустить"
+                        ToolTip="Перезапустить приложение"
                         AutomationProperties.Name="Перезапустить приложение"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.RotateCw}"
+                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.Power}"
                                               Width="16"
                                               Height="16" />
                     <Button.ContextMenu>

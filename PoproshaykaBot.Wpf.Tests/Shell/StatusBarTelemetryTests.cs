@@ -2,6 +2,7 @@
 using System.IO;
 using KeepShell.Bootstrap;
 using KeepShell.ViewModels;
+using MahApps.Metro.IconPacks;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Diagnostics;
@@ -153,17 +154,28 @@ public sealed class StatusBarTelemetryTests
 
         twitch.MutableStream.Status = StreamStatus.Online;
         twitch.MutableStream.Info = new StreamInfo { Title = "Tw", ViewerCount = 2400 };
-        youtube.MutableStream.Status = StreamStatus.Online;
-        youtube.MutableStream.Info = new StreamInfo { Title = "Yt", ViewerCount = 1507 };
 
         await bus.PublishAsync(new StreamWentOnline(StreamingPlatform.Twitch, "tw", twitch.MutableStream.Info));
 
         Assert.Multiple(() =>
         {
             Assert.That(indicator.IsVisible, Is.True);
+            Assert.That(indicator.OnlineCount, Is.EqualTo(1));
+            Assert.That(indicator.TotalViewers, Is.EqualTo(2400));
+            Assert.That(indicator.ShortText, Is.EqualTo("2\u00A0400 зр.").Or.EqualTo("2 400 зр."));
+        });
+
+        youtube.MutableStream.Status = StreamStatus.Online;
+        youtube.MutableStream.Info = new StreamInfo { Title = "Yt", ViewerCount = 1507 };
+
+        await bus.PublishAsync(new StreamWentOnline(StreamingPlatform.YouTube, "yt", youtube.MutableStream.Info));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(indicator.IsVisible, Is.True);
             Assert.That(indicator.OnlineCount, Is.EqualTo(2));
             Assert.That(indicator.TotalViewers, Is.EqualTo(3907));
-            Assert.That(indicator.ShortText, Is.EqualTo("3\u00A0907 зр.").Or.EqualTo("3 907 зр."));
+            Assert.That(indicator.ShortText, Is.EqualTo("Всего: 3\u00A0907 зр.").Or.EqualTo("Всего: 3 907 зр."));
             Assert.That(indicator.Tooltip, Does.Contain("Twitch:"));
             Assert.That(indicator.Tooltip, Does.Contain("YouTube:"));
         });
@@ -348,6 +360,208 @@ public sealed class StatusBarTelemetryTests
         Assert.That(ytGroup.Broadcaster.Tooltip, Does.Contain("Опрос каждые ~60 с").And.Contain("чат: опрос каждые ~5 с"));
     }
 
+    [Test]
+    public void TitleBarView_uses_power_icon_and_explicit_restart_tooltip()
+    {
+        var titleBar = new TitleBarView();
+        var restartButton = (System.Windows.Controls.Button)titleBar.FindName("RestartButton");
+        var icon = (PackIconLucide)restartButton.Content;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(icon.Kind, Is.EqualTo(PackIconLucideKind.Power));
+            Assert.That(restartButton.ToolTip, Is.EqualTo("Перезапустить приложение"));
+            Assert.That(System.Windows.Automation.AutomationProperties.GetName(restartButton), Is.EqualTo("Перезапустить приложение"));
+        });
+    }
+
+    [Test]
+    public async Task Индикатор_стримера_YouTube_скрыт_когда_у_активного_канала_не_назначен_стример()
+    {
+        var dir = Directory.CreateTempSubdirectory("poproshayka-yt-no-streamer-");
+        try
+        {
+            var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+            var catalog = new ChannelCatalogStore(null, Path.Combine(dir.FullName, "channels.json"));
+            catalog.Mutate(settings =>
+            {
+                settings.Channels =
+                [
+                    new()
+                    {
+                        Platform = StreamingPlatform.YouTube,
+                        ChannelId = "UC_BOT_ONLY",
+                        DisplayName = "BotOnly",
+                        IsConfigured = true,
+                        BotAccountId = "UC_BOT",
+                        BotVerifiedSubjectId = "UC_BOT",
+                        BroadcasterAccountId = null,
+                    },
+                    new()
+                    {
+                        Platform = StreamingPlatform.YouTube,
+                        ChannelId = "UC_WITH_STREAMER",
+                        DisplayName = "WithStreamer",
+                        IsConfigured = true,
+                        BotAccountId = "UC_BOT",
+                        BotVerifiedSubjectId = "UC_BOT",
+                        BroadcasterAccountId = "UC_WITH_STREAMER",
+                        BroadcasterVerifiedSubjectId = "UC_WITH_STREAMER",
+                    },
+                ];
+                settings.Platforms =
+                [
+                    new()
+                    {
+                        Platform = StreamingPlatform.YouTube,
+                        ActiveChannelId = "UC_BOT_ONLY",
+                    },
+                ];
+            });
+
+            var youtube = new StubPlatform(StreamingPlatform.YouTube, "YouTube")
+            {
+                UsesChatStatusForBotIndicator = true,
+                UsesChannelCatalog = true,
+                ChatStatusProvider = _ => new(ConnectionState.Connected, "UC_BOT_ONLY", DateTimeOffset.UtcNow, null, ChatReadIssue.None),
+            };
+            var ytAuth = new StubAuthService(StreamingPlatform.YouTube) { HasBotAuth = true };
+
+            using var vm = new StreamMonitoringViewModel(
+                bus,
+                new StubPlatformRegistry(youtube),
+                new StubConnectionController(),
+                new PlatformAuthRegistry([ytAuth]),
+                catalogStore: catalog);
+
+            var ytGroup = vm.Groups.Single();
+
+            await bus.PublishAsync(new StreamMonitoringStatusChanged(StreamingPlatform.YouTube, PlatformAuthRole.Bot, StreamMonitoringStatus.Connected));
+            await bus.PublishAsync(new StreamMonitoringStatusChanged(StreamingPlatform.YouTube, PlatformAuthRole.Bot, StreamMonitoringStatus.Disconnected));
+            await bus.PublishAsync(new StreamMonitoringStatusChanged(StreamingPlatform.YouTube, PlatformAuthRole.Broadcaster, StreamMonitoringStatus.Disconnected));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ytGroup.Bot.IsReported, Is.True);
+                Assert.That(ytGroup.Bot.Severity, Is.EqualTo(StatusSeverity.Success));
+                Assert.That(ytGroup.Broadcaster.IsReported, Is.False);
+            });
+
+            catalog.Mutate(settings => settings.Platforms.Single().ActiveChannelId = "UC_WITH_STREAMER");
+            await bus.PublishAsync(new StreamMonitoringStatusChanged(StreamingPlatform.YouTube, PlatformAuthRole.Broadcaster, StreamMonitoringStatus.Connected));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ytGroup.Broadcaster.IsReported, Is.True);
+                Assert.That(ytGroup.Broadcaster.Severity, Is.EqualTo(StatusSeverity.Success));
+            });
+
+            catalog.Mutate(settings => settings.Platforms.Single().ActiveChannelId = "UC_BOT_ONLY");
+            Assert.That(ytGroup.Broadcaster.IsReported, Is.False);
+        }
+        finally
+        {
+            Directory.Delete(dir.FullName, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Индикатор_стримера_Twitch_не_скрывается_при_ошибке_или_проблеме_доступа_при_активном_боте()
+    {
+        var dir = Directory.CreateTempSubdirectory("poproshayka-twitch-streamer-warn-");
+        try
+        {
+            var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+            var singleRoleTwitch = new StubPlatform(StreamingPlatform.Twitch, "Twitch")
+            {
+                UsesSingleMonitoringRole = true,
+            };
+
+            using var singleRoleVm = new StreamMonitoringViewModel(bus, new StubPlatformRegistry(singleRoleTwitch));
+            await bus.PublishAsync(new StreamMonitoringStatusChanged(
+                StreamingPlatform.Twitch,
+                PlatformAuthRole.Broadcaster,
+                StreamMonitoringStatus.Failed,
+                "токен отклонён"));
+            await bus.PublishAsync(new StreamMonitoringStatusChanged(
+                StreamingPlatform.Twitch,
+                PlatformAuthRole.Bot,
+                StreamMonitoringStatus.Connected));
+
+            var singleGroup = singleRoleVm.Groups.Single();
+            Assert.Multiple(() =>
+            {
+                Assert.That(singleGroup.Bot.IsReported, Is.True);
+                Assert.That(singleGroup.Bot.Severity, Is.EqualTo(StatusSeverity.Success));
+                Assert.That(singleGroup.Broadcaster.IsReported, Is.True);
+                Assert.That(singleGroup.Broadcaster.Severity, Is.EqualTo(StatusSeverity.Error));
+            });
+
+            var catalog = new ChannelCatalogStore(null, Path.Combine(dir.FullName, "channels.json"));
+            catalog.Mutate(settings =>
+            {
+                settings.Channels =
+                [
+                    new()
+                    {
+                        Platform = StreamingPlatform.Twitch,
+                        ChannelId = "100",
+                        DisplayName = "thevsakeeper",
+                        IsConfigured = true,
+                        BotAccountId = "200",
+                        BotVerifiedSubjectId = "200",
+                        BroadcasterAccountId = "100",
+                        BroadcasterVerifiedSubjectId = null,
+                    },
+                ];
+                settings.Platforms =
+                [
+                    new()
+                    {
+                        Platform = StreamingPlatform.Twitch,
+                        ActiveChannelId = "100",
+                    },
+                ];
+            });
+
+            var twitch = new StubPlatform(StreamingPlatform.Twitch, "Twitch")
+            {
+                UsesChannelCatalog = true,
+            };
+            var twAuth = new StubAuthService(StreamingPlatform.Twitch)
+            {
+                HasBotAuth = true,
+                HasBroadcasterAuth = true,
+            };
+
+            using var catalogVm = new StreamMonitoringViewModel(
+                bus,
+                new StubPlatformRegistry(twitch),
+                new StubConnectionController(),
+                new PlatformAuthRegistry([twAuth]),
+                catalogStore: catalog);
+
+            await bus.PublishAsync(new StreamMonitoringStatusChanged(
+                StreamingPlatform.Twitch,
+                PlatformAuthRole.Bot,
+                StreamMonitoringStatus.Connected));
+
+            var catalogGroup = catalogVm.Groups.Single();
+            Assert.Multiple(() =>
+            {
+                Assert.That(catalogGroup.Bot.IsReported, Is.True);
+                Assert.That(catalogGroup.Bot.Severity, Is.EqualTo(StatusSeverity.Success));
+                Assert.That(catalogGroup.Broadcaster.IsReported, Is.True);
+                Assert.That(catalogGroup.Broadcaster.Severity, Is.EqualTo(StatusSeverity.Warning));
+                Assert.That(catalogGroup.Broadcaster.Tooltip, Does.Contain("thevsakeeper"));
+            });
+        }
+        finally
+        {
+            Directory.Delete(dir.FullName, recursive: true);
+        }
+    }
+
     [TestCase(1.0)]
     [TestCase(1.4)]
     public void Микро_бейдж_рейки_помещается_в_38_DIP_при_масштабе_шрифта(double scale)
@@ -418,11 +632,12 @@ public sealed class StatusBarTelemetryTests
     private sealed class StubAuthService(StreamingPlatform platform) : IPlatformAuthService
     {
         public bool HasBotAuth { get; set; }
+        public bool HasBroadcasterAuth { get; set; }
         public StreamingPlatform Platform => platform;
         public ValueTask<string?> GetAccessTokenAsync(PlatformAuthRole role, bool forceRefresh = false, CancellationToken ct = default) =>
             new((string?)null);
-        public bool HasUsableAccessToken(PlatformAuthRole role) => role == PlatformAuthRole.Bot && HasBotAuth;
-        public bool? HasAuthorizationMaterial(PlatformAuthRole role, string? contextId) => role == PlatformAuthRole.Bot && HasBotAuth;
+        public bool HasUsableAccessToken(PlatformAuthRole role) => role == PlatformAuthRole.Bot ? HasBotAuth : HasBroadcasterAuth;
+        public bool? HasAuthorizationMaterial(PlatformAuthRole role, string? contextId) => role == PlatformAuthRole.Bot ? HasBotAuth : HasBroadcasterAuth;
         public bool TryClearAccessToken(PlatformAuthRole role, string failedAccessToken) => false;
         public void ResetRetryState(PlatformAuthRole role) { }
     }
@@ -449,7 +664,9 @@ public sealed class StatusBarTelemetryTests
         public bool IsEnabledValue { get; set; } = true;
         public bool IsEnabled => IsEnabledValue;
         public bool IsConnected => false;
+        public bool UsesSingleMonitoringRole { get; init; }
         public bool UsesChatStatusForBotIndicator { get; init; }
+        public bool UsesChannelCatalog { get; init; }
         public Func<BotLifecyclePhase, ChatConnectionStatus?>? ChatStatusProvider { get; init; }
         public MutableStreamStatus MutableStream { get; } = new();
         public IStreamStatus StreamStatus => MutableStream;

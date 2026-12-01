@@ -174,13 +174,13 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         nameof(ShowBotAuthButtonInHeader), nameof(HeaderSetupActionLabel),
         nameof(SelectedPlatformChannelCount), nameof(HasSelectedPlatformChannels),
         nameof(SelectedPlatformAccountCount), nameof(HasSelectedPlatformAccounts),
-        nameof(HasCurrentStepCheck))]
+        nameof(HasCurrentStepCheck), nameof(IsIntegratedReadyActionVisible), nameof(IsStandaloneReadyBannerVisible))]
     [NotifyCanExecuteChangedFor(nameof(RecheckCurrentStepCommand))]
     private MultistreamPlatformCard? _selectedCard;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPlatformSelected), nameof(SelectedPlatformCard), nameof(IsAutomationExpanded),
-        nameof(HasCurrentStepCheck))]
+        nameof(HasCurrentStepCheck), nameof(IsIntegratedReadyActionVisible), nameof(IsStandaloneReadyBannerVisible))]
     [NotifyCanExecuteChangedFor(nameof(RecheckCurrentStepCommand))]
     private bool _isAutomationSelected;
 
@@ -189,21 +189,21 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     private MultistreamAutomationTab _selectedAutomationTab = MultistreamAutomationTab.Profiles;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsPlatformReadyBannerVisible))]
+    [NotifyPropertyChangedFor(nameof(IsPlatformReadyBannerVisible), nameof(IsIntegratedReadyActionVisible), nameof(IsStandaloneReadyBannerVisible))]
     private bool _isStep1Complete;
 
     [ObservableProperty]
     private string _step1SummaryText = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsPlatformReadyBannerVisible))]
+    [NotifyPropertyChangedFor(nameof(IsPlatformReadyBannerVisible), nameof(IsIntegratedReadyActionVisible), nameof(IsStandaloneReadyBannerVisible))]
     private bool _isStep2Complete;
 
     [ObservableProperty]
     private string _step2SummaryText = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsPlatformReadyBannerVisible))]
+    [NotifyPropertyChangedFor(nameof(IsPlatformReadyBannerVisible), nameof(IsIntegratedReadyActionVisible), nameof(IsStandaloneReadyBannerVisible))]
     private bool _isStep3Complete;
 
     public MultistreamPageViewModel(
@@ -524,6 +524,14 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         && (!HasStep1 || IsStep1Complete)
         && (!HasStep2 || IsStep2Complete)
         && IsStep3Complete;
+
+    public bool IsIntegratedReadyActionVisible =>
+        IsPlatformReadyBannerVisible
+        && IsChannelsTabSelected
+        && CurrentStepCheck.Kind == MultistreamStepCheckKind.Ready;
+
+    public bool IsStandaloneReadyBannerVisible =>
+        IsPlatformReadyBannerVisible && !IsIntegratedReadyActionVisible;
 
     public string PlatformReadyBannerText => SelectedCard is { } card
         ? $"Площадка {card.Status.DisplayName} готова к работе – можно вернуться на «Обзор»."
@@ -1006,6 +1014,8 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         OnPropertyChanged(nameof(CurrentStepCheck));
         OnPropertyChanged(nameof(IsCurrentStepChecking));
         OnPropertyChanged(nameof(HasCurrentStepCheck));
+        OnPropertyChanged(nameof(IsIntegratedReadyActionVisible));
+        OnPropertyChanged(nameof(IsStandaloneReadyBannerVisible));
         RecheckCurrentStepCommand.NotifyCanExecuteChanged();
     }
 
@@ -1195,6 +1205,8 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         OnPropertyChanged(nameof(HasStep2));
         NotifyStepTabSelectionProperties();
         OnPropertyChanged(nameof(IsPlatformReadyBannerVisible));
+        OnPropertyChanged(nameof(IsIntegratedReadyActionVisible));
+        OnPropertyChanged(nameof(IsStandaloneReadyBannerVisible));
         OnPropertyChanged(nameof(PlatformReadyBannerText));
     }
 
@@ -1203,6 +1215,8 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         OnPropertyChanged(nameof(IsAccessTabSelected));
         OnPropertyChanged(nameof(IsAccountsTabSelected));
         OnPropertyChanged(nameof(IsChannelsTabSelected));
+        OnPropertyChanged(nameof(IsIntegratedReadyActionVisible));
+        OnPropertyChanged(nameof(IsStandaloneReadyBannerVisible));
     }
 
     partial void OnIsStep1CompleteChanged(bool value) => SyncPlatformStepTabs();

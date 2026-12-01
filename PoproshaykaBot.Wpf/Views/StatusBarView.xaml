@@ -124,6 +124,7 @@
                     DataContext="{Binding LiveViewers}"
                     ToolTip="{Binding Tooltip}"
                     AutomationProperties.Name="Сводка зрителей"
+                    AutomationProperties.HelpText="{Binding Tooltip}"
                     Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                 <StackPanel Orientation="Horizontal">
                     <Ellipse Width="7"

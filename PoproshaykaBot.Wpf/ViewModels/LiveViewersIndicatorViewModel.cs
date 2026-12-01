@@ -103,8 +103,12 @@ public sealed partial class LiveViewersIndicatorViewModel : ObservableObject, ID
         IsVisible = true;
         Severity = StatusSeverity.Success;
         ShortText = summary.TotalViewers > 0
-            ? $"{summary.TotalViewers.ToString("N0", UiCulture.Russian)} зр."
-            : "В эфире";
+            ? summary.OnlineCount > 1
+                ? $"Всего: {summary.TotalViewers.ToString("N0", UiCulture.Russian)} зр."
+                : $"{summary.TotalViewers.ToString("N0", UiCulture.Russian)} зр."
+            : summary.OnlineCount > 1
+                ? $"В эфире: {summary.OnlineCount}"
+                : "В эфире";
         Tooltip = LiveStreamSummaryCalculator.FormatBreakdownTooltip(
             summary.OnlineCount,
             summary.TotalViewers,
