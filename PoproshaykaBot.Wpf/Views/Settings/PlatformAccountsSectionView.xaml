@@ -164,15 +164,6 @@
                                     MinHeight="28"
                                     Padding="10,3"
                                     FontSize="{DynamicResource Font.Size.S}" />
-                            <Button Content="Сохранить"
-                                    Style="{StaticResource Button.Primary}"
-                                    Command="{Binding SaveStep1Command}"
-                                    Visibility="{Binding CanSaveStep1, Converter={StaticResource BoolToVisibility}}"
-                                    AutomationProperties.AutomationId="PlatformAccountsSaveStep1"
-                                    MinHeight="28"
-                                    Padding="10,3"
-                                    FontSize="{DynamicResource Font.Size.S}"
-                                    Margin="8,0,0,0" />
                         </WrapPanel>
                     </Grid>
                 </Border>
@@ -559,11 +550,6 @@
                                                                         Command="{Binding ValidateTokenCommand}"
                                                                         Margin="0,0,8,4"
                                                                         Visibility="{Binding SupportsTokenValidation, Converter={StaticResource BoolToVisibility}}" />
-                                                                <Button Content="Сохранить правки"
-                                                                        Style="{StaticResource Button.Primary}"
-                                                                        Command="{Binding SaveManualEditsCommand}"
-                                                                        Margin="0,0,8,4"
-                                                                        Visibility="{Binding HasManualEdits, Converter={StaticResource BoolToVisibility}}" />
                                                             </WrapPanel>
                                                         </StackPanel>
                                                     </StackPanel>

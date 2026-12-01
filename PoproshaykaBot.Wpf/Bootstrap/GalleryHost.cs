@@ -4,6 +4,7 @@ using PoproshaykaBot.Core.Settings.Ui;
 using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Wpf.Infrastructure.Dashboard;
 using PoproshaykaBot.Wpf.ViewModels;
+using PoproshaykaBot.Wpf.ViewModels.Settings;
 using PoproshaykaBot.Wpf.ViewModels.Tiles;
 using PoproshaykaBot.Wpf.Views;
 using Serilog;
@@ -499,6 +500,7 @@ public sealed class GalleryHost : IGalleryHost
         var previousStep2Summary = page.Step2SummaryText;
         var previousStep3Complete = page.IsStep3Complete;
         var previousCatalogNotice = page.Catalog?.StepDependencyNotice;
+        var previousCheckState = page.CurrentStepCheck;
 
         page.IsStep1Complete = true;
         page.Step1SummaryText = "Ключи приложения и Redirect URI настроены";
@@ -510,6 +512,9 @@ public sealed class GalleryHost : IGalleryHost
             page.Catalog.StepDependencyNotice = null;
         }
         page.SelectPlatformStep(MultistreamPlatformStep.Channels);
+        page.SetStepCheckStateForPreview(MultistreamStepCheckState.Ready(
+            "Каналы и роли готовы",
+            "Проверено каналов: 1, подтверждено ролей: 1."));
 
         try
         {
@@ -529,6 +534,7 @@ public sealed class GalleryHost : IGalleryHost
                 page.Catalog.StepDependencyNotice = previousCatalogNotice;
             }
             page.SelectPlatformStep(previousStep);
+            page.SetStepCheckStateForPreview(previousCheckState);
 
             await context.SettleAsync().ConfigureAwait(true);
         }

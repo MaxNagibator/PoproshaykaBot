@@ -57,6 +57,13 @@ public interface IPlatformAccountLogin
         CancellationToken ct = default) =>
         Task.FromResult(new PlatformTokenValidationResult("Проверка токена не поддерживается.", StatusSeverity.Info, false));
 
+    Task<PlatformTokenValidationResult> ValidateTokenAsync(
+        PlatformAuthRole role,
+        string accessToken,
+        bool resolveIdentity,
+        CancellationToken ct = default) =>
+        ValidateTokenAsync(role, accessToken, ct);
+
     Task<PlatformTokenRefreshResult> RefreshTokenAsync(
         PlatformAuthRole role,
         string contextId,
@@ -107,7 +114,11 @@ public sealed record PlatformAccountLoginResult(
 public sealed record PlatformTokenValidationResult(
     string Message,
     StatusSeverity Severity,
-    bool IsValid);
+    bool IsValid,
+    IReadOnlyList<string>? GrantedScopes = null,
+    int? ExpiresInSeconds = null,
+    string? ResolvedAccountId = null,
+    string? ResolvedAccountName = null);
 
 public sealed record PlatformTokenRefreshResult(
     bool Succeeded,

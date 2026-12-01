@@ -2,12 +2,17 @@
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using KeepShell.Services.Platform;
 using KeepShell.ViewModels;
 using MahApps.Metro.IconPacks;
+using Microsoft.Extensions.Logging;
+using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Streaming;
+using PoproshaykaBot.Core.Twitch.Auth;
+using PoproshaykaBot.Core.YouTube.Quota;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
 using PoproshaykaBot.Wpf.ViewModels.Tiles;
@@ -65,6 +70,10 @@ public sealed partial class MultistreamPlatformStepOption : ObservableObject
     private bool _hasUnsavedChanges;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AccessibleName))]
+    private bool _hasValidationError;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasBadgeCount), nameof(AccessibleName))]
     private int _badgeCount;
 
@@ -83,7 +92,11 @@ public sealed partial class MultistreamPlatformStepOption : ObservableObject
                 parts.Add($"каналов: {BadgeCount}");
             }
 
-            if (HasUnsavedChanges)
+            if (HasValidationError)
+            {
+                parts.Add("есть ошибки ввода");
+            }
+            else if (HasUnsavedChanges)
             {
                 parts.Add("есть несохранённые изменения");
             }
@@ -139,14 +152,18 @@ public sealed partial class MultistreamPlatformCard : ObservableObject
     private bool _isSelected;
 }
 
-public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHeader, IUnsavedChangesPage
+public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHeader, IUnsavedChangesPage, IPageLeaveAware, IDisposable
 {
     private readonly IReadOnlyDictionary<StreamingPlatform, IReadOnlyList<SettingsSectionBlockDescriptor>> _platformSettings;
     private readonly ChannelCatalogStore? _catalogStore;
-    private readonly HashSet<StreamingPlatform> _dirtyStep1Platforms = [];
+    private readonly MultistreamAutosaveCoordinator _autosave;
+    private readonly MultistreamStepCheckCoordinator _stepCheck;
+    private readonly ILogger<MultistreamPageViewModel>? _logger;
     private MultistreamSection _requestedSection;
     private MultistreamPlatformStep _selectedPlatformStep;
-    private bool _suppressStep1DirtyTracking;
+    private bool _suppressAutoCheckTrigger;
+    private bool _isLeavingPage;
+    private bool _disposed;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedPlatform), nameof(HasSelectedPlatform), nameof(IsPlatformSelected),
@@ -156,11 +173,15 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         nameof(PlatformSettingsTitle), nameof(EditorTitle), nameof(ShowParametersButtonInHeader),
         nameof(ShowBotAuthButtonInHeader), nameof(HeaderSetupActionLabel),
         nameof(SelectedPlatformChannelCount), nameof(HasSelectedPlatformChannels),
-        nameof(SelectedPlatformAccountCount), nameof(HasSelectedPlatformAccounts))]
+        nameof(SelectedPlatformAccountCount), nameof(HasSelectedPlatformAccounts),
+        nameof(HasCurrentStepCheck))]
+    [NotifyCanExecuteChangedFor(nameof(RecheckCurrentStepCommand))]
     private MultistreamPlatformCard? _selectedCard;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsPlatformSelected), nameof(SelectedPlatformCard), nameof(IsAutomationExpanded))]
+    [NotifyPropertyChangedFor(nameof(IsPlatformSelected), nameof(SelectedPlatformCard), nameof(IsAutomationExpanded),
+        nameof(HasCurrentStepCheck))]
+    [NotifyCanExecuteChangedFor(nameof(RecheckCurrentStepCommand))]
     private bool _isAutomationSelected;
 
     [ObservableProperty]
@@ -191,7 +212,18 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         IEnumerable<IMultistreamPlatformControls> platformControls,
         PlatformAccountsSectionViewModel? accounts = null,
         YouTubeSettingsStore? youtubeSettingsStore = null,
-        ChannelCatalogStore? catalogStore = null)
+        ChannelCatalogStore? catalogStore = null,
+        AccountsStore? accountsStore = null,
+        YouTubeAccountsStore? youtubeAccountsStore = null,
+        PlatformLifecycleSettingsStore? platformLifecycleStore = null,
+        ITargetChannelProvider? targetChannelProvider = null,
+        IClientCredentialsValidator? twitchCredentialsValidator = null,
+        IYouTubeQuotaGovernor? youtubeQuotaGovernor = null,
+        IUiDispatcher? uiDispatcher = null,
+        TimeProvider? timeProvider = null,
+        ILoggerFactory? loggerFactory = null,
+        TimeSpan? autosaveDebounceDelay = null,
+        Func<bool>? isHeadlessProvider = null)
     {
         ArgumentNullException.ThrowIfNull(settingsPage);
         ArgumentNullException.ThrowIfNull(status);
@@ -200,6 +232,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         Status = status;
         Accounts = accounts;
         _catalogStore = catalogStore;
+        _logger = loggerFactory?.CreateLogger<MultistreamPageViewModel>();
 
         Settings.PropertyChanged += OnSettingsPropertyChanged;
         Settings.SettingsSaved += OnSettingsSaved;
@@ -223,17 +256,48 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             Catalog.PropertyChanged += OnCatalogPropertyChanged;
             Catalog.Edited += OnCatalogEdited;
             Catalog.AccountsChanged += OnCatalogAccountsChanged;
+            Catalog.CatalogStateChanged += OnCatalogStateChanged;
             status.ChannelStatesRefreshed += RefreshChannelCards;
         }
 
         if (Accounts is not null)
         {
             Accounts.SetCredentialDrafts(twitchDraft, youtubeDraft);
-            Accounts.SetStep1Save(SaveCommand, () => settingsPage.HasChanges);
+            Accounts.SetStep1Save(null, null);
             Accounts.SetStep1Navigation(OpenAccessTabCommand);
             Accounts.PropertyChanged += OnAccountsPropertyChanged;
             Accounts.AccountsChanged += OnAccountsSectionChanged;
+            Accounts.AccountStateChanged += OnAccountStateChanged;
         }
+
+        _autosave = new MultistreamAutosaveCoordinator(
+            settingsPage,
+            accountsStore,
+            youtubeSettingsStore,
+            youtubeAccountsStore,
+            platformLifecycleStore,
+            catalogStore,
+            targetChannelProvider,
+            uiDispatcher,
+            timeProvider,
+            loggerFactory?.CreateLogger<MultistreamAutosaveCoordinator>(),
+            autosaveDebounceDelay);
+        _autosave.StatusChanged += OnAutosaveStatusChanged;
+        _autosave.SliceSaved += OnAutosaveSliceSaved;
+        _autosave.PropertyChanged += OnAutosavePropertyChanged;
+        _autosave.Attach();
+
+        _stepCheck = new MultistreamStepCheckCoordinator(
+            settingsPage,
+            accounts,
+            Catalog,
+            twitchCredentialsValidator,
+            youtubeSettingsStore,
+            youtubeAccountsStore,
+            youtubeQuotaGovernor,
+            timeProvider,
+            isHeadlessProvider);
+        _stepCheck.StateChanged += OnStepCheckStateChanged;
 
         var presentations = settingsPage.PlatformPresentations;
         _platformSettings = presentations
@@ -242,17 +306,22 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             .ToDictionary(
                 presentation => presentation.Platform.GetValueOrDefault(),
                 presentation => WithoutCatalog(presentation.Blocks));
-        foreach (var (platform, blocks) in _platformSettings)
-        {
-            SubscribeStep1DirtyTracking(platform, blocks);
-        }
         AutomationSettings = presentations.FirstOrDefault(p => p.Group?.Key == PlatformSettingsPages.MultistreamKey)?.Blocks ?? [];
         ProfilesBlocks = [.. AutomationSettings.Where(b => b.Key == "platforms/profiles")];
         LifecycleAndBroadcastBlocks = [.. AutomationSettings.Where(b => b.Key is "stream/lifecycle" or "stream/auto")];
         ChannelGroupsBlocks = [.. AutomationSettings.Where(b => b.Key == "channels/groups")];
-        SelectedCard = Cards.Count > 0 ? Cards[0] : null;
-        RefreshStepStates();
-        SelectDefaultStepForSelectedPlatform();
+
+        _suppressAutoCheckTrigger = true;
+        try
+        {
+            SelectedCard = Cards.Count > 0 ? Cards[0] : null;
+            RefreshStepStates();
+            SelectDefaultStepForSelectedPlatform();
+        }
+        finally
+        {
+            _suppressAutoCheckTrigger = false;
+        }
     }
 
     internal event EventHandler? SectionRequested;
@@ -273,23 +342,37 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
 
     public PlatformAccountsSectionViewModel? Accounts { get; }
 
+    internal MultistreamAutosaveCoordinator Autosave => _autosave;
+
+    internal MultistreamStepCheckCoordinator StepCheck => _stepCheck;
+
     public IReadOnlyList<MultistreamPlatformCard> Cards { get; }
 
     public ObservableCollection<MultistreamPlatformStepOption> PlatformStepTabs { get; } = [];
 
-    public bool CanSwitchPlatformStep => !Settings.IsSaving;
+    public MultistreamAutosaveStatus AutosaveStatus => _autosave.Status;
+
+    public string AutosaveStatusText => _autosave.Status.Text;
+
+    public StatusSeverity AutosaveSeverity => _autosave.Status.Severity;
+
+    public bool HasAutosaveStatus => !string.IsNullOrWhiteSpace(_autosave.Status.Text);
+
+    public bool IsAutosaveBusy => _autosave.Status.IsSaving;
+
+    public MultistreamStepCheckState CurrentStepCheck => _stepCheck.CurrentState;
+
+    public bool IsCurrentStepChecking => _stepCheck.IsChecking;
+
+    public bool HasCurrentStepCheck => IsPlatformSelected && CurrentStepCheck.Kind != MultistreamStepCheckKind.None;
+
+    public bool CanSwitchPlatformStep => true;
 
     public MultistreamPlatformStep SelectedPlatformStep
     {
         get => _selectedPlatformStep;
         set
         {
-            if (Settings.IsSaving && _selectedPlatformStep != MultistreamPlatformStep.None)
-            {
-                OnPropertyChanged();
-                return;
-            }
-
             var resolved = value == MultistreamPlatformStep.None && SelectedCard is not null
                 ? _selectedPlatformStep != MultistreamPlatformStep.None
                     ? ResolveAvailableStep(_selectedPlatformStep)
@@ -300,12 +383,18 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
                 return;
             }
 
+            FlushPendingBeforeContextSwitch();
             _selectedPlatformStep = resolved;
             OnPropertyChanged();
             NotifyStepTabSelectionProperties();
+            RecheckCurrentStepCommand.NotifyCanExecuteChanged();
             if (resolved != MultistreamPlatformStep.None)
             {
                 PlatformStepChanged?.Invoke(this, EventArgs.Empty);
+                if (!IsAutomationSelected)
+                {
+                    TriggerCurrentStepCheck(force: false);
+                }
             }
         }
     }
@@ -440,16 +529,41 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         ? $"Площадка {card.Status.DisplayName} готова к работе – можно вернуться на «Обзор»."
         : "Площадка готова к работе – можно вернуться на «Обзор».";
 
-    public bool HasUnsavedChanges => Settings.HasUnsavedChanges;
+    public bool HasUnsavedChanges =>
+        _autosave.HasInvalidDrafts
+        || _autosave.HasFailedWrites
+        || _autosave.HasPendingWork
+        || Accounts?.HasPendingManualEdits == true
+        || Catalog?.HasPendingTextEdits == true
+        || Catalog?.HasPendingRoleVerification == true;
 
     public string UnsavedChangesSubject => "На странице «Каналы и профили» есть несохранённые изменения.";
 
-    public void OnEnter()
+    public async Task TryFlushBeforeLeaveAsync()
     {
-        if (Settings.IsSaving)
+        if (_disposed)
         {
             return;
         }
+
+        _isLeavingPage = true;
+        try
+        {
+            _stepCheck.CancelActiveCheck();
+            await FlushEditsAsync();
+            _stepCheck.CancelActiveCheck();
+        }
+        finally
+        {
+            _isLeavingPage = false;
+        }
+    }
+
+    public void OnEnter()
+    {
+        _isLeavingPage = false;
+        _stepCheck.CancelActiveCheck();
+        _stepCheck.InvalidateNonQuotaPlatforms();
 
         if (Catalog is not null && SelectedPlatform is { } platform)
         {
@@ -462,35 +576,68 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             Accounts.Load();
         }
 
-        _suppressStep1DirtyTracking = true;
-        try
+        if (!_autosave.HasPendingWork && !_autosave.HasInvalidDrafts && !_autosave.HasFailedWrites)
         {
             Settings.ReloadDraft();
         }
+
+        Accounts?.RefreshCredentialDependency();
+        _suppressAutoCheckTrigger = true;
+        try
+        {
+            RefreshStepStates();
+            SelectDefaultStepForSelectedPlatform();
+        }
         finally
         {
-            _suppressStep1DirtyTracking = false;
+            _suppressAutoCheckTrigger = false;
         }
 
-        _dirtyStep1Platforms.Clear();
-        Accounts?.RefreshCredentialDependency();
-        RefreshStepStates();
-        SelectDefaultStepForSelectedPlatform();
+        if (!IsAutomationSelected)
+        {
+            TriggerCurrentStepCheck(force: false);
+        }
     }
+
+    public void SetStepCheckStateForPreview(MultistreamStepCheckState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        _stepCheck.SetPreviewState(state);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRecheckCurrentStep))]
+    private Task RecheckCurrentStepAsync() => TriggerCurrentStepCheckAsync(force: true);
+
+    private bool CanRecheckCurrentStep() =>
+        !IsCurrentStepChecking
+        && IsPlatformSelected
+        && SelectedPlatform.HasValue
+        && SelectedPlatformStep != MultistreamPlatformStep.None;
 
     [RelayCommand]
     public void SelectPlatform(MultistreamPlatformCard? card)
     {
-        if (Settings.IsSaving || card is null)
+        if (card is null)
         {
             return;
         }
 
+        FlushPendingBeforeContextSwitch();
         IsAutomationSelected = false;
         if (ReferenceEquals(SelectedCard, card))
         {
-            SelectDefaultStepForSelectedPlatform();
+            _suppressAutoCheckTrigger = true;
+            try
+            {
+                SelectDefaultStepForSelectedPlatform();
+            }
+            finally
+            {
+                _suppressAutoCheckTrigger = false;
+            }
+
             PlatformStepChanged?.Invoke(this, EventArgs.Empty);
+            TriggerCurrentStepCheck(force: false);
             return;
         }
 
@@ -506,11 +653,12 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     [RelayCommand]
     private void OpenAccessTab()
     {
-        if (Settings.IsSaving || !HasStep1)
+        if (!HasStep1)
         {
             return;
         }
 
+        FlushPendingBeforeContextSwitch();
         IsAutomationSelected = false;
         SelectedPlatformStep = MultistreamPlatformStep.Access;
         Reveal(MultistreamSection.Parameters);
@@ -519,27 +667,37 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     [RelayCommand]
     private void OpenAccountsTab()
     {
-        if (Settings.IsSaving || !HasStep2)
+        if (!HasStep2)
         {
             return;
         }
 
+        FlushPendingBeforeContextSwitch();
         IsAutomationSelected = false;
         SelectedPlatformStep = MultistreamPlatformStep.Accounts;
         Reveal(MultistreamSection.Accounts);
     }
 
     [RelayCommand]
-    public void SelectAutomationTab(MultistreamAutomationTab tab) => SelectedAutomationTab = tab;
+    public void SelectAutomationTab(MultistreamAutomationTab tab)
+    {
+        if (SelectedAutomationTab != tab)
+        {
+            FlushPendingBeforeContextSwitch();
+        }
+
+        SelectedAutomationTab = tab;
+    }
 
     [RelayCommand]
     public void OpenSelectedPlatformParameters()
     {
-        if (Settings.IsSaving || !HasPlatformSettings)
+        if (!HasPlatformSettings)
         {
             return;
         }
 
+        FlushPendingBeforeContextSwitch();
         IsAutomationSelected = false;
         SelectedPlatformStep = MultistreamPlatformStep.Access;
         Reveal(MultistreamSection.Parameters);
@@ -548,11 +706,12 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     [RelayCommand]
     public void OpenSelectedPlatformBotAuth()
     {
-        if (Settings.IsSaving || SelectedCard is null)
+        if (SelectedCard is null)
         {
             return;
         }
 
+        FlushPendingBeforeContextSwitch();
         IsAutomationSelected = false;
         if (HasPlatformAccounts)
         {
@@ -569,43 +728,49 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     [RelayCommand]
     public void OpenPlatform(StreamingPlatform platform)
     {
-        if (Settings.IsSaving)
-        {
-            return;
-        }
-
         var card = Cards.FirstOrDefault(candidate => candidate.Status.Platform == platform);
         if (card is not null)
         {
-            IsAutomationSelected = false;
-            SelectedCard = card;
-            Catalog?.SelectActiveChannel();
-            RefreshStepStates();
-            if (HasStep1 && !IsStep1Complete)
+            FlushPendingBeforeContextSwitch();
+            _suppressAutoCheckTrigger = true;
+            try
             {
-                SelectedPlatformStep = MultistreamPlatformStep.Access;
-                Reveal(MultistreamSection.Parameters);
+                IsAutomationSelected = false;
+                SelectedCard = card;
+                Catalog?.SelectActiveChannel();
+                RefreshStepStates();
+                if (HasStep1 && !IsStep1Complete)
+                {
+                    SelectedPlatformStep = MultistreamPlatformStep.Access;
+                    Reveal(MultistreamSection.Parameters);
+                }
+                else if (card.Status.IsBlockedByDebugSession)
+                {
+                    SelectDefaultStepForSelectedPlatform();
+                    Reveal(MultistreamSection.Platforms);
+                }
+                else if (HasStep2 && (!IsStep2Complete || card.Status.NeedsBotAuthorization))
+                {
+                    SelectedPlatformStep = MultistreamPlatformStep.Accounts;
+                    Reveal(MultistreamSection.Accounts);
+                }
+                else if (card.Status.NeedsBotAuthorization)
+                {
+                    SelectedPlatformStep = MultistreamPlatformStep.Channels;
+                    Reveal(MultistreamSection.BotAuthorization);
+                }
+                else
+                {
+                    SelectedPlatformStep = MultistreamPlatformStep.Channels;
+                    Reveal(MultistreamSection.Channels);
+                }
             }
-            else if (card.Status.IsBlockedByDebugSession)
+            finally
             {
-                SelectDefaultStepForSelectedPlatform();
-                Reveal(MultistreamSection.Platforms);
+                _suppressAutoCheckTrigger = false;
             }
-            else if (HasStep2 && (!IsStep2Complete || card.Status.NeedsBotAuthorization))
-            {
-                SelectedPlatformStep = MultistreamPlatformStep.Accounts;
-                Reveal(MultistreamSection.Accounts);
-            }
-            else if (card.Status.NeedsBotAuthorization)
-            {
-                SelectedPlatformStep = MultistreamPlatformStep.Channels;
-                Reveal(MultistreamSection.BotAuthorization);
-            }
-            else
-            {
-                SelectedPlatformStep = MultistreamPlatformStep.Channels;
-                Reveal(MultistreamSection.Channels);
-            }
+
+            TriggerCurrentStepCheck(force: false);
         }
     }
 
@@ -617,11 +782,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
     [RelayCommand]
     public void OpenAutomation()
     {
-        if (Settings.IsSaving)
-        {
-            return;
-        }
-
+        FlushPendingBeforeContextSwitch();
         IsAutomationSelected = true;
         Reveal(MultistreamSection.Automation);
     }
@@ -655,6 +816,8 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
 
     partial void OnSelectedCardChanged(MultistreamPlatformCard? oldValue, MultistreamPlatformCard? newValue)
     {
+        FlushPendingBeforeContextSwitch();
+
         if (oldValue is not null)
         {
             oldValue.Status.PropertyChanged -= OnSelectedCardStatusChanged;
@@ -684,10 +847,24 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             }
         }
 
-        SyncCardSelection();
-        RefreshStepStates();
-        SelectDefaultStepForSelectedPlatform();
+        var wasSuppressed = _suppressAutoCheckTrigger;
+        _suppressAutoCheckTrigger = true;
+        try
+        {
+            SyncCardSelection();
+            RefreshStepStates();
+            SelectDefaultStepForSelectedPlatform();
+        }
+        finally
+        {
+            _suppressAutoCheckTrigger = wasSuppressed;
+        }
+
         PlatformStepChanged?.Invoke(this, EventArgs.Empty);
+        if (!wasSuppressed && !IsAutomationSelected)
+        {
+            TriggerCurrentStepCheck(force: false);
+        }
     }
 
     private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -695,24 +872,16 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         if (string.IsNullOrEmpty(e.PropertyName)
             || e.PropertyName is nameof(SettingsPageViewModel.HasChanges) or nameof(SettingsPageViewModel.IsSaving))
         {
-            if (!Settings.HasChanges)
-            {
-                _dirtyStep1Platforms.Clear();
-            }
-
             OnPropertyChanged(nameof(CanSwitchPlatformStep));
             SelectPlatformStepCommand.NotifyCanExecuteChanged();
             SaveCommand.NotifyCanExecuteChanged();
-            Accounts?.RefreshStep1SaveState();
             RefreshStepStates();
         }
     }
 
     private void OnSettingsSaved(object? sender, EventArgs e)
     {
-        _dirtyStep1Platforms.Clear();
         Accounts?.RefreshCredentialDependency();
-        Accounts?.RefreshStep1SaveState();
         RefreshStepStates();
     }
 
@@ -738,10 +907,41 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         RefreshStepStates();
     }
 
+    private void OnCatalogStateChanged(StreamingPlatform platform)
+    {
+        RefreshChannelCards();
+        Accounts?.RefreshIfPlatform(platform);
+        RefreshStepStates();
+
+        if (!_stepCheck.IsCheckingFor(platform, MultistreamPlatformStep.Channels))
+        {
+            _stepCheck.InvalidatePlatform(platform);
+            if (!IsAutomationSelected && SelectedPlatform == platform)
+            {
+                TriggerCurrentStepCheck(force: false);
+            }
+        }
+    }
+
     private void OnAccountsSectionChanged(object? sender, StreamingPlatform platform)
     {
         Catalog?.RefreshAccountOptions(platform);
         RefreshStepStates();
+    }
+
+    private void OnAccountStateChanged(StreamingPlatform platform)
+    {
+        Catalog?.RefreshAccountOptions(platform);
+        RefreshStepStates();
+
+        if (!_stepCheck.IsCheckingFor(platform, MultistreamPlatformStep.Accounts))
+        {
+            _stepCheck.InvalidatePlatform(platform);
+            if (!IsAutomationSelected && SelectedPlatform == platform)
+            {
+                TriggerCurrentStepCheck(force: false);
+            }
+        }
     }
 
     private void OnAccountsPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -755,6 +955,58 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             OnPropertyChanged(nameof(HasSelectedPlatformAccounts));
             RefreshStepStates();
         }
+
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName == nameof(PlatformAccountsSectionViewModel.HasPendingManualEdits))
+        {
+            OnPropertyChanged(nameof(HasUnsavedChanges));
+        }
+    }
+
+    private void OnAutosaveStatusChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(AutosaveStatus));
+        OnPropertyChanged(nameof(AutosaveStatusText));
+        OnPropertyChanged(nameof(AutosaveSeverity));
+        OnPropertyChanged(nameof(HasAutosaveStatus));
+        OnPropertyChanged(nameof(IsAutosaveBusy));
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+        SyncPlatformStepTabs();
+    }
+
+    private void OnAutosavePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName is nameof(MultistreamAutosaveCoordinator.HasPendingWork)
+                or nameof(MultistreamAutosaveCoordinator.HasInvalidDrafts)
+                or nameof(MultistreamAutosaveCoordinator.HasFailedWrites))
+        {
+            OnPropertyChanged(nameof(HasUnsavedChanges));
+            SyncPlatformStepTabs();
+        }
+    }
+
+    private void OnAutosaveSliceSaved(StreamingPlatform? platform)
+    {
+        Accounts?.RefreshCredentialDependency();
+        RefreshStepStates();
+
+        if (platform is { } changedPlatform)
+        {
+            _stepCheck.InvalidatePlatform(changedPlatform);
+            if (!IsAutomationSelected && SelectedPlatform == changedPlatform)
+            {
+                TriggerCurrentStepCheck(force: false);
+            }
+        }
+    }
+
+    private void OnStepCheckStateChanged(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(CurrentStepCheck));
+        OnPropertyChanged(nameof(IsCurrentStepChecking));
+        OnPropertyChanged(nameof(HasCurrentStepCheck));
+        RecheckCurrentStepCommand.NotifyCanExecuteChanged();
     }
 
     private void OnSelectedCardStatusChanged(object? sender, PropertyChangedEventArgs e)
@@ -792,6 +1044,13 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             OnPropertyChanged(nameof(SelectedPlatformChannelCount));
             OnPropertyChanged(nameof(HasSelectedPlatformChannels));
             RefreshStepStates();
+        }
+
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName is nameof(ChannelCatalogSettingsSectionViewModel.HasPendingTextEdits)
+                or nameof(ChannelCatalogSettingsSectionViewModel.HasPendingRoleVerification))
+        {
+            OnPropertyChanged(nameof(HasUnsavedChanges));
         }
     }
 
@@ -1058,8 +1317,8 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             }
         }
 
-        var step1HasUnsavedChanges = SelectedPlatform is { } selectedPlatform
-            && _dirtyStep1Platforms.Contains(selectedPlatform);
+        var step1HasValidationError = SelectedPlatform is { } selectedPlatform
+            && _autosave.HasValidationError(selectedPlatform);
 
         for (var i = 0; i < desired.Count; i++)
         {
@@ -1069,10 +1328,11 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             {
                 case MultistreamPlatformStep.Access:
                     tab.IsComplete = IsStep1Complete;
-                    tab.HasUnsavedChanges = step1HasUnsavedChanges;
+                    tab.HasUnsavedChanges = false;
+                    tab.HasValidationError = step1HasValidationError;
                     tab.BadgeCount = 0;
-                    tab.Tooltip = step1HasUnsavedChanges
-                        ? "Есть несохранённые изменения"
+                    tab.Tooltip = step1HasValidationError
+                        ? "Есть ошибки ввода – изменения не сохранены"
                         : IsStep1Complete && !string.IsNullOrWhiteSpace(Step1SummaryText)
                             ? Step1SummaryText
                             : null;
@@ -1080,6 +1340,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
                 case MultistreamPlatformStep.Accounts:
                     tab.IsComplete = IsStep2Complete;
                     tab.HasUnsavedChanges = false;
+                    tab.HasValidationError = false;
                     tab.BadgeCount = 0;
                     tab.Tooltip = IsStep2Complete && !string.IsNullOrWhiteSpace(Step2SummaryText)
                         ? Step2SummaryText
@@ -1088,6 +1349,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
                 case MultistreamPlatformStep.Channels:
                     tab.IsComplete = IsStep3Complete;
                     tab.HasUnsavedChanges = false;
+                    tab.HasValidationError = false;
                     tab.BadgeCount = SelectedPlatformChannelCount;
                     tab.Tooltip = SelectedPlatformChannelCount > 0
                         ? $"Каналов: {SelectedPlatformChannelCount}"
@@ -1109,44 +1371,6 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
             {
                 OnPropertyChanged(nameof(SelectedPlatformStep));
             }
-        }
-    }
-
-    private void SubscribeStep1DirtyTracking(StreamingPlatform platform, IReadOnlyList<SettingsSectionBlockDescriptor> blocks)
-    {
-        foreach (var block in blocks)
-        {
-            switch (block.Content)
-            {
-                case OAuthSettingsViewModel oauth:
-                    oauth.SettingChanged += (_, _) => MarkStep1PlatformDirty(platform);
-                    break;
-                case YouTubeSettingsSectionViewModel youtube:
-                    youtube.SettingChanged += (_, _) => MarkStep1PlatformDirty(platform);
-                    break;
-                case INotifyPropertyChanged notify:
-                    notify.PropertyChanged += (_, e) =>
-                    {
-                        if (!string.Equals(e.PropertyName, "HasErrors", StringComparison.Ordinal))
-                        {
-                            MarkStep1PlatformDirty(platform);
-                        }
-                    };
-                    break;
-            }
-        }
-    }
-
-    private void MarkStep1PlatformDirty(StreamingPlatform platform)
-    {
-        if (_suppressStep1DirtyTracking)
-        {
-            return;
-        }
-
-        if (_dirtyStep1Platforms.Add(platform) && SelectedPlatform == platform)
-        {
-            SyncPlatformStepTabs();
         }
     }
 
@@ -1206,7 +1430,18 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         return (true, false, "Аккаунты готовы");
     }
 
-    partial void OnIsAutomationSelectedChanged(bool value) => SyncCardSelection();
+    partial void OnIsAutomationSelectedChanged(bool value)
+    {
+        SyncCardSelection();
+        if (value)
+        {
+            _stepCheck.CancelActiveCheck();
+        }
+        else if (!_suppressAutoCheckTrigger)
+        {
+            TriggerCurrentStepCheck(force: false);
+        }
+    }
 
     private void SyncCardSelection()
     {
@@ -1216,34 +1451,148 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         }
     }
 
-    private bool CanSave() => Settings.SaveCommand.CanExecute(null);
+    private bool CanSave() => HasUnsavedChanges && !_autosave.Status.IsSaving;
 
     [RelayCommand(CanExecute = nameof(CanSave))]
     private Task SaveAsync() => TrySaveUnsavedChangesAsync();
 
     public async Task<bool> TrySaveUnsavedChangesAsync()
     {
-        var saved = await Settings.TrySaveUnsavedChangesAsync();
-        if (!saved && HasStep1 && SelectedPlatformStep != MultistreamPlatformStep.Access && HasSelectedPlatformStep1ValidationErrors())
+        await TryFlushBeforeLeaveAsync();
+        if (_autosave.HasInvalidDrafts
+            && HasStep1
+            && SelectedPlatformStep != MultistreamPlatformStep.Access
+            && SelectedPlatform is { } platform
+            && _autosave.HasValidationError(platform))
         {
             SelectedPlatformStep = MultistreamPlatformStep.Access;
             Reveal(MultistreamSection.Parameters);
         }
 
-        return saved;
+        return !HasUnsavedChanges;
     }
-
-    private bool HasSelectedPlatformStep1ValidationErrors() =>
-        SelectedPlatform is { } platform
-        && Settings.LastValidationFailureContributor?.GetBlocks()
-            .Any(block => block.Platform == platform && block.Key != PlatformSettingsPages.ChannelCatalogKey) == true;
 
     [RelayCommand]
     public void DiscardUnsavedChanges()
     {
         var currentStep = SelectedPlatformStep;
+        _stepCheck.CancelActiveCheck();
+        _autosave.DiscardInvalidDrafts();
         Accounts?.DiscardUnsavedManualEdits();
-        OnEnter();
+        Catalog?.FlushPendingEdits();
+        Catalog?.DiscardPendingRoleVerifications();
+        RefreshStepStates();
+        OnPropertyChanged(nameof(HasUnsavedChanges));
         SelectedPlatformStep = ResolveAvailableStep(currentStep);
     }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        Settings.PropertyChanged -= OnSettingsPropertyChanged;
+        Settings.SettingsSaved -= OnSettingsSaved;
+
+        var (twitchDraft, youtubeDraft) = Settings.GetCredentialDrafts();
+        if (twitchDraft is not null)
+        {
+            twitchDraft.SettingChanged -= OnCredentialDraftChanged;
+        }
+
+        if (youtubeDraft is not null)
+        {
+            youtubeDraft.SettingChanged -= OnCredentialDraftChanged;
+        }
+
+        if (Catalog is not null)
+        {
+            Catalog.PropertyChanged -= OnCatalogPropertyChanged;
+            Catalog.Edited -= OnCatalogEdited;
+            Catalog.AccountsChanged -= OnCatalogAccountsChanged;
+            Catalog.CatalogStateChanged -= OnCatalogStateChanged;
+            Status.ChannelStatesRefreshed -= RefreshChannelCards;
+        }
+
+        if (Accounts is not null)
+        {
+            Accounts.PropertyChanged -= OnAccountsPropertyChanged;
+            Accounts.AccountsChanged -= OnAccountsSectionChanged;
+            Accounts.AccountStateChanged -= OnAccountStateChanged;
+        }
+
+        if (SelectedCard is not null)
+        {
+            SelectedCard.Status.PropertyChanged -= OnSelectedCardStatusChanged;
+            if (SelectedCard.Controls is not null)
+            {
+                SelectedCard.Controls.StateChanged -= OnSelectedCardControlsChanged;
+            }
+        }
+
+        _autosave.StatusChanged -= OnAutosaveStatusChanged;
+        _autosave.SliceSaved -= OnAutosaveSliceSaved;
+        _autosave.PropertyChanged -= OnAutosavePropertyChanged;
+        _autosave.Dispose();
+
+        _stepCheck.StateChanged -= OnStepCheckStateChanged;
+        _stepCheck.Dispose();
+    }
+
+    private void FlushPendingBeforeContextSwitch()
+    {
+        _stepCheck.CancelActiveCheck();
+        Catalog?.FlushPendingEdits();
+        if (_autosave.HasPendingWork || Accounts?.HasPendingManualEdits == true)
+        {
+            _ = UiAsync.RunGuardedAsync(FlushEditsAsync, OnBackgroundFlushFailure);
+        }
+    }
+
+    private async Task FlushEditsAsync()
+    {
+        await _autosave.FlushAsync();
+        if (Accounts is not null)
+        {
+            await Accounts.FlushManualEditsAsync();
+        }
+
+        Catalog?.FlushPendingEdits();
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+    }
+
+    private void TriggerCurrentStepCheck(bool force)
+    {
+        if (_disposed || _suppressAutoCheckTrigger || _isLeavingPage)
+        {
+            return;
+        }
+
+        _ = UiAsync.RunGuardedAsync(
+            () => TriggerCurrentStepCheckAsync(force),
+            OnBackgroundStepCheckFailure);
+    }
+
+    internal async Task TriggerCurrentStepCheckAsync(bool force)
+    {
+        if (_disposed
+            || _isLeavingPage
+            || IsAutomationSelected
+            || SelectedPlatform is not { } platform
+            || SelectedPlatformStep == MultistreamPlatformStep.None)
+        {
+            return;
+        }
+
+        await _stepCheck.CheckStepAsync(platform, SelectedPlatformStep, force);
+    }
+
+    private void OnBackgroundFlushFailure(Exception exception) =>
+        _logger?.LogWarning(exception, "Ошибка сброса автосохранения страницы «Каналы и профили»");
+
+    private void OnBackgroundStepCheckFailure(Exception exception) =>
+        _logger?.LogWarning(exception, "Ошибка автопроверки шага страницы «Каналы и профили»");
 }

@@ -108,6 +108,8 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
 
     internal bool HasPendingVerificationInSession => _hasPendingVerificationInSession;
 
+    internal bool IsPendingVerification => (IsEdited || HasPendingVerificationInSession) && NeedsVerification;
+
     internal void AcceptEdits()
     {
         _saved = (AccountId, ContextId, _verifiedId);

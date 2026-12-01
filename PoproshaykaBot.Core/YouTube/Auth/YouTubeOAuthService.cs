@@ -76,7 +76,13 @@ public sealed class YouTubeOAuthService(
         return tokenRefresher.RefreshTokenWithResultAsync(role, contextId, clientId, clientSecret, refreshToken, ct);
     }
 
-    public async Task<YouTubeTokenValidationInfo?> ValidateAsync(string accessToken, CancellationToken ct = default)
+    public Task<YouTubeTokenValidationInfo?> ValidateAsync(string accessToken, CancellationToken ct = default) =>
+        ValidateAsync(accessToken, resolveChannelIdentity: true, ct);
+
+    public async Task<YouTubeTokenValidationInfo?> ValidateAsync(
+        string accessToken,
+        bool resolveChannelIdentity,
+        CancellationToken ct = default)
     {
         if (tokenClient is null)
         {
@@ -84,9 +90,9 @@ public sealed class YouTubeOAuthService(
         }
 
         var info = await tokenClient.ValidateTokenAsync(accessToken, ct);
-        if (info is null)
+        if (info is null || !resolveChannelIdentity)
         {
-            return null;
+            return info;
         }
 
         if (channelIdentityClient is not null)

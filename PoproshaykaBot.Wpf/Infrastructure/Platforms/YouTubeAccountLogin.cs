@@ -233,9 +233,16 @@ public sealed class YouTubeAccountLogin(
         return new($"Аккаунт «{name}» подключён ({roleText}). Запись проверена.", StatusSeverity.Success, changed, ownChannel);
     }
 
+    public Task<PlatformTokenValidationResult> ValidateTokenAsync(
+        PlatformAuthRole role,
+        string accessToken,
+        CancellationToken ct = default) =>
+        ValidateTokenAsync(role, accessToken, resolveIdentity: true, ct);
+
     public async Task<PlatformTokenValidationResult> ValidateTokenAsync(
         PlatformAuthRole role,
         string accessToken,
+        bool resolveIdentity,
         CancellationToken ct = default)
     {
         if (youtubeOAuth is null)
@@ -251,7 +258,7 @@ public sealed class YouTubeAccountLogin(
 
         try
         {
-            var info = await youtubeOAuth.ValidateAsync(token, ct);
+            var info = await youtubeOAuth.ValidateAsync(token, resolveIdentity, ct);
             if (info is null)
             {
                 return new("Токен недействителен или просрочен.", StatusSeverity.Error, false);
@@ -265,7 +272,18 @@ public sealed class YouTubeAccountLogin(
             var expires = info.ExpiresInSeconds > 0
                 ? $" (истекает через {TimeSpan.FromSeconds(info.ExpiresInSeconds):h\\ч\\ m\\м})"
                 : string.Empty;
-            return new($"Токен действителен{subject}{expires}.", StatusSeverity.Success, true);
+            return new(
+                $"Токен действителен{subject}{expires}.",
+                StatusSeverity.Success,
+                true,
+                info.Scopes,
+                info.ExpiresInSeconds,
+                info.ChannelId,
+                info.ChannelTitle);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception)
         {

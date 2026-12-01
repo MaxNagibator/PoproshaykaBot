@@ -103,6 +103,17 @@ public sealed class MultistreamLayoutTests
 
         Assert.Multiple(() =>
         {
+            var masterInView = masterPane.TransformToAncestor(view).TransformBounds(new(masterPane.RenderSize));
+            var detailInView = detailScroll.TransformToAncestor(view).TransformBounds(new(detailScroll.RenderSize));
+            Assert.That(masterInView.Bottom, Is.LessThanOrEqualTo(detailInView.Top + 0.5),
+                $"MasterPane должен располагаться над DetailScroll при {width}x{height} @ {scale}: MasterBottom={masterInView.Bottom:F1}, DetailTop={detailInView.Top:F1}");
+            Assert.That(masterInView.Width, Is.EqualTo(view.ActualWidth).Within(0.5),
+                $"Верхняя полоса MasterPane должна занимать всю ширину при {width}x{height} @ {scale}");
+            Assert.That(Descendants<FrameworkElement>(view).Any(el =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(el) is "MultistreamSaveButton" or "MultistreamDiscardButton"),
+                Is.False,
+                "Нижняя панель ручного сохранения/отмены не должна присутствовать в MultistreamPageView");
+
             foreach (var card in harness.Page.Cards)
             {
                 var container = (ListBoxItem)platformCards.ItemContainerGenerator.ContainerFromItem(card);
@@ -131,16 +142,28 @@ public sealed class MultistreamLayoutTests
                         $"Название «{card.Status.DisplayName}» налезает на кнопку «{button.Content}» при {width}x{height} @ {scale}: TitleRight={titleBounds.Right:F1}, BtnLeft={btnBounds.Left:F1}");
                 }
 
-                if (!view.IsCompactLayout && card.Status.HasMultipleChannels)
+                if (card.Status.HasMultipleChannels)
                 {
-                    var countText = Descendants<TextBlock>(cardBorder).First(t => t.Text == card.Status.ChannelCountText);
+                    var countText = Descendants<TextBlock>(cardBorder)
+                        .First(t => t.Text == card.Status.ChannelCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     var countBounds = countText.TransformToAncestor(cardBorder).TransformBounds(new(countText.RenderSize));
                     Assert.That(countBounds.Right, Is.LessThanOrEqualTo(cardInnerRight + 0.5),
                         $"Счётчик каналов на карточке {card.Status.DisplayName} обрезан справа при {width}x{height} @ {scale}: Right={countBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
                 }
             }
 
+            var cardsBounds = platformCards.TransformToAncestor(masterPane).TransformBounds(new(platformCards.RenderSize));
             var autoBounds = automationButton.TransformToAncestor(masterPane).TransformBounds(new(automationButton.RenderSize));
+            if (view.IsAutomationButtonWrapped)
+            {
+                Assert.That(cardsBounds.Bottom, Is.LessThanOrEqualTo(autoBounds.Top + 0.5),
+                    $"При переносе кнопка «Профили и автоматика» пересекается с карточками при {width}x{height} @ {scale}");
+            }
+            else
+            {
+                Assert.That(cardsBounds.Right, Is.LessThanOrEqualTo(autoBounds.Left + 0.5),
+                    $"Кнопка «Профили и автоматика» пересекается с карточками при {width}x{height} @ {scale}");
+            }
             Assert.That(autoBounds.Right, Is.LessThanOrEqualTo(masterPane.ViewportWidth + 0.5),
                 $"Кнопка «Профили и автоматика» обрезана справа при {width}x{height} @ {scale}: Right={autoBounds.Right:F1}, ViewportWidth={masterPane.ViewportWidth:F1}");
             Assert.That(autoBounds.Bottom, Is.LessThanOrEqualTo(masterPane.ActualHeight + 0.5),
@@ -600,7 +623,8 @@ public sealed class MultistreamLayoutTests
         var titleText = Descendants<TextBlock>(cardBorder).First(t => t.Text == "YouTube");
         var titleBounds = titleText.TransformToAncestor(cardBorder).TransformBounds(new(titleText.RenderSize));
         var naturalTitle = MeasureUnconstrainedWidth(titleText);
-        var countText = Descendants<TextBlock>(cardBorder).First(t => t.Text == harness.Page.Cards[1].Status.ChannelCountText);
+        var countText = Descendants<TextBlock>(cardBorder)
+            .First(t => t.Text == harness.Page.Cards[1].Status.ChannelCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var countBounds = countText.TransformToAncestor(cardBorder).TransformBounds(new(countText.RenderSize));
         var connectBtn = Descendants<Button>(cardBorder).Single(IsEffectivelyVisible);
         var btnBounds = connectBtn.TransformToAncestor(cardBorder).TransformBounds(new(connectBtn.RenderSize));
@@ -614,7 +638,7 @@ public sealed class MultistreamLayoutTests
             Assert.That(btnBounds.Right, Is.LessThanOrEqualTo(cardInnerRight + 0.5),
                 $"Кнопка «Отменить подключение» обрезана (@ {scale}): Right={btnBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
             Assert.That(countBounds.Right, Is.LessThanOrEqualTo(cardInnerRight + 0.5),
-                $"Бейдж «2 канала» вылез за карточку при длинном имени канала (@ {scale}): Right={countBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
+                $"Счётчик каналов вылез за карточку при длинном имени канала (@ {scale}): Right={countBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
         });
     }
 
@@ -678,9 +702,16 @@ public sealed class MultistreamLayoutTests
         System.Windows.Data.BindingOperations.GetBindingExpression(obsCombo, ComboBox.TextProperty)!.UpdateSource();
         Assert.Multiple(() =>
         {
-            Assert.That(editedCount, Is.EqualTo(2));
+            Assert.That(harness.Editor.HasPendingTextEdits, Is.True);
             Assert.That(harness.Editor.SelectedChannel?.DisplayName, Is.EqualTo("Новое имя"));
             Assert.That(harness.Editor.SelectedChannel?.ObsOutputName, Is.EqualTo("YouTube Alt"));
+        });
+
+        harness.Editor.FlushPendingEdits();
+        Assert.Multiple(() =>
+        {
+            Assert.That(editedCount, Is.EqualTo(1));
+            Assert.That(harness.Editor.HasPendingTextEdits, Is.False);
         });
     }
 
@@ -823,7 +854,7 @@ public sealed class MultistreamLayoutTests
             host.Measure(size);
             host.Arrange(new(size));
             host.UpdateLayout();
-            view.UpdateResponsiveLayout();
+            view.UpdateTopStripLayout();
             foreach (var catalog in Descendants<ChannelCatalogSettingsSectionView>(view))
             {
                 catalog.UpdateResponsiveLayout();

@@ -209,7 +209,7 @@ internal sealed class ChatFallbackAndObsBindingWpfTests
         using var obsClient = new DisconnectedObsClient();
         using var obsIntegration = new ObsIntegrationService(obsClient, obsSettingsManager, NullLogger<ObsIntegrationService>.Instance);
 
-        var vm = new ChannelCatalogSettingsSectionViewModel(
+        using var vm = new ChannelCatalogSettingsSectionViewModel(
             catalog,
             obsIntegration: obsIntegration,
             obsIntegrationStore: obsStore);
@@ -228,6 +228,7 @@ internal sealed class ChatFallbackAndObsBindingWpfTests
         }
 
         item.ObsOutputName = ObsOutputNames.PrimaryStreamDisplayName;
+        vm.FlushPendingEdits();
 
         using (Assert.EnterMultipleScope())
         {

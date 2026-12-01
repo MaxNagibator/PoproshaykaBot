@@ -11,23 +11,22 @@ namespace PoproshaykaBot.Wpf.Views;
 
 public partial class MultistreamPageView : UserControl, IView<MultistreamPageViewModel>
 {
-    public static readonly DependencyProperty IsCompactLayoutProperty = DependencyProperty.Register(
-        nameof(IsCompactLayout),
+    public static readonly DependencyProperty TopStripCardMinWidthProperty = DependencyProperty.Register(
+        nameof(TopStripCardMinWidth),
+        typeof(double),
+        typeof(MultistreamPageView),
+        new PropertyMetadata(BaseCardMinWidth));
+
+    public static readonly DependencyProperty IsAutomationButtonWrappedProperty = DependencyProperty.Register(
+        nameof(IsAutomationButtonWrapped),
         typeof(bool),
         typeof(MultistreamPageView),
         new PropertyMetadata(false));
 
-    public static readonly DependencyProperty MasterCardWidthProperty = DependencyProperty.Register(
-        nameof(MasterCardWidth),
-        typeof(double),
-        typeof(MultistreamPageView),
-        new PropertyMetadata(BaseMasterColumnWidth - MasterRightGutter));
-
-    private const double CompactEnterWidth = 880;
-    private const double CompactExitWidth = 920;
-    private const double BaseMasterColumnWidth = 312;
-    private const double MasterRightGutter = 8;
-    private const double MasterDetailGap = 12;
+    private const double BaseCardMinWidth = 224;
+    private const double BaseAutomationButtonWidth = 196;
+    private const double TopStripSpacing = 8;
+    private const double WrapHysteresis = 24;
 
     private MultistreamPageViewModel? _page;
     private bool _revealingSection;
@@ -38,12 +37,14 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
         PlatformStepTabsList.SelectionChanged += (_, _) => DetailScroll.ScrollToTop();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        SizeChanged += (_, _) => UpdateResponsiveLayout();
+        SizeChanged += (_, _) => UpdateTopStripLayout();
+        AutomationNavigationButton.SizeChanged += (_, _) => UpdateTopStripLayout();
         DataContextChanged += (_, e) =>
         {
             if (IsLoaded)
             {
                 AttachPage(e.NewValue as MultistreamPageViewModel);
+                UpdateTopStripLayout();
             }
         };
         IsVisibleChanged += (_, _) =>
@@ -59,24 +60,24 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
         };
     }
 
-    public bool IsCompactLayout
+    public double TopStripCardMinWidth
     {
-        get => (bool)GetValue(IsCompactLayoutProperty);
-        set => SetValue(IsCompactLayoutProperty, value);
+        get => (double)GetValue(TopStripCardMinWidthProperty);
+        set => SetValue(TopStripCardMinWidthProperty, value);
     }
 
-    public double MasterCardWidth
+    public bool IsAutomationButtonWrapped
     {
-        get => (double)GetValue(MasterCardWidthProperty);
-        set => SetValue(MasterCardWidthProperty, value);
+        get => (bool)GetValue(IsAutomationButtonWrappedProperty);
+        set => SetValue(IsAutomationButtonWrappedProperty, value);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         FontScaleManager.Changed -= OnFontScaleChanged;
         FontScaleManager.Changed += OnFontScaleChanged;
-        UpdateResponsiveLayout();
         AttachPage(DataContext as MultistreamPageViewModel);
+        UpdateTopStripLayout();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -85,50 +86,69 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
         AttachPage(null);
     }
 
-    private void OnFontScaleChanged(object? sender, double _) => UpdateResponsiveLayout();
+    private void OnFontScaleChanged(object? sender, double e)
+    {
+        UpdateTopStripLayout();
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (IsLoaded)
+            {
+                UpdateTopStripLayout();
+            }
+        });
+    }
 
-    internal void UpdateResponsiveLayout()
+    internal void UpdateTopStripLayout()
     {
         var scale = Math.Max(1.0, FontScaleManager.Current);
-        var next = ResolveCompactLayout(IsCompactLayout, ActualWidth, scale);
-        if (next != IsCompactLayout)
+        var minCardWidth = Math.Round(BaseCardMinWidth * scale);
+        if (!TopStripCardMinWidth.Equals(minCardWidth))
         {
-            IsCompactLayout = next;
+            TopStripCardMinWidth = minCardWidth;
         }
 
-        if (IsCompactLayout)
+        var width = ActualWidth;
+        if (width <= 0)
         {
-            MasterColumn.Width = new GridLength(0);
-            MasterGapColumn.Width = new GridLength(0);
+            return;
         }
-        else
+
+        var cardCount = Math.Clamp(_page?.Cards.Count ?? 2, 1, 2);
+        var automationWidth = AutomationNavigationButton.ActualWidth > 0
+            ? AutomationNavigationButton.ActualWidth
+            : AutomationNavigationButton.DesiredSize.Width > 0
+                ? AutomationNavigationButton.DesiredSize.Width
+                : Math.Round(BaseAutomationButtonWidth * scale);
+
+        var minInlineWidth = cardCount * minCardWidth
+            + Math.Max(0, cardCount - 1) * TopStripSpacing
+            + TopStripSpacing
+            + automationWidth;
+        var nextWrapped = ResolveAutomationWrapped(IsAutomationButtonWrapped, width, minInlineWidth);
+        if (nextWrapped != IsAutomationButtonWrapped)
         {
-            var columnWidth = Math.Round(BaseMasterColumnWidth * scale);
-            MasterColumn.Width = new GridLength(columnWidth);
-            MasterGapColumn.Width = new GridLength(MasterDetailGap);
-            MasterCardWidth = columnWidth - MasterRightGutter;
+            IsAutomationButtonWrapped = nextWrapped;
         }
     }
 
-    internal static bool ResolveCompactLayout(bool currentCompact, double width, double fontScale)
+    internal static bool ResolveAutomationWrapped(bool currentWrapped, double availableWidth, double minInlineWidth)
     {
-        if (width <= 0)
+        if (availableWidth <= 0)
         {
-            return currentCompact;
+            return currentWrapped;
         }
 
-        var scale = Math.Max(1.0, fontScale);
-        if (!currentCompact && width < CompactEnterWidth * scale)
+        if (!currentWrapped && availableWidth < minInlineWidth)
         {
             return true;
         }
 
-        if (currentCompact && width >= CompactExitWidth * scale)
+        if (currentWrapped && availableWidth >= minInlineWidth + WrapHysteresis)
         {
             return false;
         }
 
-        return currentCompact;
+        return currentWrapped;
     }
 
     private void AttachPage(MultistreamPageViewModel? page)

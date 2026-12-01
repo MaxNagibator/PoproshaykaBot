@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:PoproshaykaBot.Wpf.Views.Controls">
     <StackPanel DataContext="{Binding Profiles, Mode=OneTime}">
-        <TextBlock Text="Добавление, изменение и удаление профилей сохраняются сразу после подтверждения."
+        <TextBlock Text="Профили трансляции сохраняются автоматически сразу после подтверждения."
                    Style="{StaticResource Form.Hint}"
                    TextWrapping="Wrap"
                    Margin="0,0,0,8" />
@@ -11,6 +11,7 @@
                    Style="{StaticResource Form.Hint}"
                    Foreground="{DynamicResource State.WarningText}"
                    AutomationProperties.LiveSetting="Polite"
+                   Margin="0,0,0,8"
                    Visibility="{Binding UnsavedNotice, Converter={StaticResource NullToVisibility}}" />
         <TextBlock Text="{Binding StatusMessage}"
                    AutomationProperties.LiveSetting="Polite"

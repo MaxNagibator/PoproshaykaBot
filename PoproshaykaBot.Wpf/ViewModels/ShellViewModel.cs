@@ -782,6 +782,15 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     {
         foreach (var section in GatedSections())
         {
+            if (section.Content is IPageLeaveAware leaveAware)
+            {
+                await leaveAware.TryFlushBeforeLeaveAsync();
+                if (_disposed)
+                {
+                    return false;
+                }
+            }
+
             if (DirtyPageOf(section) is not { } page)
             {
                 continue;
@@ -825,11 +834,44 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             return false;
         }
 
-        if (ReferenceEquals(_current, target) || _current is not { } section || DirtyPageOf(section) is not { } page)
+        if (ReferenceEquals(_current, target) || _current is not { } section)
         {
             return true;
         }
 
+        if (section.Content is IPageLeaveAware leaveAware)
+        {
+            var flushTask = leaveAware.TryFlushBeforeLeaveAsync();
+            if (!flushTask.IsCompletedSuccessfully)
+            {
+                ReturnToPage(section);
+                _leavingPage = true;
+                _ = UiAsync.RunGuardedAsync(
+                    () => FlushThenLeaveAsync(section, flushTask, target, afterNavigation),
+                    exception =>
+                    {
+                        _leavingPage = false;
+                        Serilog.Log.ForContext<ShellViewModel>()
+                            .Warning(exception, "Не удалось завершить автосохранение перед переходом со страницы");
+                    });
+                return false;
+            }
+        }
+
+        if (DirtyPageOf(section) is not { } page)
+        {
+            return true;
+        }
+
+        return PromptAndLeaveDirtyPage(section, page, target, afterNavigation);
+    }
+
+    private bool PromptAndLeaveDirtyPage(
+        NavigationItem section,
+        IUnsavedChangesPage page,
+        NavigationItem? target,
+        Action? afterNavigation)
+    {
         _leavingPage = true;
         var saving = false;
         try
@@ -864,6 +906,32 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             {
                 _leavingPage = false;
             }
+        }
+    }
+
+    private async Task FlushThenLeaveAsync(
+        NavigationItem source,
+        Task flushTask,
+        NavigationItem? target,
+        Action? afterNavigation)
+    {
+        try
+        {
+            await flushTask;
+        }
+        finally
+        {
+            _leavingPage = false;
+        }
+
+        if (_disposed || _closing || _settingsPage.IsSaving || !ReferenceEquals(_current, source) || target is null)
+        {
+            return;
+        }
+
+        if (DirtyPageOf(source) is not { } page || PromptAndLeaveDirtyPage(source, page, target, afterNavigation))
+        {
+            Navigate(target, afterNavigation);
         }
     }
 

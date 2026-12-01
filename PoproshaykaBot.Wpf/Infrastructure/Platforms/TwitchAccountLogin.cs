@@ -265,7 +265,18 @@ public sealed class TwitchAccountLogin(
             var expires = info.ExpiresIn > 0
                 ? $" (истекает через {TimeSpan.FromSeconds(info.ExpiresIn):h\\ч\\ m\\м})"
                 : string.Empty;
-            return new($"Токен действителен: {info.Login}{expires}.", StatusSeverity.Success, true);
+            return new(
+                $"Токен действителен: {info.Login}{expires}.",
+                StatusSeverity.Success,
+                true,
+                info.Scopes,
+                info.ExpiresIn,
+                info.UserId,
+                info.Login);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception)
         {
