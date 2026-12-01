@@ -228,7 +228,7 @@ public class GallerySmokeTests
             .. SectionKeys.SettingsSections,
             GalleryDialogs.TransferPoints,
             GalleryDialogs.LinkAccount,
-            // TODO: потолок – 1 исключённый диалог (GalleryDialogs.UpdateDetails); триггер возврата – фикс отсутствующего стиля DialogTitle в KeepShell.Updates.Wpf/UpdateDetailsDialogView.xaml:44 и обновление пакета KeepShell.
+            GalleryDialogs.UpdateDetails,
         ];
 
         var (exitCode, output) = RunGallery(string.Join(',', cases), ThemeManager.DefaultLight.Key);

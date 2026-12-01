@@ -171,10 +171,7 @@ public static class SectionKeys
         .. Params,
         BotMessages,
         .. SettingsSections,
-        // TODO: потолок – 1 исключённый диалог (dialog:update-details); триггер возврата – фикс отсутствующего стиля DialogTitle в KeepShell.Updates.Wpf/UpdateDetailsDialogView.xaml:44 и обновление пакета KeepShell.
-        .. GalleryDialogs.All
-            .Where(static dialog => !string.Equals(dialog.Key, GalleryDialogs.UpdateDetails, StringComparison.Ordinal))
-            .Select(static dialog => dialog.Key),
+        .. GalleryDialogs.All.Select(static dialog => dialog.Key),
     ];
 
     public static IReadOnlyDictionary<string, string> LegacyTitles { get; } = new Dictionary<string, string>(StringComparer.Ordinal)

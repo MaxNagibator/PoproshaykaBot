@@ -238,10 +238,7 @@ public class GalleryPageCaseTests
 
             foreach (var item in GalleryDialogs.All)
             {
-                if (!string.Equals(item.Key, GalleryDialogs.UpdateDetails, StringComparison.Ordinal))
-                {
-                    Assert.That(SectionKeys.Full, Contains.Item(item.Key), $"Диалог {item.Key} отсутствует в SectionKeys.Full");
-                }
+                Assert.That(SectionKeys.Full, Contains.Item(item.Key), $"Диалог {item.Key} отсутствует в SectionKeys.Full");
 
                 var parsed = GalleryHost.Parse(["--pages", item.Key], "gallery-out");
                 Assert.That(parsed.Unknown, Is.Empty, $"Диалог {item.Key} не распознан");
