@@ -281,7 +281,7 @@ public sealed class MultistreamAutosaveCoordinator : ObservableObject, IDisposab
 
         StopDebounceTimer();
 
-        await _saveGate.WaitAsync();
+        await _saveGate.WaitAsync(CancellationToken.None);
         try
         {
             var retriedFailed = false;
@@ -710,7 +710,7 @@ public sealed class MultistreamAutosaveCoordinator : ObservableObject, IDisposab
 
     private async Task FlushDebouncedTimerSlicesAsync()
     {
-        await _saveGate.WaitAsync();
+        await _saveGate.WaitAsync(CancellationToken.None);
         try
         {
             var slices = TakePendingDebouncedSlices();
@@ -734,7 +734,7 @@ public sealed class MultistreamAutosaveCoordinator : ObservableObject, IDisposab
             return;
         }
 
-        await _saveGate.WaitAsync();
+        await _saveGate.WaitAsync(CancellationToken.None);
         try
         {
             if (_disposed)
@@ -948,7 +948,9 @@ public sealed class MultistreamAutosaveCoordinator : ObservableObject, IDisposab
         if (prevChatDisplayAccount != savedSnapshot.Twitch.ChatDisplayAccount)
         {
             var targetChannel = _targetChannelProvider?.Current.Login ?? prevTargetChannel;
-            await _eventBus.PublishAsync(new ChatDisplaySettingsChanged(targetChannel, savedSnapshot.Twitch.ChatDisplayAccount));
+            await _eventBus.PublishAsync(
+                new ChatDisplaySettingsChanged(targetChannel, savedSnapshot.Twitch.ChatDisplayAccount),
+                CancellationToken.None);
         }
 
         return (true, null, null);

@@ -764,14 +764,16 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         _logger?.ChannelAuthorizationStarted(platform, role);
         try
         {
-            var result = await login.AuthorizeAsync(new(
-                [role],
-                null,
-                null,
-                [],
-                false,
-                ForceDefaultContext: useDefaultContext,
-                PreferDefaultContextWhenEmpty: useDefaultContext));
+            var result = await login.AuthorizeAsync(
+                new(
+                    [role],
+                    null,
+                    null,
+                    [],
+                    false,
+                    ForceDefaultContext: useDefaultContext,
+                    PreferDefaultContextWhenEmpty: useDefaultContext),
+                CancellationToken.None);
             var grant = result.ChangedAuthorizations.FirstOrDefault(g => g.Role == role)
                 ?? (result.ChangedAuthorizations.Count > 0 ? result.ChangedAuthorizations[0] : null);
             if (grant is null || string.IsNullOrWhiteSpace(grant.SubjectId))
@@ -798,7 +800,9 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             AccountsChanged?.Invoke(this, platform);
             if (_eventBus is not null)
             {
-                await _eventBus.PublishAsync(new PlatformAuthorizationRefreshed(platform, role, grant.ContextId));
+                await _eventBus.PublishAsync(
+                    new PlatformAuthorizationRefreshed(platform, role, grant.ContextId),
+                    CancellationToken.None);
             }
 
             return new(grant.ContextId, ownChannel);
@@ -1037,7 +1041,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         FlushPendingEdits();
         if (_switchCoordinator is not null)
         {
-            var result = await _switchCoordinator.SwitchCatalogChannelAsync(item.ToEntry());
+            var result = await _switchCoordinator.SwitchCatalogChannelAsync(item.ToEntry(), CancellationToken.None);
             if (!result.Succeeded)
             {
                 SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
@@ -1089,7 +1093,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         {
             if (next is not null)
             {
-                var result = await _switchCoordinator.SwitchCatalogChannelAsync(next.ToEntry());
+                var result = await _switchCoordinator.SwitchCatalogChannelAsync(next.ToEntry(), CancellationToken.None);
                 if (!result.Succeeded)
                 {
                     SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
@@ -1101,7 +1105,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             }
             else
             {
-                await _switchCoordinator.ClearActiveChannelAsync(item.Platform);
+                await _switchCoordinator.ClearActiveChannelAsync(item.Platform, CancellationToken.None);
                 switchedViaCoordinator = true;
                 _initialActiveChannels[item.Platform] = null;
                 _initialPreselectedNext[item.Platform] = null;
