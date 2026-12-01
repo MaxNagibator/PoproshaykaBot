@@ -1,4 +1,5 @@
 ﻿using KeepShell.Services.Platform;
+using KeepShell.Updates.Wpf;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Broadcast.Profiles;
@@ -16,6 +17,7 @@ public sealed record GalleryDialogCase(
     string Key,
     string Page,
     string? SettingsSection,
+    Type ViewModelType,
     Func<IServiceProvider, IDialogViewModel> Create);
 
 public static class GalleryDialogs
@@ -29,6 +31,9 @@ public static class GalleryDialogs
     public const string PointTerm = KeyPrefix + "point-term";
     public const string ChatBlockers = KeyPrefix + "chat-blockers";
     public const string ColorPicker = KeyPrefix + "color-picker";
+    public const string TransferPoints = KeyPrefix + "transfer-points";
+    public const string LinkAccount = KeyPrefix + "link-account";
+    public const string UpdateDetails = KeyPrefix + "update-details";
     public const string FirstRunChoice = KeyPrefix + "first-run-choice";
     public const string FirstRunInvalid = KeyPrefix + "first-run-invalid";
     public const string FirstRunSummary = KeyPrefix + "first-run-summary";
@@ -36,16 +41,19 @@ public static class GalleryDialogs
 
     public static IReadOnlyList<GalleryDialogCase> All { get; } =
     [
-        new(BroadcastProfile, SectionKeys.Overview, null, CreateBroadcastProfile),
-        new(PollProfile, SectionKeys.Overview, null, CreatePollProfile),
-        new(PollFromProfile, SectionKeys.Overview, null, CreatePollFromProfile),
-        new(PointTerm, SectionKeys.Users, null, CreatePointTerm),
-        new(ChatBlockers, SectionKeys.Overview, null, CreateChatBlockers),
-        new(ColorPicker, SectionKeys.Settings, "obs", CreateColorPicker),
-        new(FirstRunChoice, SectionKeys.Overview, null, CreateFirstRunChoice),
-        new(FirstRunInvalid, SectionKeys.Overview, null, CreateFirstRunInvalid),
-        new(FirstRunSummary, SectionKeys.Overview, null, CreateFirstRunSummary),
-        new(FirstRunPartial, SectionKeys.Overview, null, CreateFirstRunPartial),
+        new(BroadcastProfile, SectionKeys.Overview, null, typeof(BroadcastProfileEditDialogViewModel), CreateBroadcastProfile),
+        new(PollProfile, SectionKeys.Overview, null, typeof(PollProfileEditDialogViewModel), CreatePollProfile),
+        new(PollFromProfile, SectionKeys.Overview, null, typeof(PollFromProfileDialogViewModel), CreatePollFromProfile),
+        new(PointTerm, SectionKeys.Users, null, typeof(PointTermDialogViewModel), CreatePointTerm),
+        new(ChatBlockers, SectionKeys.Overview, null, typeof(ChatBlockersDialogViewModel), CreateChatBlockers),
+        new(ColorPicker, SectionKeys.Settings, "obs", typeof(ColorPickerDialogViewModel), CreateColorPicker),
+        new(TransferPoints, SectionKeys.Users, null, typeof(TransferPointsDialogViewModel), GalleryFixtures.CreateTransferPointsDialog),
+        new(LinkAccount, SectionKeys.Users, null, typeof(LinkAccountDialogViewModel), static _ => GalleryFixtures.CreateLinkAccountDialog()),
+        new(UpdateDetails, SectionKeys.Settings, "update", typeof(UpdateDetailsDialogViewModel), static _ => GalleryFixtures.CreateUpdateDetailsDialog()),
+        new(FirstRunChoice, SectionKeys.Overview, null, typeof(FirstRunStartViewModel), CreateFirstRunChoice),
+        new(FirstRunInvalid, SectionKeys.Overview, null, typeof(FirstRunStartViewModel), CreateFirstRunInvalid),
+        new(FirstRunSummary, SectionKeys.Overview, null, typeof(FirstRunStartViewModel), CreateFirstRunSummary),
+        new(FirstRunPartial, SectionKeys.Overview, null, typeof(FirstRunStartViewModel), CreateFirstRunPartial),
     ];
 
     public static bool IsDialogKey(string key)

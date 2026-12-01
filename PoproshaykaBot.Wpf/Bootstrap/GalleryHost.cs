@@ -162,19 +162,27 @@ public sealed class GalleryHost : IGalleryHost
             return await CaptureOverviewPresetAsync(item.Name, DashboardLayoutPresets.CreateWide(), null, null, context).ConfigureAwait(true);
         }
 
-        if (string.Equals(item.Name, SectionKeys.MultistreamReady, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(item.Name, SectionKeys.OverviewRailChats, StringComparison.OrdinalIgnoreCase))
         {
-            return await CaptureMultistreamReadyAsync(item.Name, context).ConfigureAwait(true);
+            return await CaptureOverviewPresetAsync(item.Name, DashboardLayoutPresets.CreateRailAndChats(), null, null, context).ConfigureAwait(true);
         }
 
-        if (item.Name == SectionKeys.BotMessages)
+        if (SectionKeys.IsMultistreamCase(item.Name))
         {
-            _shell.OpenBotRule("broadcast");
+            return await CaptureMultistreamCaseAsync(item.Name, context).ConfigureAwait(true);
         }
-        else
+
+        if (SectionKeys.TryGetSettingsSection(item.Name, out var settingsSection))
         {
-            Navigate(item.Name);
+            return await CaptureSettingsSectionAsync(item.Name, settingsSection, context).ConfigureAwait(true);
         }
+
+        if (string.Equals(item.Name, SectionKeys.BotMessages, StringComparison.OrdinalIgnoreCase))
+        {
+            return await CaptureBotMessagesAsync(item.Name, context).ConfigureAwait(true);
+        }
+
+        Navigate(item.Name);
 
         await context.SettleAsync().ConfigureAwait(true);
 
@@ -192,6 +200,19 @@ public sealed class GalleryHost : IGalleryHost
 
         foreach (var page in requested)
         {
+            if (string.Equals(page, SectionKeys.FullPreset, StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var fullCase in SectionKeys.Full)
+                {
+                    if (!pages.Contains(fullCase, StringComparer.Ordinal))
+                    {
+                        pages.Add(fullCase);
+                    }
+                }
+
+                continue;
+            }
+
             var match = Canonical(page);
 
             if (match is null)
@@ -216,22 +237,7 @@ public sealed class GalleryHost : IGalleryHost
             return GalleryDialogs.Find(requested)?.Key;
         }
 
-        return SectionKeys.All
-            .Concat([SectionKeys.Commands, SectionKeys.BotMessages])
-            .Concat(SectionKeys.Selected)
-            .Concat(SectionKeys.Cards)
-            .Concat(SectionKeys.Hidden)
-            .Concat(SectionKeys.Params)
-            .Concat(SectionKeys.Obs)
-            .Concat(SectionKeys.Chat)
-            .Concat(SectionKeys.Edit)
-            .Concat([
-                SectionKeys.OverviewYouTubeEmpty,
-                SectionKeys.OverviewCompact,
-                SectionKeys.OverviewCompactTrial,
-                SectionKeys.OverviewWide,
-                SectionKeys.MultistreamReady,
-            ])
+        return SectionKeys.Full
             .FirstOrDefault(known => string.Equals(known, requested, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -488,33 +494,37 @@ public sealed class GalleryHost : IGalleryHost
         }
     }
 
-    private async Task<GalleryShot> CaptureMultistreamReadyAsync(string name, GalleryContext context)
+    private async Task<GalleryShot> CaptureMultistreamCaseAsync(string name, GalleryContext context)
     {
         Navigate(SectionKeys.Multistream);
+        await context.SettleAsync().ConfigureAwait(true);
 
         var page = _services.GetRequiredService<MultistreamPageViewModel>();
-        var previousStep = page.SelectedPlatformStep;
-        var previousStep1Complete = page.IsStep1Complete;
-        var previousStep1Summary = page.Step1SummaryText;
-        var previousStep2Complete = page.IsStep2Complete;
-        var previousStep2Summary = page.Step2SummaryText;
-        var previousStep3Complete = page.IsStep3Complete;
-        var previousCatalogNotice = page.Catalog?.StepDependencyNotice;
-        var previousCheckState = page.CurrentStepCheck;
+        var restore = GalleryFixtures.ApplyMultistreamCase(_services, page, name);
 
-        page.IsStep1Complete = true;
-        page.Step1SummaryText = "Ключи приложения и Redirect URI настроены";
-        page.IsStep2Complete = true;
-        page.Step2SummaryText = "Бот и стример готовы";
-        page.IsStep3Complete = true;
-        if (page.Catalog is not null)
+        try
         {
-            page.Catalog.StepDependencyNotice = null;
+            await context.SettleAsync().ConfigureAwait(true);
+            GalleryFixtures.ReapplyMultistreamOverlays(page, name);
+            await context.SettleAsync().ConfigureAwait(true);
+
+            return context.Save(ViewCapture.Slug(name));
         }
-        page.SelectPlatformStep(MultistreamPlatformStep.Channels);
-        page.SetStepCheckStateForPreview(MultistreamStepCheckState.Ready(
-            "Каналы и роли готовы",
-            "Проверено каналов: 1, подтверждено ролей: 1."));
+        finally
+        {
+            restore();
+
+            await context.SettleAsync().ConfigureAwait(true);
+        }
+    }
+
+    private async Task<GalleryShot> CaptureSettingsSectionAsync(string name, string sectionKey, GalleryContext context)
+    {
+        Navigate(SectionKeys.Settings);
+
+        var settings = _services.GetRequiredService<SettingsPageViewModel>();
+        var previousSection = settings.Sections.SelectedPath ?? settings.Sections.Selected?.Key;
+        settings.Sections.Restore(sectionKey);
 
         try
         {
@@ -524,17 +534,28 @@ public sealed class GalleryHost : IGalleryHost
         }
         finally
         {
-            page.IsStep1Complete = previousStep1Complete;
-            page.Step1SummaryText = previousStep1Summary;
-            page.IsStep2Complete = previousStep2Complete;
-            page.Step2SummaryText = previousStep2Summary;
-            page.IsStep3Complete = previousStep3Complete;
-            if (page.Catalog is not null)
+            if (!string.IsNullOrWhiteSpace(previousSection))
             {
-                page.Catalog.StepDependencyNotice = previousCatalogNotice;
+                settings.Sections.Restore(previousSection);
             }
-            page.SelectPlatformStep(previousStep);
-            page.SetStepCheckStateForPreview(previousCheckState);
+
+            await context.SettleAsync().ConfigureAwait(true);
+        }
+    }
+
+    private async Task<GalleryShot> CaptureBotMessagesAsync(string name, GalleryContext context)
+    {
+        _shell.OpenBotRule("broadcast");
+
+        try
+        {
+            await context.SettleAsync().ConfigureAwait(true);
+
+            return context.Save(ViewCapture.Slug(name));
+        }
+        finally
+        {
+            _shell.OpenBotCommand();
 
             await context.SettleAsync().ConfigureAwait(true);
         }
@@ -580,9 +601,14 @@ public sealed class GalleryHost : IGalleryHost
     {
         Navigate(item.Page);
 
+        var settings = _services.GetRequiredService<SettingsPageViewModel>();
+        var previousSection = item.SettingsSection is not null
+            ? settings.Sections.SelectedPath ?? settings.Sections.Selected?.Key
+            : null;
+
         if (item.SettingsSection is { } section)
         {
-            _services.GetRequiredService<SettingsPageViewModel>().Sections.Restore(section);
+            settings.Sections.Restore(section);
         }
 
         using var scope = _services.CreateScope();
@@ -599,6 +625,11 @@ public sealed class GalleryHost : IGalleryHost
         finally
         {
             _shell.Modal.RequestCancel();
+
+            if (!string.IsNullOrWhiteSpace(previousSection))
+            {
+                settings.Sections.Restore(previousSection);
+            }
 
             await context.SettleAsync().ConfigureAwait(true);
         }

@@ -16,6 +16,8 @@ internal static class TestResources
 
     public static void Ensure(IEnumerable<string> sources)
     {
+        PackScheme.Ensure();
+
         var uris = sources
             .Select(static source => new Uri(source, UriKind.RelativeOrAbsolute))
             .ToArray();

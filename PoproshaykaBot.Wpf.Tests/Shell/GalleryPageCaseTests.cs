@@ -1,4 +1,9 @@
-﻿using PoproshaykaBot.Wpf.Bootstrap;
+﻿using KeepShell.Services.Modal;
+using KeepShell.Updates.Wpf;
+using PoproshaykaBot.Wpf.Bootstrap;
+using PoproshaykaBot.Wpf.ViewModels;
+using PoproshaykaBot.Wpf.ViewModels.Migration;
+using PoproshaykaBot.Wpf.ViewModels.Settings;
 
 namespace PoproshaykaBot.Wpf.Tests.Shell;
 
@@ -104,6 +109,144 @@ public class GalleryPageCaseTests
             Assert.That(SectionKeys.PageOf(SectionKeys.OverviewCompact), Is.EqualTo(SectionKeys.Overview));
             Assert.That(SectionKeys.PageOf(SectionKeys.OverviewCompactTrial), Is.EqualTo(SectionKeys.Overview));
             Assert.That(SectionKeys.PageOf(SectionKeys.OverviewWide), Is.EqualTo(SectionKeys.Overview));
+        }
+    }
+
+    [Test]
+    public void Пресет_full_разворачивается_во_всю_матрицу_без_неизвестных_ключей()
+    {
+        var arguments = GalleryHost.Parse(["--pages", SectionKeys.FullPreset], "gallery-out");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(arguments.Unknown, Is.Empty);
+            Assert.That(arguments.Pages, Is.EqualTo(SectionKeys.Full));
+            Assert.That(SectionKeys.All, Has.Count.EqualTo(8),
+                "Набор по умолчанию SectionKeys.All должен оставаться компактным");
+        }
+    }
+
+    [Test]
+    public void Все_разделы_оболочки_и_все_11_разделов_настроек_покрыты_в_Canonical_и_Full()
+    {
+        var contributorCount = typeof(ISettingsSectionContributor).Assembly
+            .GetTypes()
+            .Count(type => !type.IsAbstract
+                && !type.IsInterface
+                && typeof(ISettingsSectionContributor).IsAssignableFrom(type));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(contributorCount, Is.EqualTo(SectionKeys.SettingsSectionKeys.Count + 3),
+                "Число контрибьюторов настроек (11 разделов настроек + 3 перенесённых в мультистрим) изменилось – обновите SectionKeys.SettingsSectionKeys");
+
+            foreach (var root in SectionKeys.All)
+            {
+                Assert.That(SectionKeys.Full, Contains.Item(root));
+                var parsed = GalleryHost.Parse(["--pages", root], "gallery-out");
+                Assert.That(parsed.Unknown, Is.Empty, $"Раздел оболочки {root} не распознан");
+            }
+
+            foreach (var section in SectionKeys.SettingsSectionKeys)
+            {
+                var key = $"{SectionKeys.Settings}:{section}";
+                Assert.That(SectionKeys.SettingsSections, Contains.Item(key));
+                Assert.That(SectionKeys.Full, Contains.Item(key));
+                Assert.That(SectionKeys.PageOf(key), Is.EqualTo(SectionKeys.Settings));
+                Assert.That(SectionKeys.TryGetSettingsSection(key, out var extracted), Is.True);
+                Assert.That(extracted, Is.EqualTo(section));
+
+                var parsed = GalleryHost.Parse(["--pages", key], "gallery-out");
+                Assert.That(parsed.Unknown, Is.Empty, $"Раздел настроек {key} не распознан");
+                Assert.That(parsed.Pages, Is.EqualTo(new[] { key }));
+            }
+        }
+    }
+
+    [Test]
+    public void Все_шаги_и_вкладки_мультистрима_и_остальные_режимы_покрыты_в_Canonical_и_Full()
+    {
+        var platformStepCases = new Dictionary<MultistreamPlatformStep, string[]>
+        {
+            [MultistreamPlatformStep.Access] = [SectionKeys.MultistreamTwitchStep1, SectionKeys.MultistreamYouTubeStep1],
+            [MultistreamPlatformStep.Accounts] = [SectionKeys.MultistreamTwitchStep2, SectionKeys.MultistreamYouTubeStep2],
+            [MultistreamPlatformStep.Channels] = [SectionKeys.MultistreamTwitchStep3, SectionKeys.MultistreamYouTubeStep3Multi],
+        };
+
+        var automationTabCases = new Dictionary<MultistreamAutomationTab, string>
+        {
+            [MultistreamAutomationTab.Profiles] = SectionKeys.MultistreamAutomationProfiles,
+            [MultistreamAutomationTab.Automation] = SectionKeys.MultistreamAutomationRules,
+            [MultistreamAutomationTab.Groups] = SectionKeys.MultistreamAutomationGroups,
+        };
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var step in Enum.GetValues<MultistreamPlatformStep>().Where(static s => s != MultistreamPlatformStep.None))
+            {
+                Assert.That(platformStepCases, Contains.Key(step));
+                foreach (var key in platformStepCases[step])
+                {
+                    Assert.That(SectionKeys.Full, Contains.Item(key));
+                    Assert.That(SectionKeys.PageOf(key), Is.EqualTo(SectionKeys.Multistream));
+                    Assert.That(GalleryHost.Parse(["--pages", key], "gallery-out").Unknown, Is.Empty);
+                }
+            }
+
+            foreach (var tab in Enum.GetValues<MultistreamAutomationTab>())
+            {
+                Assert.That(automationTabCases, Contains.Key(tab));
+                var key = automationTabCases[tab];
+                Assert.That(SectionKeys.Full, Contains.Item(key));
+                Assert.That(SectionKeys.PageOf(key), Is.EqualTo(SectionKeys.Multistream));
+                Assert.That(GalleryHost.Parse(["--pages", key], "gallery-out").Unknown, Is.Empty);
+            }
+
+            foreach (var extra in new[] { SectionKeys.MultistreamYouTubeError, SectionKeys.BotMessages, SectionKeys.OverviewRailChats })
+            {
+                Assert.That(SectionKeys.Full, Contains.Item(extra));
+                Assert.That(GalleryHost.Parse(["--pages", extra], "gallery-out").Unknown, Is.Empty);
+            }
+
+            Assert.That(SectionKeys.PageOf(SectionKeys.OverviewRailChats), Is.EqualTo(SectionKeys.Overview));
+            Assert.That(SectionKeys.PageOf(SectionKeys.BotMessages), Is.EqualTo(SectionKeys.Bot));
+        }
+    }
+
+    [Test]
+    public void Все_модальные_диалоги_покрыты_в_GalleryDialogs_и_Full()
+    {
+        var requiredDialogTypes = typeof(GalleryDialogs).Assembly
+            .GetTypes()
+            .Where(type => !type.IsAbstract
+                && !type.IsInterface
+                && type.Namespace == "PoproshaykaBot.Wpf.ViewModels.Dialogs"
+                && typeof(IDialogViewModel).IsAssignableFrom(type))
+            .Concat([typeof(FirstRunStartViewModel), typeof(UpdateDetailsDialogViewModel)])
+            .Distinct()
+            .ToArray();
+
+        var coveredTypes = GalleryDialogs.All.Select(static dialog => dialog.ViewModelType).ToHashSet();
+
+        using (Assert.EnterMultipleScope())
+        {
+            foreach (var dialogType in requiredDialogTypes)
+            {
+                Assert.That(coveredTypes, Contains.Item(dialogType),
+                    $"Модальный диалог {dialogType.Name} отсутствует в GalleryDialogs.All");
+            }
+
+            foreach (var item in GalleryDialogs.All)
+            {
+                if (!string.Equals(item.Key, GalleryDialogs.UpdateDetails, StringComparison.Ordinal))
+                {
+                    Assert.That(SectionKeys.Full, Contains.Item(item.Key), $"Диалог {item.Key} отсутствует в SectionKeys.Full");
+                }
+
+                var parsed = GalleryHost.Parse(["--pages", item.Key], "gallery-out");
+                Assert.That(parsed.Unknown, Is.Empty, $"Диалог {item.Key} не распознан");
+                Assert.That(parsed.Pages, Is.EqualTo(new[] { item.Key }));
+            }
         }
     }
 }
