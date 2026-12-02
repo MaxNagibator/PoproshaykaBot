@@ -50,6 +50,34 @@ public sealed class TwitchHelixClientTests
         }));
     }
 
+    [TestCase(null)]
+    [TestCase(600)]
+    public async Task BanChatUserAsync_UsesConfirmedChannelAndActorAndSendsDurationOnlyForTimeout(int? seconds)
+    {
+        var (client, handler) = Build(StubHttpMessageHandler.ReturnsStatus(HttpStatusCode.OK));
+        await client.BanChatUserAsync("42", "42", "viewer", seconds, CancellationToken.None);
+        Assert.That(handler.Requests.Single().RequestUri!.Query, Is.EqualTo("?broadcaster_id=42&moderator_id=42"));
+        using var payload = JsonDocument.Parse(handler.RequestBodies.Single()!);
+        var data = payload.RootElement.GetProperty("data");
+        Assert.That(data.GetProperty("user_id").GetString(), Is.EqualTo("viewer"));
+        Assert.That(data.TryGetProperty("duration", out var duration), Is.EqualTo(seconds.HasValue));
+        if (seconds.HasValue)
+        {
+            Assert.That(duration.GetInt32(), Is.EqualTo(seconds.Value));
+        }
+    }
+
+    [Test]
+    public async Task DeleteChatMessageAsync_SendsExactChannelActorAndMessageInDeleteRequest()
+    {
+        var (client, handler) = Build(StubHttpMessageHandler.ReturnsStatus(HttpStatusCode.NoContent));
+        await client.DeleteChatMessageAsync("42", "42", "old/message", CancellationToken.None);
+        var request = handler.Requests.Single();
+        Assert.That(request.Method, Is.EqualTo(HttpMethod.Delete));
+        Assert.That(request.RequestUri!.AbsoluteUri,
+            Is.EqualTo(HelixBaseUrl + "helix/moderation/chat?broadcaster_id=42&moderator_id=42&message_id=old%2Fmessage"));
+    }
+
     [Test]
     public async Task GetUserByLoginAsync_BuildsCorrectUrlAndDeserializesPayload()
     {

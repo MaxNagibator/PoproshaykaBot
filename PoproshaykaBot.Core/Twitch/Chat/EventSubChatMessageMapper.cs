@@ -48,7 +48,26 @@ public static class EventSubChatMessageMapper
             isSubscriber,
             isBot,
             color,
-            channelId);
+            channelId,
+            Reply: ReadReply(evt));
+    }
+
+    private static ChatReply? ReadReply(JsonElement evt)
+    {
+        if (!evt.TryGetProperty("reply", out var reply) || reply.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var parentId = GetString(reply, "parent_message_id");
+        if (string.IsNullOrWhiteSpace(parentId))
+        {
+            return null;
+        }
+
+        var threadId = GetString(reply, "thread_message_id");
+        return new(parentId, GetString(reply, "parent_user_name"), GetString(reply, "parent_message_body"),
+            string.IsNullOrWhiteSpace(threadId) ? parentId : threadId);
     }
 
     private static string NormalizeColor(string raw)

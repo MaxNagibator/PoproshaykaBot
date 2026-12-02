@@ -11,6 +11,10 @@ public sealed partial class MultiplatformChatTileViewModel
     private HashSet<PlatformUserKey>? _historyAuthors;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveSearch), nameof(HasOpenThread), nameof(FeedEmptyHeading))]
+    private ChatFeedMessageKey? _openThread;
+
+    [ObservableProperty]
     private bool _isSearchPanelOpen;
 
     [ObservableProperty]
@@ -25,11 +29,27 @@ public sealed partial class MultiplatformChatTileViewModel
 
     public bool IsAuthorHistory => _historyAuthors is not null;
 
-    public bool HasActiveSearch => IsAuthorHistory || CanClearFeedSearch;
+    public bool HasActiveSearch => IsAuthorHistory || CanClearFeedSearch || HasOpenThread;
+
+    public bool HasOpenThread => OpenThread.HasValue;
 
     public bool CanClearFeedSearch => !string.IsNullOrWhiteSpace(MessageSearch) || GetAuthorSearch().Length > 0;
 
-    public string FeedEmptyHeading => CanClearFeedSearch ? "Совпадений нет" : "Сообщений пока нет";
+    public string FeedEmptyHeading => CanClearFeedSearch || HasOpenThread ? "Совпадений нет" : "Сообщений пока нет";
+
+    [RelayCommand]
+    private void ShowThread(ChatFeedMessageItemViewModel? message)
+    {
+        if (message is { Platform: StreamingPlatform.Twitch })
+        {
+            OpenThread = message.Key with { MessageId = message.ReplyContext?.ThreadMessageId ?? message.Key.MessageId };
+        }
+    }
+
+    [RelayCommand]
+    private void CloseThread() => OpenThread = null;
+
+    partial void OnOpenThreadChanged(ChatFeedMessageKey? value) => ApplyFeedSearch();
 
     internal void OpenAuthorHistory(IEnumerable<PlatformUserKey> authors)
     {
@@ -83,6 +103,7 @@ public sealed partial class MultiplatformChatTileViewModel
         return history.Where(entry => (platform is null || entry.Platform == platform)
                 && (showHistory || !entry.IsHistorical)
                 && MatchesFixedAuthors(entry)
+                && MatchesThread(entry)
                 && MatchesSearch(entry.Message, entry.DisplayName, entry.UserId, text, author)
                 && ShouldDisplayEntry(entry))
             .TakeLast(MaxFeedItems)
@@ -106,10 +127,15 @@ public sealed partial class MultiplatformChatTileViewModel
     private bool MatchesCurrentSearch(ChatMessageData entry) =>
         (SelectedPlatformFilter?.Platform is not { } platform || entry.Platform == platform)
         && MatchesFixedAuthors(entry)
+        && MatchesThread(entry)
         && MatchesSearch(entry.Message, entry.DisplayName, entry.UserId, MessageSearch.Trim(), GetAuthorSearch());
 
     private bool MatchesFixedAuthors(ChatMessageData entry) =>
         _historyAuthors is null || _historyAuthors.Contains(new(entry.Platform, entry.UserId));
+
+    private bool MatchesThread(ChatMessageData entry) => OpenThread is not { } thread
+        || entry.Platform == thread.Platform && entry.ChannelId == thread.ChannelId
+        && (entry.MessageId == thread.MessageId || entry.Reply?.ThreadMessageId == thread.MessageId);
 
     private string GetAuthorSearch() => AuthorSearch.Trim().TrimStart('@');
 

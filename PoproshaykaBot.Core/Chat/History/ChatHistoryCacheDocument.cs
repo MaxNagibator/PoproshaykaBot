@@ -91,6 +91,9 @@ public sealed class PersistedChatMessage
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AvatarUrl { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ChatReply? Reply { get; set; }
+
     public List<EmoteInfo> Emotes { get; set; } = [];
 
     public List<PersistedBadgeEntry> Badges { get; set; } = [];

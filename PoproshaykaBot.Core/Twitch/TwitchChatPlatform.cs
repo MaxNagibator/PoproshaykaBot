@@ -65,6 +65,8 @@ public sealed class TwitchChatPlatform(
 
     public IPlatformMessenger Messenger => messenger;
 
+    public IChatAccountMessenger? AccountMessenger => messenger as IChatAccountMessenger;
+
     public IChatDecorations Decorations => decorations;
 
     public PlatformBotIdentity? BotIdentity

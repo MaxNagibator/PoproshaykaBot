@@ -57,6 +57,8 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
     private readonly IDialogService? _dialogService;
     private readonly ITwitchHelixClient? _twitchHelix;
     private readonly ILogger<MultiplatformChatTileViewModel>? _logger;
+    private readonly IReadOnlyList<IPlatformAccountDirectory> _accountDirectories;
+    private readonly ChatModerationRequests? _moderation;
     private readonly List<IDisposable> _subscriptions = [];
     private readonly List<ChatFeedItemViewModel> _allItems = [];
     private readonly ChatFeedHistoryBoundaryItemViewModel _historyBoundaryItem = new();
@@ -115,7 +117,9 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         IShellLauncher? shellLauncher = null,
         IDialogService? dialogService = null,
         [FromKeyedServices(TwitchEndpoints.HelixBotClient)] ITwitchHelixClient? twitchHelix = null,
-        ILogger<MultiplatformChatTileViewModel>? logger = null)
+        ILogger<MultiplatformChatTileViewModel>? logger = null,
+        IEnumerable<IPlatformAccountDirectory>? accountDirectories = null,
+        ChatModerationRequests? moderation = null)
         : base(TileTypeId, "Общий чат", minWidth: 280, minHeight: 220)
     {
         ArgumentNullException.ThrowIfNull(chatHistory);
@@ -137,6 +141,8 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         _dialogService = dialogService;
         _twitchHelix = twitchHelix;
         _logger = logger;
+        _accountDirectories = accountDirectories?.ToArray() ?? [];
+        _moderation = moderation;
         _obsChatSettings = obsChatStore?.Load();
         PlatformOptions = PlatformFilterOption.ForRegistry(platformRegistry);
 
@@ -155,6 +161,10 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             PackIconLucideKind.Search,
             ToggleSearchPanelCommand,
             "Поиск в истории чата"));
+        HeaderActions.Add(new ToolbarItemViewModel(
+            PackIconLucideKind.MessageSquarePlus,
+            ToggleComposerCommand,
+            "Написать в чат"));
 
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatHistoryLoaded>(OnChatHistoryLoaded));
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatMessageReceived>(OnChatMessageReceived));
@@ -167,7 +177,11 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             RefreshSourceStatuses();
             OnStreamContextChanged();
         }));
-        _subscriptions.Add(eventBus.SubscribeOnUi<StreamWentOnline>(_ => OnStreamContextChanged()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<StreamWentOnline>(_ =>
+        {
+            RefreshSourceStatuses();
+            OnStreamContextChanged();
+        }));
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatSettingsChangedEvent>(OnObsChatSettingsChanged));
         _subscriptions.Add(eventBus.SubscribeOnUi<PlatformConnectionChanged>(_ => RefreshSourceStatuses()));
         _subscriptions.Add(eventBus.SubscribeOnUi<PlatformChatStatusChanged>(_ => RefreshSourceStatuses()));
@@ -562,6 +576,11 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
 
     private void OnActiveChannelChanged(ActiveChannelChanged changed)
     {
+        if (OpenThread?.Platform == changed.Platform)
+        {
+            OpenThread = null;
+        }
+
         _allItems.RemoveAll(item => item is ChatFeedGapItemViewModel gap && gap.Platform == changed.Platform);
         LoadInitialHistory();
         RefreshSourceStatuses();
@@ -592,6 +611,11 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         if (!SourceStatuses.SequenceEqual(statuses))
         {
             SourceStatuses = statuses;
+        }
+
+        if (IsComposerOpen)
+        {
+            RefreshComposeTargets();
         }
     }
 

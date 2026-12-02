@@ -23,6 +23,11 @@ public sealed class ChatDecorationsProvider(
     public int GlobalEmotesCount => _globalEmotes?.Count ?? 0;
     public int GlobalBadgeSetsCount => _globalBadges?.Count ?? 0;
 
+    public IEnumerable<string> GetEmoteNames(string channelId) =>
+        (_channels.TryGetValue(channelId, out var channel) ? channel.Emotes.Values : [])
+        .Concat(_globalEmotes?.Values ?? [])
+        .Select(static emote => emote.Name);
+
     public async Task LoadChannelAsync(string channelId, CancellationToken cancellationToken)
     {
         if (_channels.ContainsKey(channelId))

@@ -43,6 +43,10 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
     [ObservableProperty]
     private ChatFeedArtwork? _artwork;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasReplyContext), nameof(ReplyContextText), nameof(AutomationName))]
+    private ChatReply? _replyContext;
+
     public ChatFeedMessageItemViewModel(
         ChatFeedMessageKey key,
         string channel,
@@ -131,8 +135,16 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
     public string? RoleBadgeText { get; }
 
     public override bool IsMessage => true;
+    public bool CanReplyInThread => Platform == StreamingPlatform.Twitch;
+    public bool IsYouTubeMessage => Platform == StreamingPlatform.YouTube;
 
-    public override string AutomationName => $"{PlatformDisplayName}, {TimestampText}, {DisplayName}. {MessageText}";
+    public bool HasReplyContext => ReplyContext is not null;
+
+    public string ReplyContextText => ReplyContext is { } reply ? $"Ответ на сообщение {reply.ParentName}: {reply.ParentText}" : string.Empty;
+
+    public override string AutomationName => HasReplyContext
+        ? $"{PlatformDisplayName}, {TimestampText}, {DisplayName}. {ReplyContextText}. {MessageText}"
+        : $"{PlatformDisplayName}, {TimestampText}, {DisplayName}. {MessageText}";
 
     public IReadOnlyList<Uri> Links => _links ??= WebLinks.Matches(MessageText)
         .Select(match => Uri.TryCreate(match.Value.TrimEnd('.', ',', ';', '!', ')', ']', '»'), UriKind.Absolute, out var link)

@@ -234,6 +234,32 @@ public abstract class TwitchHelixClient(IHttpClientFactory httpClientFactory, IL
         await EnsureSuccessAsync(httpRequest, response, cancellationToken);
     }
 
+    public async Task DeleteChatMessageAsync(string broadcasterId, string moderatorId, string messageId, CancellationToken cancellationToken)
+    {
+        var uri = $"{TwitchEndpoints.HelixModerationChat}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}"
+            + $"&moderator_id={Uri.EscapeDataString(moderatorId)}&message_id={Uri.EscapeDataString(messageId)}";
+        using var client = httpClientFactory.CreateClient(HttpClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Delete, uri);
+        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(request, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task BanChatUserAsync(string broadcasterId, string moderatorId, string userId, int? durationSeconds, CancellationToken cancellationToken)
+    {
+        var uri = $"{TwitchEndpoints.HelixModerationBans}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}"
+            + $"&moderator_id={Uri.EscapeDataString(moderatorId)}";
+        var data = new Dictionary<string, object>(StringComparer.Ordinal) { ["user_id"] = userId };
+        if (durationSeconds is { } duration)
+        {
+            data["duration"] = duration;
+        }
+
+        using var client = httpClientFactory.CreateClient(HttpClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = JsonContent.Create(new { data }) };
+        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(request, response, cancellationToken).ConfigureAwait(false);
+    }
+
     public Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetGlobalChatBadgesAsync(CancellationToken cancellationToken = default) =>
         GetChatBadgesAsync(TwitchEndpoints.HelixChatBadgesGlobal, cancellationToken);
 

@@ -27,6 +27,32 @@
             <MenuItem Header="Копировать сообщение"
                       Command="{Binding Data.CopyMessageCommand, Source={StaticResource ViewModelProxy}}"
                       CommandParameter="{Binding}" />
+            <MenuItem Header="Ответить"
+                      Visibility="{Binding CanReplyInThread, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.StartReplyCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Показать ветку"
+                      Visibility="{Binding CanReplyInThread, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.ShowThreadCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Открыть чат площадки"
+                      Command="{Binding Data.OpenNativeChatCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Модерация чата">
+                <MenuItem Header="Удалить сообщение на площадке"
+                          Command="{Binding Data.DeletePlatformMessageCommand, Source={StaticResource ViewModelProxy}}"
+                          CommandParameter="{Binding}" />
+                <MenuItem Header="Тайм-аут на 10 минут"
+                          Command="{Binding Data.TimeoutChatUserCommand, Source={StaticResource ViewModelProxy}}"
+                          CommandParameter="{Binding}" />
+                <MenuItem Header="Забанить в чате"
+                          Command="{Binding Data.BanChatUserCommand, Source={StaticResource ViewModelProxy}}"
+                          CommandParameter="{Binding}" />
+                <MenuItem Header="Открыть YouTube для скрытия пользователя"
+                          Visibility="{Binding IsYouTubeMessage, Converter={StaticResource BoolToVisibility}}"
+                          Command="{Binding Data.OpenNativeChatCommand, Source={StaticResource ViewModelProxy}}"
+                          CommandParameter="{Binding}" />
+            </MenuItem>
             <MenuItem Header="Открыть профиль автора"
                       IsEnabled="{Binding HasUserLink}"
                       Command="{Binding OpenUserCommand}"
@@ -69,6 +95,12 @@
                 </Border.Style>
 
                 <StackPanel>
+                    <TextBlock Text="{Binding ReplyContextText}"
+                               Foreground="{DynamicResource Fg.Secondary}"
+                               FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding ReplyContextText}"
+                               Visibility="{Binding HasReplyContext, Converter={StaticResource BoolToVisibility}}" />
                     <TextBlock TextWrapping="Wrap"
                                Foreground="{DynamicResource Fg.Primary}"
                                FontSize="{Binding Data.FeedFontSize, Source={StaticResource ViewModelProxy}}"
@@ -320,6 +352,20 @@
             </ItemsControl.ItemTemplate>
         </ItemsControl>
 
+        <DockPanel DockPanel.Dock="Top"
+                   Margin="0,0,0,6"
+                   Visibility="{Binding HasOpenThread, Converter={StaticResource BoolToVisibility}}">
+            <Button DockPanel.Dock="Right"
+                    Style="{StaticResource Button.Ghost}"
+                    MinHeight="24"
+                    Padding="6,2"
+                    Content="Закрыть ветку"
+                    Command="{Binding CloseThreadCommand}" />
+            <TextBlock Text="Ветка сообщения"
+                       Style="{StaticResource TextBlock.Subtle}"
+                       VerticalAlignment="Center" />
+        </DockPanel>
+
         <Grid DockPanel.Dock="Top"
               Margin="0,0,0,6"
               Visibility="{Binding IsSearchPanelOpen, Converter={StaticResource BoolToVisibility}}">
@@ -439,6 +485,70 @@
                         ToolTip="Сбросить настройки отображения ленты"
                         AutomationProperties.Name="Сбросить настройки отображения ленты" />
             </WrapPanel>
+        </Border>
+
+        <Border DockPanel.Dock="Bottom"
+                Margin="0,6,0,0"
+                Padding="8,6"
+                Style="{StaticResource Card.Inset}"
+                Visibility="{Binding IsComposerOpen, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel>
+                <ComboBox ItemsSource="{Binding ComposeTargets}"
+                          SelectedItem="{Binding SelectedComposeTarget, Mode=TwoWay}"
+                          DisplayMemberPath="Label"
+                          ToolTip="{Binding SelectedComposeTarget.Label}"
+                          AutomationProperties.Name="Площадка, канал и аккаунт отправки" />
+                <DockPanel Margin="0,4,0,0"
+                           Visibility="{Binding HasReplyTarget, Converter={StaticResource BoolToVisibility}}">
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource Button.Ghost}"
+                            Padding="6,2"
+                            MinHeight="24"
+                            Content="Отменить"
+                            AutomationProperties.Name="Отменить ответ на сообщение"
+                            Command="{Binding ClearReplyTargetCommand}" />
+                    <TextBlock Text="{Binding ReplyTarget.AutomationName, StringFormat=Ответ на {0}}"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource Fg.Secondary}"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+                <DockPanel Margin="0,6,0,0">
+                    <Button DockPanel.Dock="Right"
+                            Content="Отправить"
+                            Style="{StaticResource Button.Primary}"
+                            Command="{Binding SendDraftCommand}"
+                            Margin="6,0,0,0" />
+                    <TextBox Style="{StaticResource TextBox.Form}"
+                             IsEnabled="{Binding HasComposeTarget}"
+                             Text="{Binding DraftText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             AutomationProperties.Name="Текст сообщения">
+                        <TextBox.InputBindings>
+                            <KeyBinding Key="Enter" Modifiers="Control" Command="{Binding SendDraftCommand}" />
+                        </TextBox.InputBindings>
+                    </TextBox>
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding ComposeSuggestions}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Content="{Binding}"
+                                    Command="{Binding Data.ApplyComposeSuggestionCommand, Source={StaticResource ViewModelProxy}}"
+                                    CommandParameter="{Binding}"
+                                    Style="{StaticResource Button.Ghost}"
+                                    MinHeight="20"
+                                    Padding="4,2" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding DeliveryNotice}"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource Fg.Secondary}"
+                           AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
         </Border>
 
         <Grid>

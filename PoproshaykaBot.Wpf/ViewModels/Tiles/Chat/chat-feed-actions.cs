@@ -36,6 +36,32 @@ public sealed partial class MultiplatformChatTileViewModel
         link is { IsAbsoluteUri: true, UserInfo.Length: 0, Host.Length: > 0 }
         && (link.Scheme == Uri.UriSchemeHttps || link.Scheme == Uri.UriSchemeHttp);
 
+    [RelayCommand]
+    private void OpenNativeChat(ChatFeedMessageItemViewModel? message)
+    {
+        if (message is null || _platformRegistry?.Find(message.Platform) is not { } platform)
+        {
+            return;
+        }
+
+        var channel = _channelCatalog?.GetActiveChannel(platform.Id);
+        if (channel is null || !string.Equals(channel.ChannelId, message.Key.ChannelId, StringComparison.Ordinal))
+        {
+            _dialogService?.Info("Чат площадки", "Этот канал сейчас не выбран.");
+            return;
+        }
+
+        var url = platform.BuildNativeChatUrl(platform.StreamStatus.CurrentStream, platform.ConfiguredChannel, IsDarkTheme);
+        if (Uri.TryCreate(url, UriKind.Absolute, out var link))
+        {
+            OpenMessageLink(link);
+        }
+        else
+        {
+            _dialogService?.Info("Чат площадки", "Чат этого эфира пока недоступен.");
+        }
+    }
+
     private bool CanOpenRecording(ChatFeedMessageItemViewModel? message) =>
         _shellLauncher is not null && message is not null
         && (message.Platform == StreamingPlatform.YouTube || message.Platform == StreamingPlatform.Twitch && _twitchHelix is not null)

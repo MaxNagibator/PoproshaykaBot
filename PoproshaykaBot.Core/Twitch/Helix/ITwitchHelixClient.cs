@@ -41,6 +41,12 @@ public interface ITwitchHelixClient
 
     Task SendWhisperAsync(string fromUserId, string toUserId, string message, CancellationToken cancellationToken = default);
 
+    Task DeleteChatMessageAsync(string broadcasterId, string moderatorId, string messageId, CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException());
+
+    Task BanChatUserAsync(string broadcasterId, string moderatorId, string userId, int? durationSeconds, CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException());
+
     Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetGlobalChatBadgesAsync(CancellationToken cancellationToken = default);
 
     Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetChannelChatBadgesAsync(string broadcasterId, CancellationToken cancellationToken = default)

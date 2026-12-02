@@ -22,6 +22,9 @@ public sealed record ChatMessage(
     string? ChatSessionId = null,
     ChatOrigin? Origin = null,
     string? AvatarUrl = null,
-    string? MembershipBadgeImageUrl = null);
+    string? MembershipBadgeImageUrl = null,
+    ChatReply? Reply = null);
 
 public sealed record EmoteOccurrence(string EmoteId, string Name, int StartIndex, int EndIndex, string? ImageUrl = null);
+
+public sealed record ChatReply(string ParentMessageId, string ParentName, string ParentText, string ThreadMessageId);

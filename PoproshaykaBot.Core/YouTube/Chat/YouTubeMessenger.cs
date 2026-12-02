@@ -176,7 +176,7 @@ internal sealed class YouTubeMessenger(
 
     public bool CanSendAs(ChatSenderAccount account)
     {
-        return account.Role == PlatformAuthRole.Bot
+        return account.Role is PlatformAuthRole.Bot or PlatformAuthRole.Broadcaster
             && accountsStore is not null
             && accountsStore.TryLoadContext(account.Role, account.ContextId, out var settings)
             && settings is not null
@@ -202,6 +202,31 @@ internal sealed class YouTubeMessenger(
         ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
         var completion = new TaskCompletionSource<ChatAccountSendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var result = Enqueue(text, null, ChatSendCategory.None, null, account, streamId, completion);
+        return result == ChatEnqueueResult.Queued
+            ? await completion.Task.ConfigureAwait(false)
+            : new(result);
+    }
+
+    public async Task<ChatAccountSendResult> SendToAsync(
+        ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null)
+    {
+        var broadcast = activeBroadcastSource.CurrentBroadcast;
+        if (replyToMessageId is not null || string.IsNullOrWhiteSpace(streamId)
+            || broadcast is null || string.IsNullOrWhiteSpace(broadcast.LiveChatId)
+            || channel != ChannelKey.FromId(StreamingPlatform.YouTube, broadcast.ChannelId)
+            || !string.Equals(broadcast.VideoId, streamId, StringComparison.Ordinal))
+        {
+            return new(ChatEnqueueResult.NotConnected, ChatDeliveryStatus.ChatUnavailable);
+        }
+
+        if (!CanSendAs(account))
+        {
+            return new(ChatEnqueueResult.AuthorizationRequired, ChatDeliveryStatus.AuthorizationRequired);
+        }
+
+        var completion = new TaskCompletionSource<ChatAccountSendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var origin = new ChatOrigin(channel, broadcast.LiveChatId);
+        var result = Enqueue(text, null, ChatSendCategory.None, origin, account, streamId, completion);
         return result == ChatEnqueueResult.Queued
             ? await completion.Task.ConfigureAwait(false)
             : new(result);
@@ -553,11 +578,9 @@ internal sealed class YouTubeMessenger(
             {
                 using var _ = PlatformAuthRequestOptions.UseContext(
                     item.Sender?.ContextId ?? sessionContext?.Current?.BotContextId, item.Sender?.AccountId);
-                var result = await sendClient.InsertMessageAsync(
-                    item.TargetLiveChatId,
-                    chunk,
-                    item.Priority,
-                    ct).ConfigureAwait(false);
+                var result = item.Sender?.Role == PlatformAuthRole.Broadcaster
+                    ? await sendClient.InsertMessageAsAsync(item.TargetLiveChatId, chunk, item.Priority, PlatformAuthRole.Broadcaster, ct).ConfigureAwait(false)
+                    : await sendClient.InsertMessageAsync(item.TargetLiveChatId, chunk, item.Priority, ct).ConfigureAwait(false);
 
                 Interlocked.Increment(ref _sentCount);
                 Interlocked.Exchange(ref _lastSentAtUtcTicks, timeProvider.GetUtcNow().UtcTicks);

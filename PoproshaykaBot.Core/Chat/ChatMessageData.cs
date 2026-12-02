@@ -26,6 +26,7 @@ public class ChatMessageData
     public CommandResponseMark? CommandResponse { get; init; }
     public string Color { get; init; } = string.Empty;
     public string? AvatarUrl { get; init; }
+    public ChatReply? Reply { get; init; }
 
     public List<EmoteInfo> Emotes { get; init; } = [];
     public List<KeyValuePair<string, string>> Badges { get; init; } = [];

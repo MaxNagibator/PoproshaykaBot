@@ -20,6 +20,7 @@ public sealed partial class MultiplatformChatTileViewModel
     private void UpdateMessageItem(ChatFeedMessageItemViewModel item, ChatMessageData entry)
     {
         item.MessageText = entry.Message;
+        item.ReplyContext = entry.Reply;
         var assets = new List<ChatFeedBadge>();
         var displayed = new HashSet<string>(StringComparer.Ordinal);
         if (entry.IsBot)

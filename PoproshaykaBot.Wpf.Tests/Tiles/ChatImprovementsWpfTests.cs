@@ -10,6 +10,7 @@ using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Chat;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
+using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
@@ -558,6 +559,72 @@ internal sealed class ChatImprovementsWpfTests
     }
 
     [Test]
+    public async Task MultiplatformChatTile_KeepsDraftsAndRepliesBoundToTheirChannelDuringPartialDeliveryAndSwitch()
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-composer.json"));
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_tempDir, "composer-channels.json"));
+        catalog.Save(new()
+        {
+            Channels = [Channel("100", "Первый"), Channel("200", "Второй")],
+            Platforms = [new() { Platform = StreamingPlatform.Twitch, ActiveChannelId = "100" }],
+        });
+        using var history = new ChatHistoryManager(settings, bus, channelCatalogStore: catalog);
+        var messenger = new StubAccountMessenger();
+        var platform = new StubPlatform(StreamingPlatform.Twitch, "Twitch") { AccountMessenger = messenger };
+        var timestamp = DateTime.UtcNow;
+        history.AddMessage(new()
+        {
+            Platform = StreamingPlatform.Twitch, Channel = "Первый", ChannelId = "100", MessageId = "parent",
+            DisplayName = "Автор", UserId = "viewer", Timestamp = timestamp, Message = "Начало ветки",
+        });
+        history.AddMessage(new()
+        {
+            Platform = StreamingPlatform.Twitch, Channel = "Первый", ChannelId = "100", MessageId = "reply",
+            DisplayName = "Другой", UserId = "viewer-2", Timestamp = timestamp.AddSeconds(1), Message = "Ответ",
+            Reply = new("parent", "Автор", "Начало ветки", "parent"),
+        });
+        using var tile = new MultiplatformChatTileViewModel(history, bus, platformRegistry: new ChatPlatformRegistry([platform]), channelCatalog: catalog);
+        var reply = tile.Items.OfType<ChatFeedMessageItemViewModel>().Single(row => row.Key.MessageId == "reply");
+        tile.ShowThreadCommand.Execute(reply);
+        Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Select(row => row.Key.MessageId),
+            Is.EqualTo(new[] { "parent", "reply" }));
+        tile.StartReplyCommand.Execute(reply);
+        tile.DraftText = "Длинный исходный текст";
+        messenger.Delivery = Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Rejected, 1));
+        await tile.SendDraftCommand.ExecuteAsync(null);
+
+        Assert.That(tile.DraftText, Is.EqualTo("Длинный исходный текст"));
+        Assert.That(tile.DeliveryNotice, Does.Contain("Отправлено частей: 1"));
+        Assert.That(messenger.LastAddress?.ChannelId, Is.EqualTo("100"));
+        Assert.That(messenger.LastReplyTo, Is.EqualTo("reply"));
+
+        var delivery = new TaskCompletionSource<ChatAccountSendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        messenger.Delivery = delivery.Task;
+        var sending = tile.SendDraftCommand.ExecuteAsync(null);
+        await ChangeChannel("100", "200", "Второй");
+        Assert.That(tile.DraftText, Is.Empty);
+        Assert.That(tile.ReplyTarget, Is.Null);
+        tile.DraftText = "Сообщение для второго";
+        delivery.SetResult(new(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent, 1));
+        await sending;
+        Assert.That(tile.DraftText, Is.EqualTo("Сообщение для второго"));
+
+        async Task ChangeChannel(string oldId, string newId, string channelName)
+        {
+            catalog.Mutate(document => document.Platforms[0].ActiveChannelId = newId);
+            await bus.PublishAsync(new ActiveChannelChanged(StreamingPlatform.Twitch,
+                new(StreamingPlatform.Twitch, oldId), new(StreamingPlatform.Twitch, newId), channelName, ChannelSwitchMode.Manual));
+        }
+
+        static ChannelCatalogEntry Channel(string id, string name) => new()
+        {
+            Platform = StreamingPlatform.Twitch, ChannelId = id, DisplayName = name, IsConfigured = true,
+            BotAccountId = "bot-account", BotVerifiedSubjectId = "bot-account", BotContextId = "bot-context",
+        };
+    }
+
+    [Test]
     public async Task MultiplatformChatTile_TracksEachSourceAndRejectsAnOutdatedConnectAction()
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
@@ -874,6 +941,7 @@ internal sealed class ChatImprovementsWpfTests
         public ChatConnectionStatus? CaptureChatStatus(BotLifecyclePhase phase) => ChatStatus;
         public IStreamStatus StreamStatus { get; } = new MutableStreamStatus();
         public IPlatformMessenger Messenger => throw new NotSupportedException();
+        public IChatAccountMessenger? AccountMessenger { get; init; }
     }
 
     private sealed class StubYouTubePlatform(
@@ -897,6 +965,19 @@ internal sealed class ChatImprovementsWpfTests
 
     private sealed class StubAccountMessenger : IChatAccountMessenger
     {
+        public ChannelKey? LastAddress { get; private set; }
+        public string? LastReplyTo { get; private set; }
+        public Task<ChatAccountSendResult> Delivery { get; set; } =
+            Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent, 1));
+
+        public Task<ChatAccountSendResult> SendToAsync(
+            ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null)
+        {
+            LastAddress = channel;
+            LastReplyTo = replyToMessageId;
+            return Delivery;
+        }
+
         public bool CanSendAs(ChatSenderAccount account) => true;
         public Task<ChatAccountSendResult> SendAsAsync(ChatSenderAccount account, string streamId, string text) =>
             Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent, 1));

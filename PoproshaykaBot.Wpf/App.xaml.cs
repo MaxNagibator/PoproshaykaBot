@@ -676,6 +676,7 @@ public partial class App : Application
         services.AddSingleton<GameBoxArtProvider>();
         services.AddSingleton<UserAvatarProvider>();
         services.AddSingleton<ChatMessageImageProvider>();
+        services.AddSingleton<ChatModerationRequests>();
         services.AddSingleton<StreamHistoryPageViewModel>();
         services.AddSingleton<CommandsPageViewModel>();
         services.AddSingleton<BotMessagingNavigation>();

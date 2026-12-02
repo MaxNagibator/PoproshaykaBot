@@ -66,6 +66,7 @@ internal static class ChatMessageDataFactory
             CommandResponse = commandResponse,
             Color = chatMessage.Color,
             AvatarUrl = chatMessage.AvatarUrl,
+            Reply = chatMessage.Reply,
             Emotes = emotes,
             Badges = badges,
             BadgeUrls = badgeUrls,
