@@ -16,8 +16,9 @@ public sealed class ChatArtworkConverter : IMultiValueConverter
 {
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
-        return values is [string text, ChatFeedArtwork artwork, StreamingPlatform platform, double fontSize, bool dark, bool animate, bool badges]
-            ? new ChatArtworkPresentation(text, artwork, platform, fontSize, dark, animate, badges, parameter is "header")
+        return values is [string text, ChatFeedArtwork artwork, StreamingPlatform platform, double fontSize, double lineHeight,
+            bool dark, bool animate, bool badges]
+            ? new ChatArtworkPresentation(text, artwork, platform, fontSize, lineHeight, dark, animate, badges, parameter is "header")
             : parameter is not "header" && values is [string fallback, ..] ? fallback : string.Empty;
     }
 
@@ -26,7 +27,7 @@ public sealed class ChatArtworkConverter : IMultiValueConverter
 }
 
 internal sealed record ChatArtworkPresentation(
-    string Text, ChatFeedArtwork Artwork, StreamingPlatform Platform, double FontSize,
+    string Text, ChatFeedArtwork Artwork, StreamingPlatform Platform, double FontSize, double LineHeight,
     bool Dark, bool Animate, bool ShowBadges, bool HeaderOnly);
 
 public static class ChatInlineArtwork
@@ -64,10 +65,11 @@ public static class ChatInlineArtwork
 
     private static void RenderHeader(Span span, ChatArtworkPresentation state)
     {
-        var avatarHandle = GetAsset(state, state.Artwork.AvatarUrl, state.FontSize * 1.3, span, animate: false);
+        var avatarSize = Math.Min(state.FontSize * 1.3, state.LineHeight);
+        var avatarHandle = GetAsset(state, state.Artwork.AvatarUrl, avatarSize, span, animate: false);
         if (!ReferenceEquals(avatarHandle, ChatMessageImageHandle.None))
         {
-            AppendAsset(span, avatarHandle, string.Empty, state.FontSize * 1.3, badge: false, round: true);
+            AppendAsset(span, avatarHandle, string.Empty, avatarSize, badge: false, round: true);
         }
 
         if (!state.ShowBadges)
@@ -103,7 +105,7 @@ public static class ChatInlineArtwork
             }
 
             span.Inlines.Add(new Run(state.Text[offset..start]));
-            var size = state.FontSize * 1.5;
+            var size = Math.Min(state.FontSize * 1.5, state.LineHeight);
             var animate = state.Animate && SystemParameters.ClientAreaAnimation;
             var url = state.Platform == StreamingPlatform.Twitch
                 ? TwitchEmoteUrl(emote, PixelSize(size, span), state.Dark, animate)

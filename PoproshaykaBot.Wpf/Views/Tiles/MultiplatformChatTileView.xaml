@@ -6,6 +6,7 @@
              xmlns:helix="clr-namespace:PoproshaykaBot.Core.Twitch.Helix;assembly=PoproshaykaBot.Core"
              xmlns:infra="clr-namespace:PoproshaykaBot.Wpf.Infrastructure"
              xmlns:platformControls="clr-namespace:PoproshaykaBot.Wpf.Views.Controls"
+             xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
              xmlns:keepshell="https://schemas.keepshell.dev/wpf"
              xmlns:controls="clr-namespace:KeepShell.Views.Controls;assembly=KeepShell"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -131,15 +132,22 @@
                     <TextBlock TextWrapping="Wrap"
                                Foreground="{DynamicResource Fg.Primary}"
                                FontSize="{Binding Data.FeedFontSize, Source={StaticResource ViewModelProxy}}"
+                               LineStackingStrategy="BlockLineHeight"
                                LineHeight="{Binding Data.FeedLineHeight, Source={StaticResource ViewModelProxy}}">
-                        <InlineUIContainer BaselineAlignment="Center">
-                            <TextBlock Text="{Binding TimestampText, Mode=OneWay}"
-                                       Foreground="{DynamicResource Fg.Muted}"
-                                       FontFamily="{DynamicResource Font.Mono}"
-                                       FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
-                                       Margin="0,0,5,0"
-                                       Visibility="{Binding Data.ShowTimestamps, Source={StaticResource ViewModelProxy}, Converter={StaticResource BoolToVisibility}}" />
-                        </InlineUIContainer>
+                        <Run Foreground="{DynamicResource Fg.Muted}"
+                             FontFamily="{DynamicResource Font.Mono}"
+                             FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}">
+                            <Run.Style>
+                                <Style TargetType="Run">
+                                    <Setter Property="Text" Value="" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Data.ShowTimestamps, Source={StaticResource ViewModelProxy}}" Value="True">
+                                            <Setter Property="Text" Value="{Binding TimestampText, Mode=OneWay, StringFormat='{}{0}&#x2002;'}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Run.Style>
+                        </Run>
                         <InlineUIContainer BaselineAlignment="Center">
                             <platformControls:PlatformIconView Platform="{Binding Platform, Mode=OneWay}"
                                                                Width="{Binding Data.FeedPlatformIconSize, Source={StaticResource ViewModelProxy}}"
@@ -148,6 +156,16 @@
                                                                ToolTip="{Binding PlatformDisplayName, Mode=OneWay}"
                                                                Visibility="{Binding Data.ShowPlatformIcons, Source={StaticResource ViewModelProxy}, Converter={StaticResource BoolToVisibility}}" />
                         </InlineUIContainer>
+                        <InlineUIContainer BaselineAlignment="Center">
+                            <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.History}"
+                                                      Width="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
+                                                      Height="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
+                                                      Foreground="{DynamicResource Fg.Secondary}"
+                                                      Margin="0,0,4,0"
+                                                      Focusable="False"
+                                                      ToolTip="Из истории"
+                                                      Visibility="{Binding IsHistorical, Converter={StaticResource BoolToVisibility}}" />
+                        </InlineUIContainer>
                         <Span>
                             <infra:ChatInlineArtwork.Presentation>
                                 <MultiBinding Converter="{StaticResource ChatArtwork}" ConverterParameter="header" Mode="OneWay">
@@ -155,49 +173,32 @@
                                     <Binding Path="Artwork" />
                                     <Binding Path="Platform" />
                                     <Binding Path="Data.FeedFontSize" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.FeedLineHeight" Source="{StaticResource ViewModelProxy}" />
                                     <Binding Path="Data.IsDarkTheme" Source="{StaticResource ViewModelProxy}" />
                                     <Binding Path="Data.AnimateEmotes" Source="{StaticResource ViewModelProxy}" />
                                     <Binding Path="Data.ShowRoleBadges" Source="{StaticResource ViewModelProxy}" />
                                 </MultiBinding>
                             </infra:ChatInlineArtwork.Presentation>
                         </Span>
-                        <InlineUIContainer BaselineAlignment="Center">
-                            <Border Background="{DynamicResource Bg.SurfaceAlt}"
-                                    CornerRadius="{DynamicResource Radius.S}"
-                                    Padding="4,0"
-                                    Margin="0,0,4,0"
-                                    Visibility="{Binding IsHistorical, Converter={StaticResource BoolToVisibility}}">
-                                <TextBlock Text="История"
-                                           Foreground="{DynamicResource Fg.Muted}"
-                                           FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}" />
-                            </Border>
-                        </InlineUIContainer>
-                        <InlineUIContainer BaselineAlignment="Center">
-                            <Button Style="{StaticResource Button.Ghost}"
-                                    Padding="0"
-                                    MinHeight="0"
-                                    Margin="0,0,4,0"
-                                    IsTabStop="False"
-                                    Cursor="Hand"
-                                    VerticalAlignment="Center"
-                                    IsEnabled="{Binding HasUserLink, Mode=OneWay}"
-                                    Command="{Binding OpenUserCommand}">
-                                <TextBlock Text="{Binding DisplayName, Mode=OneWay}"
-                                           FontWeight="SemiBold"
-                                           FontSize="{Binding Data.FeedFontSize, Source={StaticResource ViewModelProxy}}">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Foreground" Value="{Binding AuthorBrush, Mode=OneWay}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding AuthorBrush}" Value="{x:Null}">
-                                                    <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </Button>
-                        </InlineUIContainer>
+                        <Hyperlink FontWeight="SemiBold"
+                                   Focusable="False"
+                                   Cursor="Hand"
+                                   TextDecorations="{x:Null}"
+                                   IsEnabled="{Binding HasUserLink, Mode=OneWay}"
+                                   Command="{Binding OpenUserCommand}">
+                            <Hyperlink.Style>
+                                <Style TargetType="Hyperlink">
+                                    <Setter Property="Foreground" Value="{Binding AuthorBrush, Mode=OneWay}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding AuthorBrush}" Value="{x:Null}">
+                                            <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Hyperlink.Style>
+                            <Run Text="{Binding DisplayName, Mode=OneWay}" />
+                        </Hyperlink>
+                        <Run Text="&#x2009;" />
                         <Span>
                             <infra:ChatInlineArtwork.Presentation>
                                 <MultiBinding Converter="{StaticResource ChatArtwork}" Mode="OneWay">
@@ -205,6 +206,7 @@
                                     <Binding Path="Artwork" />
                                     <Binding Path="Platform" />
                                     <Binding Path="Data.FeedFontSize" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.FeedLineHeight" Source="{StaticResource ViewModelProxy}" />
                                     <Binding Path="Data.IsDarkTheme" Source="{StaticResource ViewModelProxy}" />
                                     <Binding Path="Data.AnimateEmotes" Source="{StaticResource ViewModelProxy}" />
                                     <Binding Path="Data.ShowRoleBadges" Source="{StaticResource ViewModelProxy}" />

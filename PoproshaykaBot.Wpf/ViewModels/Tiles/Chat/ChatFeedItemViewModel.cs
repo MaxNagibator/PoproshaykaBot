@@ -153,6 +153,7 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
     public string ReplyContextText => ReplyContext is { } reply ? $"Ответ на сообщение {reply.ParentName}: {reply.ParentText}" : string.Empty;
 
     public override string AutomationName => $"{PlatformDisplayName}, {TimestampText}, {DisplayName}. "
+        + (IsHistorical ? "Из истории. " : string.Empty)
         + (HasActivity ? $"{ActivityLabel}. " : string.Empty)
         + (HasReplyContext ? $"{ReplyContextText}. " : string.Empty)
         + MessageText;
