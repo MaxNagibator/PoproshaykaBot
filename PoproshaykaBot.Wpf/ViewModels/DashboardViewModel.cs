@@ -73,6 +73,12 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
             {
                 chatDisplay.SetupPlatformRequested += OnTilePlatformRequested;
             }
+
+            if (tile is MultiplatformChatTileViewModel chatFeed)
+            {
+                chatFeed.ConnectionRequested += OnTileConnectionToggleRequested;
+                chatFeed.PlatformSetupRequested += OnTilePlatformRequested;
+            }
         }
 
         Reload();
@@ -382,6 +388,12 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
             if (tile is ChatDisplayTileViewModel chatDisplay)
             {
                 chatDisplay.SetupPlatformRequested -= OnTilePlatformRequested;
+            }
+
+            if (tile is MultiplatformChatTileViewModel chatFeed)
+            {
+                chatFeed.ConnectionRequested -= OnTileConnectionToggleRequested;
+                chatFeed.PlatformSetupRequested -= OnTilePlatformRequested;
             }
         }
 

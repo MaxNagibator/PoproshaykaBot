@@ -6,7 +6,10 @@ using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Display;
 using PoproshaykaBot.Core.Chat.History;
 using PoproshaykaBot.Core.Debugging;
+using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Chat;
+using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
@@ -357,7 +360,7 @@ internal sealed class ChatImprovementsWpfTests
         using var tile = new MultiplatformChatTileViewModel(history, bus, historySettings);
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(tile.Items.Count, Is.LessThanOrEqualTo(MultiplatformChatTileViewModel.MaxFeedItems));
+            Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Count(), Is.EqualTo(MultiplatformChatTileViewModel.MaxFeedItems));
             Assert.That(tile.Items[0], Is.TypeOf<ChatFeedStreamDividerItemViewModel>());
         }
 
@@ -402,6 +405,126 @@ internal sealed class ChatImprovementsWpfTests
 
         var remainingIds = ytTile.Items.OfType<ChatFeedMessageItemViewModel>().Select(static m => m.Key.MessageId).ToList();
         Assert.That(remainingIds, Is.EqualTo(new[] { "yt-m1" }));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task MultiplatformChatTile_AppliesMessageCapAfterPlatformFilter(bool showHistory)
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-feed.json"));
+        var historySettings = new StaticHistorySettings(new ChatSettings { ShowHistoryInApp = showHistory });
+        using var history = new ChatHistoryManager(settings, bus, historySettings);
+        var start = DateTime.UtcNow.AddMinutes(-10);
+        var twitchScope = ChatHistoryScope.ForTwitch("100", "twitch");
+        var youtubeScope = ChatHistoryScope.ForYouTube("UC1", "live-1", "youtube");
+        var youtube = CreateMessage(youtubeScope, 0, showHistory);
+        if (showHistory)
+        {
+            history.ImportHistory(youtubeScope, [youtube]);
+        }
+        else
+        {
+            history.AddMessage(youtube);
+        }
+        using var tile = new MultiplatformChatTileViewModel(history, bus, historySettings);
+        var youtubeFilter = tile.PlatformOptions.Single(option => option.Platform == StreamingPlatform.YouTube);
+        tile.SelectedPlatformFilter = youtubeFilter;
+        tile.UpdateScrollPosition(false);
+
+        for (var i = 1; i <= MultiplatformChatTileViewModel.MaxFeedItems; i++)
+        {
+            var message = CreateMessage(twitchScope, i);
+            history.AddMessage(message);
+            await bus.PublishAsync(new Core.Infrastructure.Events.Chat.ChatMessageReceived(
+                message.Platform, message.Channel, message.MessageId, message.UserId, message.UserId,
+                message.DisplayName, message.Message, message.Status, false, message));
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Select(message => message.Key.MessageId),
+                Is.EqualTo(new[] { youtube.MessageId }));
+            Assert.That(tile.Items.Any(item => item is ChatFeedHistoryBoundaryItemViewModel), Is.EqualTo(showHistory));
+            Assert.That(tile.UnreadCount, Is.Zero);
+        }
+
+        tile.SelectedPlatformFilter = tile.PlatformOptions.Single(option => option.Platform is null);
+        Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Select(message => message.Platform),
+            Is.EqualTo(Enumerable.Repeat(StreamingPlatform.Twitch, MultiplatformChatTileViewModel.MaxFeedItems)));
+
+        using var reopened = new MultiplatformChatTileViewModel(history, bus, historySettings);
+        reopened.SelectedPlatformFilter = youtubeFilter;
+        Assert.That(reopened.Items.OfType<ChatFeedMessageItemViewModel>().Select(message => message.Key.MessageId),
+            Is.EqualTo(new[] { youtube.MessageId }));
+
+        ChatMessageData CreateMessage(ChatHistoryScope scope, int index, bool historical = false) => new()
+        {
+            Platform = scope.Platform,
+            Channel = scope.ChannelName,
+            ChannelId = scope.ChannelId,
+            ChatSessionId = scope.SessionScopeId,
+            MessageId = $"m-{index}",
+            Timestamp = start.AddSeconds(index),
+            UserId = "u1",
+            DisplayName = "User",
+            Message = $"msg {index}",
+            IsHistorical = historical,
+        };
+    }
+
+    [Test]
+    public async Task MultiplatformChatTile_TracksEachSourceAndRejectsAnOutdatedConnectAction()
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-feed-status.json"));
+        using var history = new ChatHistoryManager(settings, bus);
+        var twitch = new StubPlatform(StreamingPlatform.Twitch, "Twitch")
+        {
+            ChatStatus = new(ConnectionState.Connected, "twitch", null, null),
+        };
+        var youtube = new StubPlatform(StreamingPlatform.YouTube, "YouTube")
+        {
+            ChatStatus = new(ConnectionState.Connected, "youtube", null, null),
+        };
+        using var tile = new MultiplatformChatTileViewModel(history, bus, platformRegistry: new ChatPlatformRegistry([twitch, youtube]));
+        var connections = new List<StreamingPlatform>();
+        var configurations = new List<StreamingPlatform>();
+        tile.ConnectionRequested += (_, platform) => connections.Add(platform);
+        tile.PlatformSetupRequested += (_, platform) => configurations.Add(platform);
+        Assert.That(tile.IsEmpty, Is.True);
+
+        await SetStatusAsync(ConnectionState.Disconnected);
+        var connectAction = tile.SourceStatuses.Single(status => status.Platform == StreamingPlatform.YouTube);
+        Assert.That(connectAction.Text, Is.EqualTo("YouTube · Отключён"));
+        tile.UseSourceActionCommand.Execute(connectAction);
+
+        await SetStatusAsync(ConnectionState.Reconnecting, ChatReadIssue.TransientError);
+        tile.UseSourceActionCommand.Execute(connectAction);
+        Assert.That(tile.SourceStatuses.Select(status => status.Text), Does.Contain("YouTube · Восстанавливается связь…"));
+
+        await SetStatusAsync(ConnectionState.Connecting, ChatReadIssue.WaitingForActiveBroadcast);
+        Assert.That(tile.SourceStatuses.Select(status => status.Text), Does.Contain("YouTube · Ожидание эфира"));
+
+        await SetStatusAsync(ConnectionState.Failed, ChatReadIssue.QuotaExhausted);
+        Assert.That(tile.SourceStatuses.Select(status => status.Text), Does.Contain("YouTube · Квота исчерпана"));
+
+        await SetStatusAsync(ConnectionState.Failed, ChatReadIssue.MissingBotAuth);
+        var authorizeAction = tile.SourceStatuses.Single(status => status.Platform == StreamingPlatform.YouTube);
+        Assert.That(authorizeAction.Text, Is.EqualTo("YouTube · Нужен вход"));
+        tile.UseSourceActionCommand.Execute(authorizeAction);
+
+        await SetStatusAsync(ConnectionState.Connected);
+        Assert.That(tile.SourceStatuses.Select(status => status.Text), Is.EquivalentTo(new[] { "Twitch · Подключён", "YouTube · Подключён" }));
+        Assert.That(tile.SourceStatuses.All(status => !status.HasAction), Is.True);
+        Assert.That(connections, Is.EqualTo(new[] { StreamingPlatform.YouTube }));
+        Assert.That(configurations, Is.EqualTo(new[] { StreamingPlatform.YouTube }));
+
+        async Task SetStatusAsync(ConnectionState state, ChatReadIssue issue = ChatReadIssue.None)
+        {
+            youtube.ChatStatus = new(state, "youtube", null, null, issue);
+            await bus.PublishAsync(new PlatformChatStatusChanged(StreamingPlatform.YouTube, state, issue));
+        }
     }
 
     [Test]
@@ -663,6 +786,8 @@ internal sealed class ChatImprovementsWpfTests
         public PlatformCapabilities Capabilities => PlatformCapabilities.None;
         public bool IsEnabled => true;
         public bool IsConnected => true;
+        public ChatConnectionStatus? ChatStatus { get; set; }
+        public ChatConnectionStatus? CaptureChatStatus(BotLifecyclePhase phase) => ChatStatus;
         public IStreamStatus StreamStatus { get; } = new MutableStreamStatus();
         public IPlatformMessenger Messenger => throw new NotSupportedException();
     }

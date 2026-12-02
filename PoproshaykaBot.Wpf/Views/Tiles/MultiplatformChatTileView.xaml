@@ -222,31 +222,52 @@
                       MinWidth="112"
                       ToolTip="Показать сообщения выбранной площадки в ленте"
                       AutomationProperties.Name="Фильтр сообщений по площадке" />
-            <Button DockPanel.Dock="Right"
-                    Style="{StaticResource Button.Secondary}"
-                    MinHeight="24"
-                    Padding="7,2"
-                    Margin="0,0,6,0"
-                    Command="{Binding ToggleAppearancePanelCommand}"
-                    ToolTip="Шрифт и настройки отображения ленты"
-                    AutomationProperties.Name="Шрифт и настройки отображения ленты">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Аа"
-                               FontWeight="SemiBold"
-                               FontSize="{DynamicResource Font.Size.XS}"
-                               VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding FeedFontSizeText, Mode=OneWay}"
-                               Margin="4,0,0,0"
-                               FontFamily="{DynamicResource Font.Mono}"
-                               FontSize="{DynamicResource Font.Size.XS}"
-                               Foreground="{DynamicResource Fg.Secondary}"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <TextBlock Text="Лента сообщений"
+            <TextBlock Text="Площадка"
                        Style="{StaticResource TextBlock.Subtle}"
                        VerticalAlignment="Center" />
         </DockPanel>
+
+        <ItemsControl DockPanel.Dock="Top"
+                      ItemsSource="{Binding SourceStatuses}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <WrapPanel />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Margin="0,0,12,6">
+                        <TextBlock Text="{Binding Text}"
+                                   Style="{StaticResource TextBlock.Subtle}"
+                                   TextWrapping="Wrap" />
+                        <Button Content="{Binding ActionLabel}"
+                                AutomationProperties.Name="{Binding ActionAutomationName}"
+                                AutomationProperties.HelpText="{Binding Text}"
+                                Command="{Binding Data.UseSourceActionCommand, Source={StaticResource ViewModelProxy}}"
+                                CommandParameter="{Binding}"
+                                HorizontalAlignment="Left"
+                                Margin="0,3,0,0"
+                                MinHeight="24"
+                                Padding="6,2">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource Button.Secondary}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding HasAction}" Value="True" />
+                                                <Condition Binding="{Binding Data.IsEmpty, Source={StaticResource ViewModelProxy}}" Value="True" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
 
         <Border x:Name="AppearancePanel"
                 Style="{StaticResource Card.Inset}"
@@ -349,8 +370,7 @@
             </ListBox>
 
             <controls:EmptyState Icon="MessagesSquare"
-                                 Heading="Пока пусто"
-                                 Description="Сообщения подключённых площадок появятся здесь в реальном времени."
+                                 Heading="Сообщений пока нет"
                                  DescriptionMaxWidth="280"
                                  HorizontalAlignment="Center"
                                  VerticalAlignment="Center"

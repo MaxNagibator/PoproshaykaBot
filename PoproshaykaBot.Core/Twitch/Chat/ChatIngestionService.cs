@@ -121,7 +121,7 @@ public sealed class ChatIngestionService(
         logger.LogInformation("ChatIngestionService: отписка от EventSub");
 
         await _retry.CancelAndDrainAsync(cancellationToken);
-        await MarkLeftAsync(out _, out var subscriptionIds);
+        await MarkLeftAsync(out _, out var subscriptionIds, out _);
 
         await EventSubSubscriptions.DeleteAsync(helix, ChatMessageSubscriptionType, subscriptionIds, logger, cancellationToken);
     }
@@ -134,7 +134,7 @@ public sealed class ChatIngestionService(
         }
 
         await _retry.CancelAndDrainAsync(cancellationToken).ConfigureAwait(false);
-        await MarkLeftAsync(out var generation, out var previousSubscriptionIds).ConfigureAwait(false);
+        await MarkLeftAsync(out var generation, out var previousSubscriptionIds, out _).ConfigureAwait(false);
         await EventSubSubscriptions.DeleteAsync(helix, ChatMessageSubscriptionType, previousSubscriptionIds, logger, cancellationToken).ConfigureAwait(false);
 
         if (eventSubClient.SessionId is { Length: > 0 } sessionId)
@@ -153,7 +153,7 @@ public sealed class ChatIngestionService(
     {
         logger.LogInformation("ChatIngestionService: EventSub сессия открыта ({SessionId}), регистрируем channel.chat.message", args.SessionId);
 
-        await MarkLeftAsync(out var generation, out _);
+        await MarkLeftAsync(out var generation, out _, out _);
         await SubscribeCoreAsync(generation, args.SessionId, throwOnFailure: false, ct);
     }
 
@@ -261,12 +261,21 @@ public sealed class ChatIngestionService(
         }
         finally
         {
+            bool failed;
             lock (_joinLock)
             {
-                if (generation == _generation && _origin is null && !ct.IsCancellationRequested)
+                failed = generation == _generation && _origin is null && !ct.IsCancellationRequested;
+                if (failed)
                 {
                     _joinFailed = true;
                 }
+            }
+
+            if (failed)
+            {
+                await eventBus.PublishAsync(
+                    new PlatformChatStatusChanged(StreamingPlatform.Twitch, ConnectionState.Failed, ChatReadIssue.SubscriptionFailed),
+                    ct).ConfigureAwait(false);
             }
         }
     }
@@ -317,9 +326,15 @@ public sealed class ChatIngestionService(
         return Task.CompletedTask;
     }
 
-    private Task HandleDisconnectedAsync(EventSubDisconnectedArgs args, CancellationToken ct)
+    private async Task HandleDisconnectedAsync(EventSubDisconnectedArgs args, CancellationToken ct)
     {
-        return MarkLeftAsync();
+        await MarkLeftAsync(out _, out _, out var channelId).ConfigureAwait(false);
+        if (channelId is not null)
+        {
+            await eventBus.PublishAsync(
+                new ChatReadingGapDetected(StreamingPlatform.Twitch, channelId, channelId, timeProvider.GetUtcNow(), channelId),
+                ct).ConfigureAwait(false);
+        }
     }
 
     private async Task HandleRevocationAsync(EventSubRevocationArgs args, CancellationToken ct)
@@ -342,7 +357,7 @@ public sealed class ChatIngestionService(
 
         logger.LogWarning("ChatIngestionService: Twitch отозвал подписку channel.chat.message ({Status}) – пересоздаём", args.Status);
 
-        await MarkLeftAsync(out var generation, out _);
+        await MarkLeftAsync(out var generation, out _, out _);
 
         if (eventSubClient.SessionId is not { Length: > 0 } sessionId)
         {
@@ -409,15 +424,9 @@ public sealed class ChatIngestionService(
         return eventBus.PublishAsync(new ChatIngestionStarted(StreamingPlatform.Twitch, now, broadcasterId), CancellationToken.None);
     }
 
-    private Task MarkLeftAsync()
-    {
-        return MarkLeftAsync(out _, out _);
-    }
-
-    private Task MarkLeftAsync(out long generation, out IReadOnlyList<string> subscriptionIds)
+    private Task MarkLeftAsync(out long generation, out IReadOnlyList<string> subscriptionIds, out string? leftChannelId)
     {
         long previous;
-        string? leftChannelId;
 
         lock (_joinLock)
         {

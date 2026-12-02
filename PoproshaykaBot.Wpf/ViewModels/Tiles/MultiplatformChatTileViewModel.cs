@@ -4,11 +4,15 @@ using MahApps.Metro.IconPacks;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Chat.History;
+using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Chat;
+using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Infrastructure.Events.Settings;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
+using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Server.Images;
 using PoproshaykaBot.Core.Settings.Obs;
 using PoproshaykaBot.Core.Settings.Stores;
@@ -39,6 +43,10 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
     private readonly ISettingsStore? _uiSettings;
     private readonly BroadcastHistoryStore? _broadcastHistoryStore;
     private readonly ChatMessageImageProvider? _imageProvider;
+    private readonly IBotConnectionController? _connectionController;
+    private readonly IPlatformAuthRegistry? _authRegistry;
+    private readonly ChannelCatalogStore? _channelCatalog;
+    private readonly IReadOnlyList<IPlatformEnablementSource> _enablementSources;
     private readonly List<IDisposable> _subscriptions = [];
     private readonly List<ChatFeedItemViewModel> _allItems = [];
     private readonly ChatFeedHistoryBoundaryItemViewModel _historyBoundaryItem = new();
@@ -76,6 +84,9 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
     [ObservableProperty]
     private bool _isAppearancePanelOpen;
 
+    [ObservableProperty]
+    private IReadOnlyList<ChatSourceStatus> _sourceStatuses = [];
+
     public MultiplatformChatTileViewModel(
         ChatHistoryManager chatHistory,
         IEventBus eventBus,
@@ -85,7 +96,11 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         ISettingsStore? uiSettings = null,
         BroadcastHistoryStore? broadcastHistoryStore = null,
         ObsChatStore? obsChatStore = null,
-        ChatMessageImageProvider? imageProvider = null)
+        ChatMessageImageProvider? imageProvider = null,
+        IBotConnectionController? connectionController = null,
+        IPlatformAuthRegistry? authRegistry = null,
+        ChannelCatalogStore? channelCatalog = null,
+        IEnumerable<IPlatformEnablementSource>? enablementSources = null)
         : base(TileTypeId, "Общий чат", minWidth: 280, minHeight: 220)
     {
         ArgumentNullException.ThrowIfNull(chatHistory);
@@ -98,6 +113,10 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         _uiSettings = uiSettings;
         _broadcastHistoryStore = broadcastHistoryStore;
         _imageProvider = imageProvider;
+        _connectionController = connectionController;
+        _authRegistry = authRegistry;
+        _channelCatalog = channelCatalog;
+        _enablementSources = enablementSources?.ToArray() ?? [];
         _obsChatSettings = obsChatStore?.Load();
         PlatformOptions = PlatformFilterOption.ForRegistry(platformRegistry);
 
@@ -118,9 +137,36 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatHistoryCleared>(OnChatHistoryCleared));
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatReadingGapDetected>(OnChatReadingGapDetected));
         _subscriptions.Add(eventBus.SubscribeOnUi<ActiveChannelChanged>(OnActiveChannelChanged));
-        _subscriptions.Add(eventBus.SubscribeOnUi<YouTubeActiveBroadcastChanged>(_ => OnStreamContextChanged()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<YouTubeActiveBroadcastChanged>(_ =>
+        {
+            RefreshSourceStatuses();
+            OnStreamContextChanged();
+        }));
         _subscriptions.Add(eventBus.SubscribeOnUi<StreamWentOnline>(_ => OnStreamContextChanged()));
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatSettingsChangedEvent>(OnObsChatSettingsChanged));
+        _subscriptions.Add(eventBus.SubscribeOnUi<PlatformConnectionChanged>(_ => RefreshSourceStatuses()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<PlatformChatStatusChanged>(_ => RefreshSourceStatuses()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<PlatformChatAvailabilityChanged>(_ => RefreshSourceStatuses()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<PlatformAuthorizationRefreshed>(_ => RefreshSourceStatuses()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<ChatIngestionStarted>(_ => RefreshSourceStatuses()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<ChatIngestionStopped>(_ => RefreshSourceStatuses()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<StreamMonitoringStatusChanged>(status =>
+        {
+            if (status.Platform == StreamingPlatform.Twitch && status.Role == PlatformAuthRole.Bot)
+            {
+                RefreshSourceStatuses();
+            }
+        }));
+
+        foreach (var source in _enablementSources)
+        {
+            source.Changed += OnPlatformEnablementChanged;
+        }
+
+        if (_channelCatalog is not null)
+        {
+            _channelCatalog.Changed += OnChannelCatalogChanged;
+        }
 
         if (_chatSettingsProvider is not null)
         {
@@ -128,11 +174,16 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         }
 
         LoadInitialHistory();
+        RefreshSourceStatuses();
     }
 
     public event EventHandler<PlatformUserKey>? UserRequested;
 
     public event EventHandler? ScrollToBottomRequested;
+
+    public event EventHandler<StreamingPlatform>? ConnectionRequested;
+
+    public event EventHandler<StreamingPlatform>? PlatformSetupRequested;
 
     public override PackIconLucideKind Icon => PackIconLucideKind.MessagesSquare;
 
@@ -244,6 +295,16 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
 
     public void Dispose()
     {
+        if (_channelCatalog is not null)
+        {
+            _channelCatalog.Changed -= OnChannelCatalogChanged;
+        }
+
+        foreach (var source in _enablementSources)
+        {
+            source.Changed -= OnPlatformEnablementChanged;
+        }
+
         if (_chatSettingsProvider is not null)
         {
             _chatSettingsProvider.Changed -= OnChatSettingsChanged;
@@ -260,6 +321,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
     partial void OnSelectedPlatformFilterChanged(PlatformFilterOption value)
     {
         RebuildVisibleItems();
+        RefreshSourceStatuses();
         ScrollToBottom();
     }
 
@@ -381,23 +443,21 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
 
     private void LoadInitialHistory()
     {
-        _allItems.Clear();
+        _allItems.RemoveAll(static item => item is not ChatFeedGapItemViewModel);
         RefreshKnownStreamSessions();
 
         var showHistory = _chatSettingsProvider?.GetCurrent().ShowHistoryInApp ?? false;
         var history = showHistory ? _chatHistory.GetActiveChannelHistory() : _chatHistory.GetActiveHistory();
 
-        foreach (var entry in history)
+        foreach (var entry in history.Where(entry => (!entry.IsHistorical || showHistory) && ShouldDisplayEntry(entry))
+            .GroupBy(static entry => entry.Platform)
+            .SelectMany(static entries => entries.TakeLast(MaxFeedItems))
+            .OrderBy(static entry => entry.Timestamp.ToUniversalTime()))
         {
-            if ((entry.IsHistorical && !showHistory) || !ShouldDisplayEntry(entry))
-            {
-                continue;
-            }
-
             _allItems.Add(CreateMessageItem(entry));
         }
 
-        TrimAndEnsureHistoryBoundary();
+        SortMessagesChronologically();
         RebuildVisibleItems();
         UnreadCount = 0;
     }
@@ -462,7 +522,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         }
 
         SortMessagesChronologically();
-        TrimAndEnsureHistoryBoundary();
+        TrimPlatformItems();
         RebuildVisibleItems();
 
         if (IsPinnedToBottom)
@@ -471,13 +531,93 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         }
     }
 
-    private void OnActiveChannelChanged(ActiveChannelChanged _)
+    private void OnActiveChannelChanged(ActiveChannelChanged changed)
     {
+        _allItems.RemoveAll(item => item is ChatFeedGapItemViewModel gap && gap.Platform == changed.Platform);
         LoadInitialHistory();
+        RefreshSourceStatuses();
 
         if (IsPinnedToBottom)
         {
             ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void OnChannelCatalogChanged(object? sender, EventArgs e) => OnPlatformEnablementChanged();
+
+    private void OnPlatformEnablementChanged()
+    {
+        if (_uiDispatcher is not null)
+        {
+            _uiDispatcher.Invoke(RefreshSourceStatuses);
+        }
+        else
+        {
+            RefreshSourceStatuses();
+        }
+    }
+
+    private void RefreshSourceStatuses()
+    {
+        var statuses = _platformRegistry?.All.Select(DescribeSource).ToArray() ?? [];
+        if (!SourceStatuses.SequenceEqual(statuses))
+        {
+            SourceStatuses = statuses;
+        }
+    }
+
+    private ChatSourceStatus DescribeSource(IChatPlatform platform)
+    {
+        var phase = _connectionController?.GetPhase(platform.Id) ?? BotLifecyclePhase.Idle;
+        var connection = platform.CaptureChatStatus(phase);
+        var state = connection?.State ?? ConnectionState.Disconnected;
+        var issue = connection?.Issue ?? ChatReadIssue.None;
+        var channel = _channelCatalog?.GetActiveChannel(platform.Id);
+        var needsAuthorization = state != ConnectionState.Connected && _authRegistry?.TryGet(platform.Id, out var auth) == true
+            && auth!.HasAuthorizationMaterial(PlatformAuthRole.Bot, channel?.BotContextId) is false;
+
+        var (label, action, connect) = (platform.IsEnabled, phase, issue, state) switch
+        {
+            (false, _, _, _) => ("Площадка выключена", "Настроить площадку", false),
+            (_, BotLifecyclePhase.Disconnecting, _, _) => ("Отключение…", null, false),
+            (_, _, ChatReadIssue.MissingBotAuth, _) => ("Нужен вход", "Настроить вход", false),
+            (_, _, ChatReadIssue.QuotaExhausted, _) => ("Квота исчерпана", "Открыть настройки канала", false),
+            (_, _, ChatReadIssue.ChatDisabled, _) => ("Чат выключен на эфире", "Открыть настройки канала", false),
+            (_, _, ChatReadIssue.WaitingForActiveBroadcast, _) => ("Ожидание эфира", "Открыть настройки канала", false),
+            (_, _, ChatReadIssue.TransientError, _) or (_, _, _, ConnectionState.Reconnecting) => ("Восстанавливается связь…", null, false),
+            (_, _, ChatReadIssue.SubscriptionFailed, _) => ("Не удалось начать чтение", "Проверить настройки", false),
+            (_, _, _, ConnectionState.Connected) => ("Подключён", null, false),
+            (_, _, _, ConnectionState.Connecting) => ("Подключение…", null, false),
+            _ when needsAuthorization => ("Нужен вход", "Настроить вход", false),
+            (_, BotLifecyclePhase.Failed, _, _) => ("Не удалось подключиться", "Повторить подключение", true),
+            (_, _, _, ConnectionState.Failed) => ("Не удалось подключиться", "Проверить настройки", false),
+            _ => ("Отключён", "Подключить", true),
+        };
+
+        if (SelectedPlatformFilter?.Platform is { } filter && filter != platform.Id)
+        {
+            action = null;
+        }
+
+        return new(platform.Id, platform.DisplayName, label, action, connect);
+    }
+
+    [RelayCommand]
+    private void UseSourceAction(ChatSourceStatus? status)
+    {
+        if (status?.ActionLabel is null || _platformRegistry?.Find(status.Platform) is not { } platform
+            || DescribeSource(platform) != status)
+        {
+            return;
+        }
+
+        if (status.Connect)
+        {
+            ConnectionRequested?.Invoke(this, status.Platform);
+        }
+        else
+        {
+            PlatformSetupRequested?.Invoke(this, status.Platform);
         }
     }
 
@@ -508,10 +648,10 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
 
         var item = CreateMessageItem(entry);
         InsertLiveMessage(item);
-        TrimAndEnsureHistoryBoundary();
+        TrimPlatformItems();
         RebuildVisibleItems();
 
-        if (MatchesFilter(item))
+        if (Items.Contains(item))
         {
             if (IsPinnedToBottom)
             {
@@ -556,7 +696,6 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             return;
         }
 
-        TrimAndEnsureHistoryBoundary();
         RebuildVisibleItems();
     }
 
@@ -580,7 +719,6 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             return;
         }
 
-        TrimAndEnsureHistoryBoundary();
         RebuildVisibleItems();
 
         if (Items.Count == 0)
@@ -591,11 +729,10 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
 
     private void OnChatReadingGapDetected(ChatReadingGapDetected gapEvent)
     {
-        var lastGap = _allItems.OfType<ChatFeedGapItemViewModel>().LastOrDefault();
-        if (lastGap is not null
-            && lastGap.Platform == gapEvent.Platform
-            && string.Equals(lastGap.LiveChatId, gapEvent.LiveChatId, StringComparison.Ordinal)
-            && ReferenceEquals(_allItems[^1], lastGap))
+        if (!_chatHistory.IsActiveChannel(gapEvent.Platform, gapEvent.ChannelId)
+            || _allItems.LastOrDefault(item => item.PlatformFilterKey == gapEvent.Platform) is ChatFeedGapItemViewModel lastGap
+                && string.Equals(lastGap.LiveChatId, gapEvent.LiveChatId, StringComparison.Ordinal)
+                && string.Equals(lastGap.ChannelId, gapEvent.ChannelId, StringComparison.Ordinal))
         {
             return;
         }
@@ -605,21 +742,16 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             gapEvent.Channel,
             gapEvent.LiveChatId,
             gapEvent.DetectedAtUtc,
-            PlatformVisuals.GetDisplayName(gapEvent.Platform, _platformRegistry));
+            PlatformVisuals.GetDisplayName(gapEvent.Platform, _platformRegistry),
+            gapEvent.ChannelId);
         _allItems.Add(gapItem);
-        TrimAndEnsureHistoryBoundary();
+        SortMessagesChronologically();
+        TrimPlatformItems();
         RebuildVisibleItems();
 
-        if (MatchesFilter(gapItem))
+        if (Items.Contains(gapItem) && IsPinnedToBottom)
         {
-            if (IsPinnedToBottom)
-            {
-                ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
-            }
-            else
-            {
-                UnreadCount++;
-            }
+            ScrollToBottomRequested?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -746,7 +878,6 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
 
     private void SortMessagesChronologically()
     {
-        _allItems.RemoveAll(static item => item is ChatFeedHistoryBoundaryItemViewModel);
         _allItems.Sort(static (left, right) => GetOrderTicks(left).CompareTo(GetOrderTicks(right)));
     }
 
@@ -757,30 +888,20 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         _ => long.MaxValue,
     };
 
-    private void TrimAndEnsureHistoryBoundary()
+    private void TrimPlatformItems()
     {
-        _allItems.RemoveAll(static item => item is ChatFeedHistoryBoundaryItemViewModel);
-
-        while (_allItems.Count > MaxFeedItems)
+        var counts = new Dictionary<(StreamingPlatform? Platform, bool IsMessage), int>();
+        for (var i = _allItems.Count - 1; i >= 0; i--)
         {
-            _allItems.RemoveAt(0);
-        }
-
-        var lastHistoricalIndex = -1;
-        for (var i = 0; i < _allItems.Count; i++)
-        {
-            if (_allItems[i] is ChatFeedMessageItemViewModel { IsHistorical: true })
+            var item = _allItems[i];
+            var key = (item.PlatformFilterKey, item is ChatFeedMessageItemViewModel);
+            if (counts.GetValueOrDefault(key) >= MaxFeedItems)
             {
-                lastHistoricalIndex = i;
+                _allItems.RemoveAt(i);
             }
-        }
-
-        if (lastHistoricalIndex >= 0)
-        {
-            _allItems.Insert(lastHistoricalIndex + 1, _historyBoundaryItem);
-            while (_allItems.Count > MaxFeedItems)
+            else
             {
-                _allItems.RemoveAt(0);
+                counts[key] = counts.GetValueOrDefault(key) + 1;
             }
         }
     }
@@ -788,32 +909,30 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
     private void RebuildVisibleItems()
     {
         var filter = SelectedPlatformFilter?.Platform;
-        var hasHistoricalVisible = false;
-        var filtered = new List<ChatFeedItemViewModel>(_allItems.Count);
+        var filtered = new List<ChatFeedItemViewModel>(Math.Min(MaxFeedItems, _allItems.Count));
+        var remainingMessages = MaxFeedItems;
 
-        foreach (var item in _allItems)
+        for (var i = _allItems.Count - 1; i >= 0; i--)
         {
-            if (item is ChatFeedHistoryBoundaryItemViewModel)
-            {
-                if (hasHistoricalVisible)
-                {
-                    filtered.Add(item);
-                }
-
-                continue;
-            }
-
+            var item = _allItems[i];
             if (filter is not null && item.PlatformFilterKey != filter)
             {
                 continue;
             }
 
-            if (item is ChatFeedMessageItemViewModel { IsHistorical: true })
+            if (item is ChatFeedMessageItemViewModel && --remainingMessages < 0)
             {
-                hasHistoricalVisible = true;
+                break;
             }
 
             filtered.Add(item);
+        }
+
+        filtered.Reverse();
+        var lastHistoricalIndex = filtered.FindLastIndex(static item => item is ChatFeedMessageItemViewModel { IsHistorical: true });
+        if (lastHistoricalIndex >= 0)
+        {
+            filtered.Insert(lastHistoricalIndex + 1, _historyBoundaryItem);
         }
 
         var target = BuildItemsWithStreamDividers(filtered);
@@ -869,43 +988,6 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             }
 
             target.Add(item);
-        }
-
-        while (target.Count > MaxFeedItems)
-        {
-            target.RemoveAt(0);
-        }
-
-        while (target.Count > 0 && target[0] is ChatFeedHistoryBoundaryItemViewModel)
-        {
-            target.RemoveAt(0);
-        }
-
-        while (target.Count > 0
-            && target[0] is ChatFeedStreamDividerItemViewModel
-            && (target.Count == 1 || target[1] is not ChatFeedMessageItemViewModel))
-        {
-            target.RemoveAt(0);
-        }
-
-        if (target.Count > 0 && target[0] is ChatFeedMessageItemViewModel)
-        {
-            if (target.Count >= MaxFeedItems)
-            {
-                target.RemoveAt(0);
-            }
-
-            while (target.Count > 0 && target[0] is ChatFeedHistoryBoundaryItemViewModel)
-            {
-                target.RemoveAt(0);
-            }
-
-            if (target.Count > 0
-                && target[0] is ChatFeedMessageItemViewModel headMsg
-                && partitions.TryGetValue(headMsg, out var headPartition))
-            {
-                target.Insert(0, GetOrCreateDivider($"{headPartition.Key}#head", headPartition.Label, headPartition.IsStream));
-            }
         }
 
         return target;
@@ -1070,12 +1152,6 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         }
     }
 
-    private bool MatchesFilter(ChatFeedItemViewModel item)
-    {
-        var filter = SelectedPlatformFilter?.Platform;
-        return filter is null || item.PlatformFilterKey is null || item.PlatformFilterKey == filter;
-    }
-
     private static bool ShouldClearItem(
         ChatFeedItemViewModel item,
         StreamingPlatform platform,
@@ -1091,7 +1167,9 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
                     || string.Equals(msg.Channel, channelFilter, StringComparison.OrdinalIgnoreCase)),
             ChatFeedGapItemViewModel gap => gap.Platform == platform
                 && gap.DetectedAtUtc.UtcDateTime <= cutoffUtc
-                && (channelFilter is null || string.Equals(gap.Channel, channelFilter, StringComparison.OrdinalIgnoreCase)),
+                && (channelFilter is null
+                    || string.Equals(gap.ChannelId, channelFilter, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(gap.Channel, channelFilter, StringComparison.OrdinalIgnoreCase)),
             _ => false,
         };
     }
@@ -1121,5 +1199,12 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             || (!string.IsNullOrWhiteSpace(scope.ChannelName)
                 && (string.Equals(message.Key.ChannelId, scope.ChannelName, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(message.Channel, scope.ChannelName, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    public sealed record ChatSourceStatus(StreamingPlatform Platform, string PlatformName, string StateText, string? ActionLabel, bool Connect)
+    {
+        public bool HasAction => ActionLabel is not null;
+        public string Text => $"{PlatformName} · {StateText}";
+        public string ActionAutomationName => $"{PlatformName}. {ActionLabel}";
     }
 }

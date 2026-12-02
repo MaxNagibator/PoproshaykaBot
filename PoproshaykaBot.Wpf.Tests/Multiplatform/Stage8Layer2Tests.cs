@@ -236,7 +236,7 @@ internal sealed class Stage8Layer2Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(tile.Items.Count, Is.LessThanOrEqualTo(MultiplatformChatTileViewModel.MaxFeedItems));
+                Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Count(), Is.EqualTo(MultiplatformChatTileViewModel.MaxFeedItems));
                 Assert.That(tile.HasUnread, Is.True);
                 Assert.That(tile.UnreadCount, Is.EqualTo(260));
             });

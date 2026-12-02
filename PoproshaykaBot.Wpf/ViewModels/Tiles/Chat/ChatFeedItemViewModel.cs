@@ -220,11 +220,13 @@ public sealed class ChatFeedGapItemViewModel : ChatFeedItemViewModel
         string channel,
         string liveChatId,
         DateTimeOffset detectedAtUtc,
-        string platformDisplayName)
+        string platformDisplayName,
+        string? channelId = null)
     {
         Platform = platform;
         PlatformDisplayName = platformDisplayName;
         Channel = channel;
+        ChannelId = channelId;
         LiveChatId = liveChatId;
         DetectedAtUtc = detectedAtUtc;
         TimestampText = detectedAtUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -240,9 +242,11 @@ public sealed class ChatFeedGapItemViewModel : ChatFeedItemViewModel
 
     public string LiveChatId { get; }
 
+    public string? ChannelId { get; }
+
     public DateTimeOffset DetectedAtUtc { get; }
 
     public string TimestampText { get; }
 
-    public string Text => "Пробел чтения чата – часть сообщений пропущена при переподключении";
+    public string Text => "Разрыв связи · часть сообщений могла быть пропущена";
 }

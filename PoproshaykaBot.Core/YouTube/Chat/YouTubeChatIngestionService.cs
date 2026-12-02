@@ -741,7 +741,7 @@ internal sealed class YouTubeChatIngestionService(
             if (!transitionCommitted)
             {
                 transitionCommitted = true;
-                await CommitTransportTransitionAsync(cursor, selectedTransport, target.Mode, channelLabel, loopCt)
+                await CommitTransportTransitionAsync(cursor, selectedTransport, target.Mode, channelLabel, broadcast.ChannelId, loopCt)
                     .ConfigureAwait(false);
             }
 
@@ -859,6 +859,7 @@ internal sealed class YouTubeChatIngestionService(
         YouTubeChatTransportKind nextTransport,
         YouTubeChatMode nextMode,
         string channelLabel,
+        string channelId,
         CancellationToken ct)
     {
         var transitionNow = timeProvider.GetUtcNow();
@@ -882,7 +883,7 @@ internal sealed class YouTubeChatIngestionService(
         CoreLog.YouTubeIncompatibleTransportSwitch(logger, cursor.LiveChatId, nextTransport.ToString());
 
         await eventBus.PublishAsync(
-            new ChatReadingGapDetected(StreamingPlatform.YouTube, channelLabel, cursor.LiveChatId, transitionNow),
+            new ChatReadingGapDetected(StreamingPlatform.YouTube, channelLabel, cursor.LiveChatId, transitionNow, channelId),
             ct).ConfigureAwait(false);
     }
 
@@ -1137,7 +1138,7 @@ internal sealed class YouTubeChatIngestionService(
             cursor.LiveChatId);
 
         await eventBus.PublishAsync(
-            new ChatReadingGapDetected(StreamingPlatform.YouTube, channelLabel, cursor.LiveChatId, nowUtc),
+            new ChatReadingGapDetected(StreamingPlatform.YouTube, channelLabel, cursor.LiveChatId, nowUtc, broadcast.ChannelId),
             ct).ConfigureAwait(false);
 
         return MinimumStreamReconnectFloor;
