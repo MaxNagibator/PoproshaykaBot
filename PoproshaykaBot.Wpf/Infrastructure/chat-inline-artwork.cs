@@ -104,16 +104,23 @@ public static class ChatInlineArtwork
                 continue;
             }
 
-            span.Inlines.Add(new Run(state.Text[offset..start]));
+            AppendPlainText(span, state, state.Text[offset..start]);
             var size = Math.Min(state.FontSize * 1.5, state.LineHeight);
             var animate = state.Animate && SystemParameters.ClientAreaAnimation;
             var url = state.Platform == StreamingPlatform.Twitch
                 ? TwitchEmoteUrl(emote, PixelSize(size, span), state.Dark, animate)
                 : emote.ImageUrl;
+            if (state.Platform == StreamingPlatform.YouTube && TryParseAssetUrl(url, out var suppliedUri)
+                && suppliedUri.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+            {
+                url = YouTubeUnicodeEmoji.GetImageUrl(text);
+                animate = false;
+            }
+
             var handle = GetAsset(state, url, size, span, animate);
             if (ReferenceEquals(handle, ChatMessageImageHandle.None))
             {
-                span.Inlines.Add(new Run(text));
+                AppendPlainText(span, state, text);
             }
             else
             {
@@ -123,16 +130,64 @@ public static class ChatInlineArtwork
             offset = end + 1;
         }
 
-        span.Inlines.Add(new Run(state.Text[offset..]));
+        AppendPlainText(span, state, state.Text[offset..]);
+    }
+
+    private static void AppendPlainText(Span span, ChatArtworkPresentation state, string text)
+    {
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        if (state.Platform != StreamingPlatform.YouTube || App.IsHeadless || state.Artwork.ImageProvider is null
+            || text.AsSpan().IndexOfAnyInRange('\u0080', char.MaxValue) < 0)
+        {
+            span.Inlines.Add(new Run(text));
+            return;
+        }
+
+        var plainStart = 0;
+        var size = Math.Min(state.FontSize * 1.5, state.LineHeight);
+        for (var start = 0; start < text.Length;)
+        {
+            var length = StringInfo.GetNextTextElementLength(text.AsSpan(start));
+            var element = text.AsSpan(start, length);
+            if (element[0] >= '\u0080' || element[^1] == '\u20E3')
+            {
+                var url = YouTubeUnicodeEmoji.GetImageUrl(element);
+                var handle = GetAsset(state, url, size, span, animate: false);
+                if (!ReferenceEquals(handle, ChatMessageImageHandle.None))
+                {
+                    if (start > plainStart)
+                    {
+                        span.Inlines.Add(new Run(text[plainStart..start]));
+                    }
+
+                    AppendAsset(span, handle, element.ToString(), size, badge: false, round: false);
+                    plainStart = start + length;
+                }
+            }
+
+            start += length;
+        }
+
+        if (plainStart < text.Length)
+        {
+            span.Inlines.Add(new Run(text[plainStart..]));
+        }
     }
 
     private static ChatMessageImageHandle GetAsset(ChatArtworkPresentation state, string? url, double size, Span span, bool animate)
     {
         return !App.IsHeadless && state.Artwork.ImageProvider is { } provider
-            && Uri.TryCreate(url?.StartsWith("//", StringComparison.Ordinal) == true ? "https:" + url : url, UriKind.Absolute, out var uri)
+            && TryParseAssetUrl(url, out var uri)
             ? provider.RequestPlatformAsset(uri, PixelSize(size, span), animate)
             : ChatMessageImageHandle.None;
     }
+
+    private static bool TryParseAssetUrl(string? url, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Uri? uri) =>
+        Uri.TryCreate(url?.StartsWith("//", StringComparison.Ordinal) == true ? "https:" + url : url, UriKind.Absolute, out uri);
 
     private static int PixelSize(double size, Span span) =>
         (int)Math.Ceiling(size * (span.Parent is Visual parent ? VisualTreeHelper.GetDpi(parent).DpiScaleY : 1));

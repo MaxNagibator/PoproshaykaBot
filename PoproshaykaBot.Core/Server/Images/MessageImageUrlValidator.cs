@@ -22,7 +22,9 @@ public static class MessageImageUrlValidator
 
     public static bool IsPlatformAsset(Uri uri) =>
         uri.IsAbsoluteUri && uri.AbsoluteUri.Length <= MaxUrlLength
-        && IsSafeEndpoint(uri) && PlatformAssetHosts.Contains(uri.Host);
+        && IsSafeEndpoint(uri) && (PlatformAssetHosts.Contains(uri.Host)
+            || uri.Host.Equals("fonts.gstatic.com", StringComparison.OrdinalIgnoreCase)
+            && uri.AbsolutePath.StartsWith("/s/e/notoemoji/", StringComparison.Ordinal));
 
     public static bool TryParse(string? candidate, out Uri uri)
     {

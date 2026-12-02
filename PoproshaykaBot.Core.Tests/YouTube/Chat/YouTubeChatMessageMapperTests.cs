@@ -8,6 +8,24 @@ namespace PoproshaykaBot.Core.Tests.YouTube.Chat;
 public class YouTubeChatMessageMapperTests
 {
     [Test]
+    public void StandardEmojiPreservesYouTubeArtworkAndUtf16Offsets()
+    {
+        const string emoji = "🤣";
+        const string image = "https://fonts.gstatic.com/s/e/notoemoji/latest/1f923/emoji.svg";
+        var item = new YouTubeLiveChatItem("message", YouTubeLiveChatItemKind.TextMessage, null,
+            $"  А {emoji} 🤣", string.Empty, new("UCviewer", "Зритель", false, false, false, false), "textMessageEvent",
+            Runs: [new(YouTubeChatRunKind.Text, "  А "), new(YouTubeChatRunKind.Emoji, emoji, emoji, ImageUrl: image),
+                new(YouTubeChatRunKind.Text, " 🤣")]);
+
+        var message = new YouTubeChatMessageMapper().Map(item, "Канал", "bot", "owner").Message!;
+        var emote = message.Emotes.Single();
+        Assert.That(emote.Name, Is.EqualTo(emoji));
+        Assert.That(emote.ImageUrl, Is.EqualTo(image));
+        Assert.That(emote.StartIndex, Is.EqualTo(2));
+        Assert.That(emote.EndIndex, Is.EqualTo(3));
+    }
+
+    [Test]
     public void OfficialPoll_MapsActiveItemAndKeepsOneResultAfterRepeatedDelivery()
     {
         var active = YouTubeRestLiveChatPollingClient.MapResponse("""

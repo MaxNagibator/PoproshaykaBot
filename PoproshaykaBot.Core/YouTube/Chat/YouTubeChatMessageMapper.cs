@@ -143,7 +143,7 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
 
     private static IReadOnlyList<EmoteOccurrence> BuildEmotes(IReadOnlyList<YouTubeChatRun>? runs, string normalizedText)
     {
-        if (runs is null || !runs.Any(static run => run.IsCustomEmoji && !string.IsNullOrWhiteSpace(run.ImageUrl)))
+        if (runs is null || !runs.Any(static run => run.Kind == YouTubeChatRunKind.Emoji && !string.IsNullOrWhiteSpace(run.ImageUrl)))
         {
             return [];
         }
@@ -161,7 +161,7 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
         {
             var run = runs[index];
             var text = parts[index];
-            if (run.IsCustomEmoji && run.ImageUrl is { Length: > 0 } url && text.Length > 0
+            if (run.Kind == YouTubeChatRunKind.Emoji && run.ImageUrl is { Length: > 0 } url && text.Length > 0
                 && offset >= 0 && offset + text.Length <= normalizedText.Length)
             {
                 emotes.Add(new(run.EmojiId ?? text, text, offset, offset + text.Length - 1, url));
