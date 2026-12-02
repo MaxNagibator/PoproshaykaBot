@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Tiles"
              xmlns:chat="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Tiles.Chat"
+             xmlns:helix="clr-namespace:PoproshaykaBot.Core.Twitch.Helix;assembly=PoproshaykaBot.Core"
              xmlns:infra="clr-namespace:PoproshaykaBot.Wpf.Infrastructure"
              xmlns:platformControls="clr-namespace:PoproshaykaBot.Wpf.Views.Controls"
              xmlns:keepshell="https://schemas.keepshell.dev/wpf"
@@ -37,6 +38,22 @@
                       CommandParameter="{Binding}" />
             <MenuItem Header="Открыть чат площадки"
                       Command="{Binding Data.OpenNativeChatCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Закрепить до конца эфира Twitch"
+                      Visibility="{Binding CanReplyInThread, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.PinTwitchMessageCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Снять закреп Twitch"
+                      Visibility="{Binding CanReplyInThread, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.UnpinTwitchMessageCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Закрепить в чате YouTube"
+                      Visibility="{Binding IsYouTubeMessage, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.OpenNativeChatCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Завершить опрос YouTube"
+                      Visibility="{Binding HasActiveYouTubePoll, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.EndYouTubePollCommand, Source={StaticResource ViewModelProxy}}"
                       CommandParameter="{Binding}" />
             <MenuItem Header="Модерация чата">
                 <MenuItem Header="Удалить сообщение на площадке"
@@ -313,9 +330,39 @@
                       MinWidth="112"
                       ToolTip="Показать сообщения выбранной площадки в ленте"
                       AutomationProperties.Name="Фильтр сообщений по площадке" />
-            <TextBlock Text="Площадка"
-                       Style="{StaticResource TextBlock.Subtle}"
-                       VerticalAlignment="Center" />
+            <Menu Background="Transparent" Foreground="{DynamicResource Fg.Primary}"
+                  VerticalAlignment="Center" HorizontalAlignment="Left"
+                  Visibility="{Binding IsAuthorHistory, Converter={StaticResource InverseBoolToVisibility}}">
+                <MenuItem Header="_Действия чата" AutomationProperties.Name="Действия чата" Padding="6,5">
+                    <MenuItem Header="Twitch">
+                        <MenuItem Header="Создать опрос" Command="{Binding StartTwitchPollCommand}" />
+                        <MenuItem Header="Создать опрос из профиля" Command="{Binding StartTwitchPollFromProfileCommand}" />
+                        <MenuItem Header="Режимы чата">
+                            <MenuItem Header="Показать текущие режимы" Command="{Binding ShowTwitchChatModesCommand}" />
+                            <MenuItem Header="Переключить «Только эмоты»" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.EmoteOnly}" />
+                            <MenuItem Header="Переключить «Только для фолловеров»" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.FollowersOnly}" />
+                            <MenuItem Header="Переключить «Только для подписчиков»" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.SubscribersOnly}" />
+                            <MenuItem Header="Переключить медленный режим" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.Slow}" />
+                            <MenuItem Header="Переключить уникальные сообщения" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.Unique}" />
+                        </MenuItem>
+                        <MenuItem Header="Настройки AutoMod" Command="{Binding ShowTwitchAutoModCommand}" />
+                        <MenuItem Header="Очередь AutoMod и модерация Twitch" Command="{Binding OpenTwitchChatActionsCommand}" />
+                        <MenuItem Header="Последнее предсказание" Command="{Binding ShowTwitchPredictionCommand}" />
+                        <MenuItem Header="Панель эфира Twitch" Command="{Binding OpenTwitchStreamManagerCommand}" />
+                    </MenuItem>
+                    <MenuItem Header="YouTube">
+                        <MenuItem Header="Создать опрос" Command="{Binding StartYouTubePollCommand}" />
+                        <MenuItem Header="Открыть чат для Top Chat, Live Q&amp;A, реакций и закрепа"
+                                  Command="{Binding OpenYouTubeLiveChatCommand}" />
+                        <MenuItem Header="Настроить чат в YouTube Studio" Command="{Binding OpenYouTubeStudioChatCommand}" />
+                    </MenuItem>
+                </MenuItem>
+            </Menu>
         </DockPanel>
 
         <ItemsControl DockPanel.Dock="Top"

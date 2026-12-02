@@ -11,10 +11,13 @@ using PoproshaykaBot.Core.Twitch;
 using PoproshaykaBot.Core.Twitch.Chat;
 using PoproshaykaBot.Core.Twitch.Helix;
 using PoproshaykaBot.Core.YouTube.Auth;
+using PoproshaykaBot.Core.YouTube.Chat;
+using PoproshaykaBot.Core.YouTube.Chat.Transport;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
 using PoproshaykaBot.Core.YouTube.Streaming;
 using System.Net.Http.Json;
+using System.Text.Json;
 
 namespace PoproshaykaBot.Core.Chat;
 
@@ -24,6 +27,8 @@ public enum ChatModerationRequestKind
     Delete = 1,
     Timeout = 2,
     Ban = 3,
+    Pin = 4,
+    Unpin = 5,
 }
 
 public enum ChatModerationOutcome
@@ -36,6 +41,8 @@ public enum ChatModerationOutcome
 }
 
 public sealed record ChatModerationTarget(ChannelKey Channel, string Label, string? ChatSessionId, string UserId, string MessageId);
+
+public sealed record YouTubePollTarget(ChannelKey Channel, string Label, string LiveChatId);
 
 public sealed class ChatModerationRequests(
     ChannelCatalogStore catalog,
@@ -80,7 +87,8 @@ public sealed class ChatModerationRequests(
             }
         }
 
-        if (outcome == ChatModerationOutcome.Confirmed)
+        if (outcome == ChatModerationOutcome.Confirmed
+            && kind is ChatModerationRequestKind.Delete or ChatModerationRequestKind.Timeout or ChatModerationRequestKind.Ban)
         {
             var scope = new ChatHistoryScope(target.Channel.Platform, target.Channel.ChannelId, target.ChatSessionId, target.Label);
             var action = kind == ChatModerationRequestKind.Delete
@@ -94,13 +102,28 @@ public sealed class ChatModerationRequests(
 
     private ChatSenderAccount? FindActor(ChatModerationTarget target, ChatModerationRequestKind kind)
     {
-        if (!targetProvider.Current.IsSendingAllowed
-            || kind is not (ChatModerationRequestKind.Delete or ChatModerationRequestKind.Timeout or ChatModerationRequestKind.Ban)
-            || string.IsNullOrWhiteSpace(target.UserId)
-            || (kind == ChatModerationRequestKind.Delete && string.IsNullOrWhiteSpace(target.MessageId))
-            || (kind != ChatModerationRequestKind.Delete && target.UserId == target.Channel.ChannelId)
-            || catalog.GetActiveChannel(target.Channel.Platform) is not { } channel
-            || channel.Key != target.Channel)
+        var requiresMessage = kind is ChatModerationRequestKind.Delete or ChatModerationRequestKind.Pin or ChatModerationRequestKind.Unpin;
+        if (requiresMessage ? string.IsNullOrWhiteSpace(target.MessageId) || string.IsNullOrWhiteSpace(target.UserId)
+            : kind is not (ChatModerationRequestKind.Timeout or ChatModerationRequestKind.Ban)
+                || string.IsNullOrWhiteSpace(target.UserId) || target.UserId == target.Channel.ChannelId)
+        {
+            return null;
+        }
+
+        return target.Channel.Platform switch
+        {
+            StreamingPlatform.Twitch => FindTwitchOwner(target.Channel,
+                [requiresMessage ? TwitchScopes.ModeratorManageChatMessages : TwitchScopes.ModeratorManageBannedUsers]),
+            StreamingPlatform.YouTube when kind is not (ChatModerationRequestKind.Pin or ChatModerationRequestKind.Unpin)
+                => FindOwner(target.Channel, actor => CanModerateYouTube(target.Channel, target.ChatSessionId, actor)),
+            _ => null,
+        };
+    }
+
+    private ChatSenderAccount? FindOwner(ChannelKey key, Predicate<ChatSenderAccount> isAuthorized)
+    {
+        if (!targetProvider.Current.IsSendingAllowed || catalog.GetActiveChannel(key.Platform) is not { } channel
+            || channel.Key != key)
         {
             return null;
         }
@@ -108,14 +131,13 @@ public sealed class ChatModerationRequests(
         foreach (var role in new[] { PlatformAuthRole.Broadcaster, PlatformAuthRole.Bot })
         {
             if (channel.GetAccountAssignment(role) is not { IsVerified: true } assignment
-                || assignment.Account.AccountId != target.Channel.ChannelId)
+                || assignment.Account.AccountId != key.ChannelId)
             {
                 continue;
             }
 
             var actor = new ChatSenderAccount(assignment.Account.AccountId, role, assignment.ContextId);
-            if (target.Channel.Platform == StreamingPlatform.Twitch && CanModerateTwitch(target.Channel, actor, kind)
-                || target.Channel.Platform == StreamingPlatform.YouTube && CanModerateYouTube(target, actor))
+            if (isAuthorized(actor))
             {
                 return actor;
             }
@@ -124,19 +146,16 @@ public sealed class ChatModerationRequests(
         return null;
     }
 
-    private bool CanModerateTwitch(ChannelKey channel, ChatSenderAccount actor, ChatModerationRequestKind kind)
-    {
-        var scope = kind == ChatModerationRequestKind.Delete ? TwitchScopes.ModeratorManageChatMessages : TwitchScopes.ModeratorManageBannedUsers;
-        return channels.GetBinding(StreamingPlatform.Twitch)?.Key == channel
-            && twitchAuthorization.TryGetAccount(actor.Role, out var context, out var settings)
+    private ChatSenderAccount? FindTwitchOwner(ChannelKey channel, IReadOnlyList<string> scopes) =>
+        channels.GetBinding(StreamingPlatform.Twitch)?.Key == channel ? FindOwner(channel, actor =>
+            twitchAuthorization.TryGetAccount(actor.Role, out var context, out var settings)
             && context == actor.ContextId && settings.UserId == actor.AccountId
             && TwitchScopes.HasUsableAuthorization(actor.Role, settings)
-            && TwitchScopes.IsGranted(settings, scope);
-    }
+            && (scopes.Count == 0 || scopes.Any(scope => TwitchScopes.IsGranted(settings, scope)))) : null;
 
-    private bool CanModerateYouTube(ChatModerationTarget target, ChatSenderAccount actor) =>
+    private bool CanModerateYouTube(ChannelKey channel, string? liveChatId, ChatSenderAccount actor) =>
         youtubeBroadcast.CurrentBroadcast is { LiveChatId.Length: > 0 } broadcast
-        && broadcast.ChannelId == target.Channel.ChannelId && broadcast.LiveChatId == target.ChatSessionId
+        && broadcast.ChannelId == channel.ChannelId && broadcast.LiveChatId == liveChatId
         && youtubeAccounts.TryLoadContext(actor.Role, actor.ContextId, out var settings) && settings is not null
         && settings.ChannelId == actor.AccountId && YouTubeScopes.IsGranted(settings, YouTubeScopes.ForceSsl)
         && PlatformAuthRoles.HasCredentials(settings.AccessToken, settings.RefreshToken);
@@ -144,25 +163,148 @@ public sealed class ChatModerationRequests(
     private async Task<ChatModerationOutcome> ApplyTwitchAsync(
         ChatModerationTarget target, ChatModerationRequestKind kind, ChatSenderAccount actor, CancellationToken ct)
     {
-        var client = actor.Role == PlatformAuthRole.Broadcaster ? twitchBroadcaster : twitchBot;
-        if (kind == ChatModerationRequestKind.Delete)
+        var client = GetTwitchClient(actor);
+        switch (kind)
         {
-            await client.DeleteChatMessageAsync(target.Channel.ChannelId, actor.AccountId, target.MessageId, ct).ConfigureAwait(false);
-        }
-        else
-        {
-            await client.BanChatUserAsync(target.Channel.ChannelId, actor.AccountId, target.UserId,
-                kind == ChatModerationRequestKind.Timeout ? TimeoutSeconds : null, ct).ConfigureAwait(false);
+            case ChatModerationRequestKind.Pin or ChatModerationRequestKind.Unpin:
+                await client.SetChatPinAsync(target.Channel.ChannelId, actor.AccountId, target.MessageId,
+                    kind == ChatModerationRequestKind.Pin, ct).ConfigureAwait(false);
+                break;
+            case ChatModerationRequestKind.Delete:
+                await client.DeleteChatMessageAsync(target.Channel.ChannelId, actor.AccountId, target.MessageId, ct).ConfigureAwait(false);
+                break;
+            default:
+                await client.BanChatUserAsync(target.Channel.ChannelId, actor.AccountId, target.UserId,
+                    kind == ChatModerationRequestKind.Timeout ? TimeoutSeconds : null, ct).ConfigureAwait(false);
+                break;
         }
 
         return ChatModerationOutcome.Confirmed;
     }
 
-    private async Task<ChatModerationOutcome> ApplyYouTubeAsync(
+    public Task<HelixChatSettings?> GetTwitchChatSettingsAsync(ChannelKey channel, CancellationToken ct) =>
+        ForTwitchOwnerAsync(channel, [], (client, _) => client.GetChatSettingsAsync(channel.ChannelId, ct));
+
+    public Task<HelixChatSettings?> SetTwitchChatModeAsync(ChannelKey channel, HelixChatMode mode, bool enabled, CancellationToken ct) =>
+        ForTwitchOwnerAsync(channel, [TwitchScopes.ModeratorManageChatSettings],
+            (client, actorId) => client.UpdateChatModeAsync(channel.ChannelId, actorId, mode, enabled, ct));
+
+    public Task<HelixAutoModSettings?> GetTwitchAutoModAsync(ChannelKey channel, CancellationToken ct) =>
+        ForTwitchOwnerAsync(channel, [TwitchScopes.ModeratorReadAutoModSettings, TwitchScopes.ModeratorManageAutoModSettings],
+            (client, actorId) => client.GetAutoModSettingsAsync(channel.ChannelId, actorId, ct));
+
+    public Task<HelixPredictionSummary?> GetTwitchPredictionAsync(ChannelKey channel, CancellationToken ct) =>
+        ForTwitchOwnerAsync(channel, [TwitchScopes.ChannelReadPredictions, TwitchScopes.ChannelManagePredictions],
+            (client, _) => client.GetLatestPredictionAsync(channel.ChannelId, ct));
+
+    private async Task<T?> ForTwitchOwnerAsync<T>(ChannelKey channel, IReadOnlyList<string> scopes,
+        Func<ITwitchHelixClient, string, Task<T?>> call) where T : class
+    {
+        if (FindTwitchOwner(channel, scopes) is not { } actor)
+        {
+            return null;
+        }
+
+        using var _ = PlatformAuthRequestOptions.UseContext(actor.ContextId, actor.AccountId);
+        return await call(GetTwitchClient(actor), actor.AccountId).ConfigureAwait(false);
+    }
+
+    private ITwitchHelixClient GetTwitchClient(ChatSenderAccount actor) =>
+        actor.Role == PlatformAuthRole.Broadcaster ? twitchBroadcaster : twitchBot;
+
+    public YouTubePollTarget? GetYouTubePollTarget()
+    {
+        return youtubeBroadcast.CurrentBroadcast is { LiveChatId.Length: > 0 } broadcast
+            && catalog.GetActiveChannel(StreamingPlatform.YouTube) is { } channel && channel.ChannelId == broadcast.ChannelId
+            && FindOwner(channel.Key, actor => CanModerateYouTube(channel.Key, broadcast.LiveChatId, actor)) is not null
+            ? new(channel.Key, channel.DisplayName.Length > 0 ? channel.DisplayName : channel.ChannelId, broadcast.LiveChatId)
+            : null;
+    }
+
+    public Task<ChatModerationOutcome> CreateYouTubePollAsync(YouTubePollTarget target, string question, IReadOnlyList<string> options, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(question) || options.Count is < 2 or > 4 || options.Any(string.IsNullOrWhiteSpace))
+        {
+            return Task.FromResult(ChatModerationOutcome.Unavailable);
+        }
+
+        return ApplyYouTubePollAsync(target, () => new(HttpMethod.Post, "youtube/v3/liveChat/messages?part=snippet")
+        {
+            Content = JsonContent.Create(new
+            {
+                snippet = new
+                {
+                    liveChatId = target.LiveChatId,
+                    type = "pollEvent",
+                    pollDetails = new { metadata = new { questionText = question, options = options.Select(option => new { optionText = option }) } },
+                },
+            }),
+        }, "создать опрос", closed: false, ct);
+    }
+
+    public Task<ChatModerationOutcome> CloseYouTubePollAsync(YouTubePollTarget target, string pollId, CancellationToken ct) =>
+        string.IsNullOrWhiteSpace(pollId) ? Task.FromResult(ChatModerationOutcome.Unavailable)
+            : ApplyYouTubePollAsync(target, () => new(HttpMethod.Post,
+                $"youtube/v3/liveChat/messages/transition?id={Uri.EscapeDataString(pollId)}&status=closed&part=snippet"), "завершить опрос", closed: true, ct);
+
+    private async Task<ChatModerationOutcome> ApplyYouTubePollAsync(YouTubePollTarget target, Func<HttpRequestMessage> createRequest,
+        string action, bool closed, CancellationToken ct)
+    {
+        if (target.Channel.Platform != StreamingPlatform.YouTube
+            || FindOwner(target.Channel, actor => CanModerateYouTube(target.Channel, target.LiveChatId, actor)) is not { } owner)
+        {
+            return ChatModerationOutcome.Unavailable;
+        }
+
+        using var _ = PlatformAuthRequestOptions.UseContext(owner.ContextId, owner.AccountId);
+        return await SendYouTubeChatRequestAsync(owner, YouTubeQuotaCosts.ChatPollWriteUnits, createRequest, action, ct,
+            response => PublishYouTubePollResponseAsync(target, response, closed)).ConfigureAwait(false);
+    }
+
+    private async Task PublishYouTubePollResponseAsync(YouTubePollTarget target, HttpResponseMessage response, bool closed)
+    {
+        YouTubeLiveChatItem? item;
+        try
+        {
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            item = YouTubeRestLiveChatPollingClient.MapPollResponse(body);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        {
+            logger.LogWarning(ex, "YouTube подтвердил действие, сведения об опросе не получены");
+            return;
+        }
+
+        if (item?.Poll is not { } poll || GetYouTubePollTarget() is not { } current
+            || current.Channel != target.Channel || current.LiveChatId != target.LiveChatId)
+        {
+            return;
+        }
+
+        var mapper = new YouTubeChatMessageMapper();
+        var mapped = mapper.Map(item with { Poll = poll with { IsClosed = closed } },
+            target.Label, null, target.Channel.ChannelId, target.LiveChatId);
+        if (mapped.Message is { } message)
+        {
+            var timestamp = closed ? time.GetUtcNow() : item.PublishedAtUtc ?? time.GetUtcNow();
+            await events.PublishAsync(new RawChatMessageReceived(message, timestamp), CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    private Task<ChatModerationOutcome> ApplyYouTubeAsync(
         ChatModerationTarget target, ChatModerationRequestKind kind, ChatSenderAccount actor, CancellationToken ct)
     {
         var delete = kind == ChatModerationRequestKind.Delete;
         var cost = delete ? YouTubeQuotaCosts.ChatDeleteUnits : YouTubeQuotaCosts.ChatBanUnits;
+        return SendYouTubeChatRequestAsync(actor, cost, () => delete
+            ? new(HttpMethod.Delete, $"youtube/v3/liveChat/messages?id={Uri.EscapeDataString(target.MessageId)}")
+            : CreateYouTubeBan(target, kind), kind.ToString(), ct);
+    }
+
+    private async Task<ChatModerationOutcome> SendYouTubeChatRequestAsync(ChatSenderAccount actor, int cost,
+        Func<HttpRequestMessage> createRequest, string action, CancellationToken ct,
+        Func<HttpResponseMessage, Task>? onSuccess = null)
+    {
         if (!quota.TryReserve(actor.Role, YouTubeQuotaPriority.CommandReply, cost, out var lease, YouTubeQuotaCategory.ChatSend))
         {
             return ChatModerationOutcome.QuotaExhausted;
@@ -171,26 +313,29 @@ public sealed class ChatModerationRequests(
         using (lease)
         using (var client = clients.CreateClient(actor.Role == PlatformAuthRole.Broadcaster
                    ? YouTubeEndpoints.BroadcasterApiHttpClient : YouTubeEndpoints.BotApiHttpClient))
-        using (var request = delete
-            ? new HttpRequestMessage(HttpMethod.Delete, $"youtube/v3/liveChat/messages?id={Uri.EscapeDataString(target.MessageId)}")
-            : CreateYouTubeBan(target, kind))
+        using (var request = createRequest())
         {
             try
             {
                 using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode)
                 {
+                    if (onSuccess is not null)
+                    {
+                        await onSuccess(response).ConfigureAwait(false);
+                    }
+
                     return ChatModerationOutcome.Confirmed;
                 }
 
                 var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                if (YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, "модерация чата").Kind == YouTubeApiErrorKind.QuotaExceeded)
+                if (YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, action).Kind == YouTubeApiErrorKind.QuotaExceeded)
                 {
                     quota.MarkExhaustedFromServer(actor.Role);
                     return ChatModerationOutcome.QuotaExhausted;
                 }
 
-                logger.LogWarning("Операция модерации YouTube {Action} отклонена, HTTP {Status}", kind, (int)response.StatusCode);
+                logger.LogWarning("Операция чата YouTube {Action} отклонена, HTTP {Status}", action, (int)response.StatusCode);
                 return ChatModerationOutcome.Denied;
             }
             finally

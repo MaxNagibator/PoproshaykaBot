@@ -69,6 +69,7 @@ internal static class ChatMessageDataFactory
             AvatarUrl = chatMessage.AvatarUrl,
             Reply = chatMessage.Reply,
             ActivityLabel = chatMessage.ActivityLabel,
+            ActivePollId = chatMessage.ActivePollId,
             Emotes = emotes,
             Badges = badges,
             BadgeUrls = badgeUrls,

@@ -44,6 +44,21 @@ public interface ITwitchHelixClient
     Task DeleteChatMessageAsync(string broadcasterId, string moderatorId, string messageId, CancellationToken cancellationToken) =>
         Task.FromException(new NotSupportedException());
 
+    Task SetChatPinAsync(string broadcasterId, string moderatorId, string messageId, bool pin, CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException());
+
+    Task<HelixChatSettings?> GetChatSettingsAsync(string broadcasterId, CancellationToken cancellationToken) =>
+        Task.FromResult<HelixChatSettings?>(null);
+
+    Task<HelixChatSettings?> UpdateChatModeAsync(string broadcasterId, string moderatorId, HelixChatMode mode, bool enabled,
+        CancellationToken cancellationToken) => Task.FromResult<HelixChatSettings?>(null);
+
+    Task<HelixAutoModSettings?> GetAutoModSettingsAsync(string broadcasterId, string moderatorId,
+        CancellationToken cancellationToken) => Task.FromResult<HelixAutoModSettings?>(null);
+
+    Task<HelixPredictionSummary?> GetLatestPredictionAsync(string broadcasterId, CancellationToken cancellationToken) =>
+        Task.FromResult<HelixPredictionSummary?>(null);
+
     Task BanChatUserAsync(string broadcasterId, string moderatorId, string userId, int? durationSeconds, CancellationToken cancellationToken) =>
         Task.FromException(new NotSupportedException());
 

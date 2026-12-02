@@ -20,6 +20,18 @@ public sealed partial class MultiplatformChatTileViewModel
     private Task BanChatUserAsync(ChatFeedMessageItemViewModel? message, CancellationToken cancellationToken) =>
         ModerateAsync(message, ChatModerationRequestKind.Ban, cancellationToken);
 
+    [RelayCommand(CanExecute = nameof(CanPinTwitchMessage))]
+    private Task PinTwitchMessageAsync(ChatFeedMessageItemViewModel? message, CancellationToken cancellationToken) =>
+        ModerateAsync(message, ChatModerationRequestKind.Pin, cancellationToken);
+
+    [RelayCommand(CanExecute = nameof(CanUnpinTwitchMessage))]
+    private Task UnpinTwitchMessageAsync(ChatFeedMessageItemViewModel? message, CancellationToken cancellationToken) =>
+        ModerateAsync(message, ChatModerationRequestKind.Unpin, cancellationToken);
+
+    private bool CanPinTwitchMessage(ChatFeedMessageItemViewModel? message) => CanModerate(message, ChatModerationRequestKind.Pin);
+
+    private bool CanUnpinTwitchMessage(ChatFeedMessageItemViewModel? message) => CanModerate(message, ChatModerationRequestKind.Unpin);
+
     private bool CanDeletePlatformMessage(ChatFeedMessageItemViewModel? message) => CanModerate(message, ChatModerationRequestKind.Delete);
 
     private bool CanTimeoutChatUser(ChatFeedMessageItemViewModel? message) => CanModerate(message, ChatModerationRequestKind.Timeout);
@@ -28,7 +40,7 @@ public sealed partial class MultiplatformChatTileViewModel
 
     private bool CanModerate(ChatFeedMessageItemViewModel? message, ChatModerationRequestKind kind) =>
         message is not null
-        && (kind != ChatModerationRequestKind.Delete || message.MessageType != ChatMessageType.ChannelActivity)
+        && (kind is ChatModerationRequestKind.Timeout or ChatModerationRequestKind.Ban || message.MessageType != ChatMessageType.ChannelActivity)
         && _moderation?.CanApply(ModerationTarget(message), kind) == true;
 
     private static ChatModerationTarget ModerationTarget(ChatFeedMessageItemViewModel message) =>
@@ -52,10 +64,17 @@ public sealed partial class MultiplatformChatTileViewModel
         {
             ChatModerationRequestKind.Delete => "Удалить сообщение",
             ChatModerationRequestKind.Timeout => "Выдать тайм-аут на 10 минут",
+            ChatModerationRequestKind.Pin => "Закрепить сообщение до конца эфира",
+            ChatModerationRequestKind.Unpin => "Снять закреп сообщения",
             _ => "Забанить пользователя в чате",
         };
-        if (!_dialogService.ConfirmWarning("Модерация чата",
-                $"{operation} для «{message.DisplayName}» в чате {message.PlatformDisplayName} канала «{message.Channel}»?"))
+        var question = $"{operation} для «{message.DisplayName}» в чате {message.PlatformDisplayName} канала «{message.Channel}»?";
+        if (kind == ChatModerationRequestKind.Pin)
+        {
+            question += " Текущий закреп будет заменён.";
+        }
+
+        if (!_dialogService.ConfirmWarning("Модерация чата", question))
         {
             return;
         }
@@ -63,14 +82,7 @@ public sealed partial class MultiplatformChatTileViewModel
         try
         {
             var result = await _moderation.ApplyAsync(target, kind, cancellationToken);
-            var notice = result switch
-            {
-                ChatModerationOutcome.Confirmed => "Площадка подтвердила действие.",
-                ChatModerationOutcome.QuotaExhausted => "Квота площадки исчерпана.",
-                ChatModerationOutcome.Unavailable => "Канал или права аккаунта изменились. Проверьте настройки.",
-                _ => "Площадка отклонила действие.",
-            };
-            _dialogService.Info("Модерация чата", notice);
+            _dialogService.Info("Модерация чата", DescribeChatAction(result));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -78,4 +90,12 @@ public sealed partial class MultiplatformChatTileViewModel
             _dialogService.Warning("Модерация чата", "Подтверждение площадки не получено.");
         }
     }
+
+    private static string DescribeChatAction(ChatModerationOutcome result) => result switch
+    {
+        ChatModerationOutcome.Confirmed => "Площадка подтвердила действие.",
+        ChatModerationOutcome.QuotaExhausted => "Квота площадки исчерпана.",
+        ChatModerationOutcome.Unavailable => "Канал или права аккаунта изменились. Проверьте настройки.",
+        _ => "Площадка отклонила действие.",
+    };
 }

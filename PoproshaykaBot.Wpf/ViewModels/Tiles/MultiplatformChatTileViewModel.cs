@@ -119,7 +119,8 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         [FromKeyedServices(TwitchEndpoints.HelixBotClient)] ITwitchHelixClient? twitchHelix = null,
         ILogger<MultiplatformChatTileViewModel>? logger = null,
         IEnumerable<IPlatformAccountDirectory>? accountDirectories = null,
-        ChatModerationRequests? moderation = null)
+        ChatModerationRequests? moderation = null,
+        PollsTileViewModel? pollsTile = null)
         : base(TileTypeId, "Общий чат", minWidth: 280, minHeight: 220)
     {
         ArgumentNullException.ThrowIfNull(chatHistory);
@@ -143,6 +144,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         _logger = logger;
         _accountDirectories = accountDirectories?.ToArray() ?? [];
         _moderation = moderation;
+        _pollsTile = pollsTile;
         _obsChatSettings = obsChatStore?.Load();
         PlatformOptions = PlatformFilterOption.ForRegistry(platformRegistry);
 

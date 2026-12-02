@@ -468,4 +468,7 @@ internal static partial class AppLog
 
     [LoggerMessage(EventId = 1815, Level = LogLevel.Warning, Message = "Не удалось выполнить операцию модерации из общей ленты")]
     public static partial void ChatTileModerationFailed(this ILogger logger, Exception? exception);
+
+    [LoggerMessage(EventId = 1816, Level = LogLevel.Warning, Message = "Не удалось выполнить действие на площадке из общей ленты")]
+    public static partial void ChatTilePlatformActionFailed(this ILogger logger, Exception? exception);
 }

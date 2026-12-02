@@ -1,6 +1,7 @@
 ﻿using KeepShell.Services;
 using KeepShell.Services.Modal;
 using KeepShell.Services.Platform;
+using KeepShell.Testing;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Display;
@@ -33,6 +34,9 @@ namespace PoproshaykaBot.Wpf.Tests.Tiles;
 internal sealed class ChatImprovementsWpfTests
 {
     private string _tempDir = null!;
+
+    [OneTimeSetUp]
+    public void RegisterPackUris() => PackScheme.Ensure();
 
     [SetUp]
     public void SetUp()
@@ -558,8 +562,9 @@ internal sealed class ChatImprovementsWpfTests
         Assert.That(launcher.Opened, Is.EqualTo(new[] { "https://example.test/one", "https://www.youtube.com/watch?v=abc123&t=42s" }));
     }
 
-    [Test]
-    public async Task MultiplatformChatTile_KeepsDraftsAndRepliesBoundToTheirChannelDuringPartialDeliveryAndSwitch()
+    [TestCase(0, "площадка отклонила сообщение")]
+    [TestCase(1, "Отправлено частей: 1")]
+    public async Task MultiplatformChatTile_KeepsDraftsAndRepliesBoundToTheirChannelAfterDeliveryFails(int sentParts, string notice)
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-composer.json"));
@@ -591,11 +596,11 @@ internal sealed class ChatImprovementsWpfTests
             Is.EqualTo(new[] { "parent", "reply" }));
         tile.StartReplyCommand.Execute(reply);
         tile.DraftText = "Длинный исходный текст";
-        messenger.Delivery = Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Rejected, 1));
+        messenger.Delivery = Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Rejected, sentParts));
         await tile.SendDraftCommand.ExecuteAsync(null);
 
         Assert.That(tile.DraftText, Is.EqualTo("Длинный исходный текст"));
-        Assert.That(tile.DeliveryNotice, Does.Contain("Отправлено частей: 1"));
+        Assert.That(tile.DeliveryNotice, Does.Contain(notice));
         Assert.That(messenger.LastAddress?.ChannelId, Is.EqualTo("100"));
         Assert.That(messenger.LastReplyTo, Is.EqualTo("reply"));
 

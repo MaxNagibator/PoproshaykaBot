@@ -94,6 +94,7 @@ public sealed class PersistedChatMessage
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ChatReply? Reply { get; set; }
     public string? ActivityLabel { get; set; }
+    public string? ActivePollId { get; set; }
 
     public List<EmoteInfo> Emotes { get; set; } = [];
 

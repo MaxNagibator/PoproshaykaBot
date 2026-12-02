@@ -8,6 +8,37 @@ namespace PoproshaykaBot.Core.Tests.YouTube.Chat;
 public class YouTubeChatMessageMapperTests
 {
     [Test]
+    public void OfficialPoll_MapsActiveItemAndKeepsOneResultAfterRepeatedDelivery()
+    {
+        var active = YouTubeRestLiveChatPollingClient.MapResponse("""
+            { "activePollItem": { "id":"poll", "snippet": { "type":"pollEvent",
+              "pollDetails": { "metadata": { "questionText":"Куда дальше?", "status":"active",
+                "options":[{"optionText":"Налево"},{"optionText":"Направо"}] } } } } }
+            """);
+        var closed = YouTubeRestLiveChatPollingClient.MapResponse("""
+            { "items":[ { "id":"poll", "snippet": { "type":"pollEvent",
+              "pollDetails": { "metadata": { "questionText":"Куда дальше?", "status":"closed",
+                "options":[{"optionText":"Налево","tally":"12"},{"optionText":"Направо","tally":"7"}] } } } } ] }
+            """);
+        var cursor = new YouTubeChatSessionCursor("chat", DateTimeOffset.UtcNow);
+        var mapper = new YouTubeChatMessageMapper();
+        var before = mapper.Map(cursor.ProcessBatch(active).HistoricalItems.Single(), "Канал", "bot", "owner", "chat").Message!;
+        var after = mapper.Map(cursor.ProcessBatch(closed).HistoricalItems.Single(), "Канал", "bot", "owner", "chat").Message!;
+        var repeated = cursor.ProcessBatch(closed);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(before.ActivePollId, Is.EqualTo("poll"));
+            Assert.That(before.Message, Does.Contain("Налево / Направо"));
+            Assert.That(after.ActivePollId, Is.Null);
+            Assert.That(after.ActivityLabel, Is.EqualTo("Опрос завершён"));
+            Assert.That(after.Message, Does.Contain("Налево (12) / Направо (7)"));
+            Assert.That(repeated.HistoricalItems, Is.Empty);
+            Assert.That(repeated.LiveItems, Is.Empty);
+        }
+    }
+
+    [Test]
     public void Maps_TextMessage_Normalizes_Whitespace_Roles_Badges_And_Preserves_Emoji()
     {
         var mapper = new YouTubeChatMessageMapper();

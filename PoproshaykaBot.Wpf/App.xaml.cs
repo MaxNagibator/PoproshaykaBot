@@ -655,7 +655,8 @@ public partial class App : Application
         services.AddSingleton<DashboardTileViewModel, StreamPreviewTileViewModel>();
         services.AddSingleton<DashboardTileViewModel, BroadcastStatusTileViewModel>();
         services.AddSingleton<DashboardTileViewModel, BroadcastProfilesTileViewModel>();
-        services.AddSingleton<DashboardTileViewModel, PollsTileViewModel>();
+        services.AddSingleton<PollsTileViewModel>();
+        services.AddSingleton<DashboardTileViewModel>(static provider => provider.GetRequiredService<PollsTileViewModel>());
         services.AddSingleton<DashboardTileViewModel, ObsInfoTileViewModel>();
         services.AddSingleton<DashboardTileViewModel, ChatDisplayTileViewModel>();
         services.AddSingleton<DashboardTileViewModel, ChatOverlayPreviewTileViewModel>();

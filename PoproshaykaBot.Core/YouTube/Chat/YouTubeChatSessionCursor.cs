@@ -69,8 +69,8 @@ internal sealed class YouTubeChatSessionCursor(
             }
 
             if (string.IsNullOrWhiteSpace(item.Id)
-                || SeenIdsFor(item).Contains(item.Id)
-                || !batchSeen.Add((item.Id, item.Moderation is not null)))
+                || SeenIdsFor(item).Contains(item.FeedId)
+                || !batchSeen.Add((item.FeedId, item.Moderation is not null)))
             {
                 continue;
             }
@@ -97,7 +97,7 @@ internal sealed class YouTubeChatSessionCursor(
 
     public void MarkSeen(YouTubeLiveChatItem item)
     {
-        SeenIdsFor(item).TryAdd(item.Id);
+        SeenIdsFor(item).TryAdd(item.FeedId);
     }
 
     private BoundedSeenMessageIdSet SeenIdsFor(YouTubeLiveChatItem item) =>

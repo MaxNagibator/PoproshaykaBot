@@ -46,6 +46,7 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
 
         var rawText = item.Kind switch
         {
+            YouTubeLiveChatItemKind.Poll when item.Poll is { } poll => FormatPoll(poll),
             YouTubeLiveChatItemKind.SuperSticker => FirstText(item.Monetary?.StickerAltText, item.DisplayMessage),
             YouTubeLiveChatItemKind.Gift => FirstText(item.MessageText, item.Monetary?.StickerAltText, item.DisplayMessage),
             YouTubeLiveChatItemKind.NewSponsor or YouTubeLiveChatItemKind.MembershipGifting or YouTubeLiveChatItemKind.GiftMembershipReceived =>
@@ -82,7 +83,7 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
         var message = new ChatMessage(
             StreamingPlatform.YouTube,
             channel,
-            item.Id,
+            item.FeedId,
             item.Author.ChannelId,
             username,
             displayName,
@@ -99,7 +100,8 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
             AvatarUrl: item.Author.AvatarUrl,
             MembershipBadgeImageUrl: item.Author.MembershipBadgeImageUrl,
             ActivityLabel: activityLabel,
-            IsStandaloneActivity: activityLabel is not null);
+            IsStandaloneActivity: activityLabel is not null,
+            ActivePollId: item.Poll is { IsClosed: false } ? item.Id : null);
 
         return new(YouTubeChatMapKind.ChatMessage, message);
     }
@@ -184,6 +186,8 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
             YouTubeLiveChatItemKind.MembershipGifting => "Подарочные подписки",
             YouTubeLiveChatItemKind.GiftMembershipReceived => "Получена подписка в подарок",
             YouTubeLiveChatItemKind.Gift => "Подарок",
+            YouTubeLiveChatItemKind.Poll when item.Poll is { IsClosed: true } => "Опрос завершён",
+            YouTubeLiveChatItemKind.Poll when item.Poll is not null => "Опрос YouTube",
             _ => null,
         };
 
@@ -203,6 +207,13 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
     private static string? FirstText(string? first, string? second, string? third = null) =>
         !string.IsNullOrWhiteSpace(first) ? first.Trim() :
         !string.IsNullOrWhiteSpace(second) ? second.Trim() : third?.Trim();
+
+    private static string FormatPoll(YouTubeLiveChatPoll poll)
+    {
+        var options = poll.Options.Where(option => !string.IsNullOrWhiteSpace(option.Text))
+            .Select(option => poll.IsClosed == true && option.Tally is { } votes ? $"{option.Text} ({votes})" : option.Text);
+        return $"{poll.Question} · {string.Join(" / ", options)}";
+    }
 
     private static string NormalizeUsername(string displayName)
     {

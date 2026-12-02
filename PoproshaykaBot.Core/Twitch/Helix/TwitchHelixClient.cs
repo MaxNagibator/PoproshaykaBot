@@ -260,6 +260,52 @@ public abstract class TwitchHelixClient(IHttpClientFactory httpClientFactory, IL
         await EnsureSuccessAsync(request, response, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task SetChatPinAsync(string broadcasterId, string moderatorId, string messageId, bool pin, CancellationToken cancellationToken)
+    {
+        var uri = $"{ForModerator(TwitchEndpoints.HelixChatPins, broadcasterId, moderatorId)}&message_id={Uri.EscapeDataString(messageId)}";
+        using var client = httpClientFactory.CreateClient(HttpClientName);
+        using var request = new HttpRequestMessage(pin ? HttpMethod.Put : HttpMethod.Delete, uri);
+        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(request, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<HelixChatSettings?> GetChatSettingsAsync(string broadcasterId, CancellationToken cancellationToken) =>
+        GetSingleAsync<HelixChatSettings>($"{TwitchEndpoints.HelixChatSettings}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}", cancellationToken);
+
+    public async Task<HelixChatSettings?> UpdateChatModeAsync(string broadcasterId, string moderatorId, HelixChatMode mode, bool enabled,
+        CancellationToken cancellationToken)
+    {
+        var field = mode switch
+        {
+            HelixChatMode.EmoteOnly => "emote_mode",
+            HelixChatMode.FollowersOnly => "follower_mode",
+            HelixChatMode.SubscribersOnly => "subscriber_mode",
+            HelixChatMode.Slow => "slow_mode",
+            HelixChatMode.Unique => "unique_chat_mode",
+            _ => throw new ArgumentOutOfRangeException(nameof(mode)),
+        };
+        using var client = httpClientFactory.CreateClient(HttpClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Patch, ForModerator(TwitchEndpoints.HelixChatSettings, broadcasterId, moderatorId))
+        {
+            Content = JsonContent.Create(new Dictionary<string, bool>(StringComparer.Ordinal) { [field] = enabled }),
+        };
+        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(request, response, cancellationToken).ConfigureAwait(false);
+        var envelope = await response.Content.ReadFromJsonAsync<HelixEnvelope<HelixChatSettings>>(JsonOptions, cancellationToken).ConfigureAwait(false);
+        return envelope?.Data is [var first, ..] ? first : null;
+    }
+
+    public Task<HelixAutoModSettings?> GetAutoModSettingsAsync(string broadcasterId, string moderatorId,
+        CancellationToken cancellationToken) =>
+        GetSingleAsync<HelixAutoModSettings>(ForModerator(TwitchEndpoints.HelixAutoModSettings, broadcasterId, moderatorId), cancellationToken);
+
+    public Task<HelixPredictionSummary?> GetLatestPredictionAsync(string broadcasterId, CancellationToken cancellationToken) =>
+        GetSingleAsync<HelixPredictionSummary>($"{TwitchEndpoints.HelixPredictions}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}&first=1",
+            cancellationToken);
+
+    private static string ForModerator(string path, string broadcasterId, string moderatorId) =>
+        $"{path}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}&moderator_id={Uri.EscapeDataString(moderatorId)}";
+
     public Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetGlobalChatBadgesAsync(CancellationToken cancellationToken = default) =>
         GetChatBadgesAsync(TwitchEndpoints.HelixChatBadgesGlobal, cancellationToken);
 

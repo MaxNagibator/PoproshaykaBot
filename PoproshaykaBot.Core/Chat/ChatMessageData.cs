@@ -28,6 +28,7 @@ public class ChatMessageData
     public string? AvatarUrl { get; init; }
     public ChatReply? Reply { get; init; }
     public string? ActivityLabel { get; init; }
+    public string? ActivePollId { get; init; }
 
     public List<EmoteInfo> Emotes { get; init; } = [];
     public List<KeyValuePair<string, string>> Badges { get; init; } = [];

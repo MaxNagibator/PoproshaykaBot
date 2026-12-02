@@ -51,6 +51,10 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
     [NotifyPropertyChangedFor(nameof(HasActivity), nameof(AutomationName))]
     private string? _activityLabel;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveYouTubePoll))]
+    private string? _activePollId;
+
     public ChatFeedMessageItemViewModel(
         ChatFeedMessageKey key,
         string channel,
@@ -142,6 +146,7 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
     public bool CanReplyInThread => Platform == StreamingPlatform.Twitch && MessageType != ChatMessageType.ChannelActivity;
     public bool IsYouTubeMessage => Platform == StreamingPlatform.YouTube;
     public bool HasActivity => !string.IsNullOrWhiteSpace(ActivityLabel);
+    public bool HasActiveYouTubePoll => IsYouTubeMessage && !string.IsNullOrWhiteSpace(ActivePollId);
 
     public bool HasReplyContext => ReplyContext is not null;
 

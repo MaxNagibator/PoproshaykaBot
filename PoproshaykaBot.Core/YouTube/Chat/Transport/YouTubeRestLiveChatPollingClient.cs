@@ -106,45 +106,14 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
 
         var items = new List<YouTubeLiveChatItem>(dto?.Items?.Count ?? 0);
 
-        if (dto?.Items is not null)
+        if (dto is not null)
         {
-            foreach (var item in dto.Items)
+            foreach (var item in (dto.Items ?? []).Prepend(dto.ActivePollItem))
             {
-                if (item is null || string.IsNullOrWhiteSpace(item.Id))
+                if (MapItem(item, ReferenceEquals(item, dto.ActivePollItem), retainRawPayloads) is { } mapped)
                 {
-                    continue;
+                    items.Add(mapped);
                 }
-
-                var snippet = item.Snippet;
-                var rawType = snippet?.Type ?? string.Empty;
-                var kind = MapKind(rawType, snippet?.TextMessageDetails is not null);
-                var channelId = item.AuthorDetails?.ChannelId ?? snippet?.AuthorChannelId ?? string.Empty;
-                var avatarUrl = !string.IsNullOrWhiteSpace(item.AuthorDetails?.ProfileImageUrl)
-                    ? item.AuthorDetails.ProfileImageUrl
-                    : null;
-                var rawPayloadJson = retainRawPayloads
-                    ? JsonSerializer.Serialize(item, YouTubeRestLiveChatJsonContext.Default.LiveChatMessageDto)
-                    : null;
-
-                items.Add(new(
-                    item.Id,
-                    kind,
-                    snippet?.PublishedAt?.ToUniversalTime(),
-                    ExtractMessageText(snippet),
-                    snippet?.DisplayMessage ?? string.Empty,
-                    new(
-                        channelId,
-                        item.AuthorDetails?.DisplayName ?? string.Empty,
-                        item.AuthorDetails?.IsChatOwner == true,
-                        item.AuthorDetails?.IsChatModerator == true,
-                        item.AuthorDetails?.IsChatSponsor == true,
-                        item.AuthorDetails?.IsVerified == true,
-                        avatarUrl),
-                    rawType,
-                    Monetary: MapMonetary(snippet),
-                    Membership: MapMembership(snippet),
-                    Moderation: MapModeration(item.Id, kind, snippet),
-                    RawPayloadJson: rawPayloadJson));
             }
         }
 
@@ -161,6 +130,35 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
             dto?.OfflineAt?.ToUniversalTime(),
             nextCursor,
             YouTubeChatTransportKind.OfficialRest);
+    }
+
+    internal static YouTubeLiveChatItem? MapPollResponse(string json)
+    {
+        var dto = JsonSerializer.Deserialize(json, YouTubeRestLiveChatJsonContext.Default.LiveChatMessageDto);
+        return MapItem(dto, isActiveItem: false, retainRawPayloads: false) is { Poll: not null } poll ? poll : null;
+    }
+
+    private static YouTubeLiveChatItem? MapItem(LiveChatMessageDto? item, bool isActiveItem, bool retainRawPayloads)
+    {
+        if (item is null || string.IsNullOrWhiteSpace(item.Id))
+        {
+            return null;
+        }
+
+        var snippet = item.Snippet;
+        var rawType = snippet?.Type ?? string.Empty;
+        var kind = snippet?.PollDetails is not null
+            ? YouTubeLiveChatItemKind.Poll : MapKind(rawType, snippet?.TextMessageDetails is not null);
+        var author = item.AuthorDetails;
+        return new(item.Id, kind, snippet?.PublishedAt?.ToUniversalTime(), ExtractMessageText(snippet),
+            snippet?.DisplayMessage ?? string.Empty,
+            new(author?.ChannelId ?? snippet?.AuthorChannelId ?? string.Empty, author?.DisplayName ?? string.Empty,
+                author?.IsChatOwner == true, author?.IsChatModerator == true, author?.IsChatSponsor == true,
+                author?.IsVerified == true, author?.ProfileImageUrl),
+            rawType, Monetary: MapMonetary(snippet), Membership: MapMembership(snippet),
+            Moderation: MapModeration(item.Id, kind, snippet),
+            RawPayloadJson: retainRawPayloads ? JsonSerializer.Serialize(item, YouTubeRestLiveChatJsonContext.Default.LiveChatMessageDto) : null,
+            Poll: MapPoll(snippet?.PollDetails, isActiveItem));
     }
 
     private static string ExtractMessageText(LiveChatMessageSnippetDto? snippet)
@@ -186,6 +184,27 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
         }
 
         return snippet.MemberMilestoneChatDetails?.UserComment ?? snippet.GiftDetails?.GiftName ?? string.Empty;
+    }
+
+    private static YouTubeLiveChatPoll? MapPoll(LiveChatPollDetailsDto? details, bool isActiveItem)
+    {
+        if (details?.Metadata is not { QuestionText.Length: > 0 } metadata)
+        {
+            return null;
+        }
+
+        var closed = (metadata.Status ?? details.Status) switch
+        {
+            "active" => (bool?)false,
+            "closed" => true,
+            _ => isActiveItem ? false : null,
+        };
+        var options = (metadata.Options ?? [])
+            .Select(option => new YouTubeLiveChatPollOption(option.OptionText ?? string.Empty,
+                long.TryParse(option.Tally, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var tally) ? tally : null))
+            .ToArray();
+        return new(metadata.QuestionText, options, closed);
     }
 
     private static YouTubeMonetaryDetails? MapMonetary(LiveChatMessageSnippetDto? snippet)
@@ -355,6 +374,9 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
 
         [JsonPropertyName("items")]
         public List<LiveChatMessageDto>? Items { get; set; }
+
+        [JsonPropertyName("activePollItem")]
+        public LiveChatMessageDto? ActivePollItem { get; set; }
     }
 
     internal sealed class LiveChatMessageDto
@@ -409,6 +431,9 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
 
         [JsonPropertyName("giftDetails")]
         public LiveChatGiftDetailsDto? GiftDetails { get; set; }
+
+        [JsonPropertyName("pollDetails")]
+        public LiveChatPollDetailsDto? PollDetails { get; set; }
 
         [JsonPropertyName("messageDeletedDetails")]
         public LiveChatMessageDeletedDetailsDto? MessageDeletedDetails { get; set; }
@@ -511,6 +536,36 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
 
         [JsonPropertyName("giftMembershipsLevelName")]
         public string? GiftMembershipsLevelName { get; set; }
+    }
+
+    internal sealed class LiveChatPollDetailsDto
+    {
+        [JsonPropertyName("status")]
+        public string? Status { get; set; }
+
+        [JsonPropertyName("metadata")]
+        public LiveChatPollMetadataDto? Metadata { get; set; }
+    }
+
+    internal sealed class LiveChatPollMetadataDto
+    {
+        [JsonPropertyName("questionText")]
+        public string? QuestionText { get; set; }
+
+        [JsonPropertyName("status")]
+        public string? Status { get; set; }
+
+        [JsonPropertyName("options")]
+        public List<LiveChatPollOptionDto>? Options { get; set; }
+    }
+
+    internal sealed class LiveChatPollOptionDto
+    {
+        [JsonPropertyName("optionText")]
+        public string? OptionText { get; set; }
+
+        [JsonPropertyName("tally")]
+        public string? Tally { get; set; }
     }
 
     internal sealed class LiveChatGiftDetailsDto

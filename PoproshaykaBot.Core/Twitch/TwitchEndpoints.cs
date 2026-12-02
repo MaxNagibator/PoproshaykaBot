@@ -16,6 +16,10 @@ public static class TwitchEndpoints
     public const string HelixGames = "helix/games";
     public const string HelixSearchCategories = "helix/search/categories";
     public const string HelixChatMessages = "helix/chat/messages";
+    public const string HelixChatPins = "helix/chat/pins";
+    public const string HelixChatSettings = "helix/chat/settings";
+    public const string HelixAutoModSettings = "helix/moderation/automod/settings";
+    public const string HelixPredictions = "helix/predictions";
     public const string HelixModerationChat = "helix/moderation/chat";
     public const string HelixModerationBans = "helix/moderation/bans";
     public const string HelixChatBadges = "helix/chat/badges";

@@ -3,13 +3,17 @@ using KeepShell.Updates.Wpf;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Broadcast.Profiles;
+using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Display;
+using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Polls;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Migrations.LegacyImport;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Wpf.ViewModels.Dialogs;
 using PoproshaykaBot.Wpf.ViewModels.Migration;
+using PoproshaykaBot.Wpf.ViewModels.Tiles;
 
 namespace PoproshaykaBot.Wpf.Bootstrap;
 
@@ -28,6 +32,8 @@ public static class GalleryDialogs
     public const string BroadcastProfile = KeyPrefix + "broadcast-profile";
     public const string PollProfile = KeyPrefix + "poll-profile";
     public const string PollFromProfile = KeyPrefix + "poll-from-profile";
+    public const string YouTubePoll = KeyPrefix + "youtube-poll";
+    public const string UserChatHistory = KeyPrefix + "user-chat-history";
     public const string PointTerm = KeyPrefix + "point-term";
     public const string ChatBlockers = KeyPrefix + "chat-blockers";
     public const string ColorPicker = KeyPrefix + "color-picker";
@@ -44,6 +50,13 @@ public static class GalleryDialogs
         new(BroadcastProfile, SectionKeys.Overview, null, typeof(BroadcastProfileEditDialogViewModel), CreateBroadcastProfile),
         new(PollProfile, SectionKeys.Overview, null, typeof(PollProfileEditDialogViewModel), CreatePollProfile),
         new(PollFromProfile, SectionKeys.Overview, null, typeof(PollFromProfileDialogViewModel), CreatePollFromProfile),
+        new(YouTubePoll, SectionKeys.Overview, null, typeof(YouTubePollDialogViewModel),
+            static _ => new YouTubePollDialogViewModel("Канал на YouTube")
+            {
+                Question = "Куда отправимся дальше?",
+                Options = "В город\nВ горы",
+            }),
+        new(UserChatHistory, SectionKeys.Users, null, typeof(UserChatHistoryDialogViewModel), CreateUserChatHistory),
         new(PointTerm, SectionKeys.Users, null, typeof(PointTermDialogViewModel), CreatePointTerm),
         new(ChatBlockers, SectionKeys.Overview, null, typeof(ChatBlockersDialogViewModel), CreateChatBlockers),
         new(ColorPicker, SectionKeys.Settings, "obs", typeof(ColorPickerDialogViewModel), CreateColorPicker),
@@ -101,6 +114,30 @@ public static class GalleryDialogs
     private static IDialogViewModel CreatePointTerm(IServiceProvider services)
     {
         return new PointTermDialogViewModel(services.GetRequiredService<SettingsManager>().Current.Ranks.PointTerm);
+    }
+
+    private static IDialogViewModel CreateUserChatHistory(IServiceProvider services)
+    {
+        const string author = "Зритель";
+        const string userId = "gallery-viewer";
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var history = new ChatHistoryManager(services.GetRequiredService<SettingsManager>(), bus);
+        var now = DateTime.UtcNow;
+        history.AddMessage(new()
+        {
+            Platform = StreamingPlatform.Twitch, Channel = "Канал", ChannelId = "gallery-twitch",
+            MessageId = "twitch-message", UserId = userId, DisplayName = author,
+            Timestamp = now.AddSeconds(-30), Message = "Всем привет!",
+        });
+        history.AddMessage(new()
+        {
+            Platform = StreamingPlatform.YouTube, Channel = "Канал на YouTube", ChannelId = "gallery-youtube",
+            MessageId = "youtube-message", UserId = userId, DisplayName = author,
+            Timestamp = now, Message = "Спасибо за эфир!",
+        });
+        var feed = new MultiplatformChatTileViewModel(history, bus);
+        feed.OpenAuthorHistory([new(StreamingPlatform.Twitch, userId), new(StreamingPlatform.YouTube, userId)]);
+        return new UserChatHistoryDialogViewModel(author, feed);
     }
 
     private static IDialogViewModel CreateChatBlockers(IServiceProvider services)

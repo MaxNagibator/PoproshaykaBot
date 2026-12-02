@@ -25,7 +25,8 @@ public sealed record ChatMessage(
     string? MembershipBadgeImageUrl = null,
     ChatReply? Reply = null,
     string? ActivityLabel = null,
-    bool IsStandaloneActivity = false);
+    bool IsStandaloneActivity = false,
+    string? ActivePollId = null);
 
 public sealed record EmoteOccurrence(string EmoteId, string Name, int StartIndex, int EndIndex, string? ImageUrl = null);
 
