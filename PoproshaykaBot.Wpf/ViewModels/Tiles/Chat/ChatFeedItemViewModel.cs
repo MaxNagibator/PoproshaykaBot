@@ -40,6 +40,9 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
     [ObservableProperty]
     private int _imageMaxHeight;
 
+    [ObservableProperty]
+    private ChatFeedArtwork? _artwork;
+
     public ChatFeedMessageItemViewModel(
         ChatFeedMessageKey key,
         string channel,
@@ -223,6 +226,14 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
         }
     }
 }
+
+public sealed record ChatFeedBadge(string Label, string? ImageUrl);
+
+public sealed record ChatFeedArtwork(
+    IReadOnlyList<EmoteInfo> Emotes,
+    IReadOnlyList<ChatFeedBadge> Badges,
+    string? AvatarUrl,
+    ChatMessageImageProvider? ImageProvider);
 
 public sealed class ChatFeedHistoryBoundaryItemViewModel : ChatFeedItemViewModel
 {

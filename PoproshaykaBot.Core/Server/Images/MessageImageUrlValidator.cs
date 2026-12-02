@@ -10,6 +10,20 @@ public static class MessageImageUrlValidator
 
     public static readonly IReadOnlyList<string> AllowedMediaTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
+    private static readonly HashSet<string> PlatformAssetHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "static-cdn.jtvnw.net",
+        "yt3.ggpht.com",
+        "yt3.googleusercontent.com",
+        "lh3.googleusercontent.com",
+        "i.ytimg.com",
+        "www.gstatic.com",
+    };
+
+    public static bool IsPlatformAsset(Uri uri) =>
+        uri.IsAbsoluteUri && uri.AbsoluteUri.Length <= MaxUrlLength
+        && IsSafeEndpoint(uri) && PlatformAssetHosts.Contains(uri.Host);
+
     public static bool TryParse(string? candidate, out Uri uri)
     {
         uri = null!;

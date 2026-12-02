@@ -39,6 +39,16 @@ public sealed class MessageImageFetcher(
             return null;
         }
 
+        return await FetchValidatedAsync(validated, activeLogger, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<MessageImageContent?> FetchPlatformAssetAsync(Uri uri, CancellationToken cancellationToken) =>
+        MessageImageUrlValidator.IsPlatformAsset(uri)
+            ? FetchValidatedAsync(uri, logger, cancellationToken)
+            : Task.FromResult<MessageImageContent?>(null);
+
+    private async Task<MessageImageContent?> FetchValidatedAsync(Uri validated, ILogger? activeLogger, CancellationToken cancellationToken)
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(RequestTimeout);
 
@@ -54,8 +64,7 @@ public sealed class MessageImageFetcher(
 
                 if (IsRedirect(response.StatusCode))
                 {
-                    if (!MessageImageUrlValidator.TryParseRedirect(current, response.Headers.Location, out var next)
-                        || !MessageImageHosts.IsAllowed(next.Host, settings.MessageImageAllowedHosts))
+                    if (!MessageImageUrlValidator.TryParseRedirect(current, response.Headers.Location, out var next))
                     {
                         Refuse(activeLogger, "редирект уводит на другой хост");
                         return null;

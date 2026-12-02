@@ -20,6 +20,7 @@
 
     <UserControl.Resources>
         <infra:BindingProxy x:Key="ViewModelProxy" Data="{Binding}" />
+        <infra:ChatArtworkConverter x:Key="ChatArtwork" />
         <ContextMenu x:Key="MessageMenu"
                      x:Shared="False"
                      DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
@@ -88,21 +89,19 @@
                                                                ToolTip="{Binding PlatformDisplayName, Mode=OneWay}"
                                                                Visibility="{Binding Data.ShowPlatformIcons, Source={StaticResource ViewModelProxy}, Converter={StaticResource BoolToVisibility}}" />
                         </InlineUIContainer>
-                        <InlineUIContainer BaselineAlignment="Center">
-                            <Grid Visibility="{Binding Data.ShowRoleBadges, Source={StaticResource ViewModelProxy}, Converter={StaticResource BoolToVisibility}}">
-                                <Border Background="{DynamicResource Bg.SurfaceAlt}"
-                                        BorderBrush="{DynamicResource Border.Subtle}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource Radius.S}"
-                                        Padding="4,0"
-                                        Margin="0,0,4,0"
-                                        Visibility="{Binding HasRoleBadge, Converter={StaticResource BoolToVisibility}}">
-                                    <TextBlock Text="{Binding RoleBadgeText, Mode=OneWay}"
-                                               Foreground="{DynamicResource Fg.Secondary}"
-                                               FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}" />
-                                </Border>
-                            </Grid>
-                        </InlineUIContainer>
+                        <Span>
+                            <infra:ChatInlineArtwork.Presentation>
+                                <MultiBinding Converter="{StaticResource ChatArtwork}" ConverterParameter="header" Mode="OneWay">
+                                    <Binding Path="MessageText" />
+                                    <Binding Path="Artwork" />
+                                    <Binding Path="Platform" />
+                                    <Binding Path="Data.FeedFontSize" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.IsDarkTheme" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.AnimateEmotes" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.ShowRoleBadges" Source="{StaticResource ViewModelProxy}" />
+                                </MultiBinding>
+                            </infra:ChatInlineArtwork.Presentation>
+                        </Span>
                         <InlineUIContainer BaselineAlignment="Center">
                             <Border Background="{DynamicResource Bg.SurfaceAlt}"
                                     CornerRadius="{DynamicResource Radius.S}"
@@ -140,7 +139,19 @@
                                 </TextBlock>
                             </Button>
                         </InlineUIContainer>
-                        <Run Text="{Binding MessageText, Mode=OneWay}" />
+                        <Span>
+                            <infra:ChatInlineArtwork.Presentation>
+                                <MultiBinding Converter="{StaticResource ChatArtwork}" Mode="OneWay">
+                                    <Binding Path="MessageText" />
+                                    <Binding Path="Artwork" />
+                                    <Binding Path="Platform" />
+                                    <Binding Path="Data.FeedFontSize" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.IsDarkTheme" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.AnimateEmotes" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.ShowRoleBadges" Source="{StaticResource ViewModelProxy}" />
+                                </MultiBinding>
+                            </infra:ChatInlineArtwork.Presentation>
+                        </Span>
                     </TextBlock>
 
                     <Image Source="{Binding ImageHandle.Image, Mode=OneWay}"
@@ -410,6 +421,11 @@
                 <CheckBox Style="{StaticResource CheckBox.Default}"
                           Content="Роли"
                           IsChecked="{Binding ShowRoleBadges, Mode=TwoWay}"
+                          VerticalAlignment="Center"
+                          Margin="0,2,10,2" />
+                <CheckBox Style="{StaticResource CheckBox.Default}"
+                          Content="Анимация эмотов"
+                          IsChecked="{Binding AnimateEmotes, Mode=TwoWay}"
                           VerticalAlignment="Center"
                           Margin="0,2,10,2" />
 

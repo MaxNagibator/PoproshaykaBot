@@ -35,8 +35,36 @@ public class YouTubeChatMessageMapperTests
             Assert.That(result.Message.IsSubscriber, Is.True);
             Assert.That(result.Message.IsVip, Is.False);
             Assert.That(result.Message.IsBot, Is.False);
-            Assert.That(result.Message.Badges, Is.EqualTo(new[] { ("moderator", "1"), ("subscriber", "1") }));
+            Assert.That(result.Message.Badges, Is.EqualTo(new[] { ("moderator", "1"), ("subscriber", "1"), ("verified", "1") }));
         });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void SharedAccount_PreservesEmojiTextAndUsesArtworkWhenTransportSuppliesIt(bool hasArtwork)
+    {
+        const string image = "https://yt3.ggpht.com/image";
+        const string text = "  🎮 :sample: :sample:  ";
+        var item = new YouTubeLiveChatItem("message", YouTubeLiveChatItemKind.TextMessage, DateTimeOffset.UtcNow,
+            text, string.Empty, new("UCshared", "Автор", true, false, true, false,
+                AvatarUrl: hasArtwork ? image : null, MembershipBadgeImageUrl: hasArtwork ? image : null), "textMessageEvent",
+            Runs: hasArtwork
+                ? [new(YouTubeChatRunKind.Text, "  🎮 :sample: "), new(YouTubeChatRunKind.Emoji, ":sample:", "custom", ImageUrl: image, IsCustomEmoji: true),
+                    new(YouTubeChatRunKind.Text, "  ")]
+                : null);
+
+        var message = new YouTubeChatMessageMapper().Map(item, "Канал", "UCshared", "UCshared").Message!;
+        Assert.That(message.Message, Is.EqualTo("🎮 :sample: :sample:"));
+        Assert.That(message.IsBot, Is.False);
+        Assert.That(message.IsSubscriber, Is.True);
+        Assert.That(message.AvatarUrl, Is.EqualTo(hasArtwork ? image : null));
+        Assert.That(message.Emotes, Has.Count.EqualTo(hasArtwork ? 1 : 0));
+        if (hasArtwork)
+        {
+            var emote = message.Emotes[0];
+            Assert.That(emote.StartIndex, Is.EqualTo(message.Message.LastIndexOf(":sample:", StringComparison.Ordinal)));
+            Assert.That(emote.ImageUrl, Is.EqualTo(image));
+        }
     }
 
     [TestCase(nameof(YouTubeLiveChatItemKind.SuperChat), "superChatEvent")]

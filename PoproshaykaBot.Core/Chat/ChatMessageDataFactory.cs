@@ -26,6 +26,22 @@ internal static class ChatMessageDataFactory
         var badges = chatMessage.Badges
             .Select(static b => new KeyValuePair<string, string>(b.SetId, b.BadgeId))
             .ToList();
+        var badgeUrls = platform.Decorations.ExtractBadgeUrls(chatMessage.Badges, obsChat.BadgeSizePixels, chatMessage.ChannelId);
+        if (chatMessage.MembershipBadgeImageUrl is { Length: > 0 } membershipBadge)
+        {
+            badgeUrls["subscriber/1"] = membershipBadge;
+        }
+
+        var emotes = platform.Decorations.ExtractEmotes(chatMessage, obsChat.EmoteSizePixels);
+        emotes.AddRange(chatMessage.Emotes.Where(static occurrence => occurrence.ImageUrl is { Length: > 0 })
+            .Select(static occurrence => new EmoteInfo
+            {
+                Id = occurrence.EmoteId,
+                Name = occurrence.Name,
+                ImageUrl = occurrence.ImageUrl!,
+                StartIndex = occurrence.StartIndex,
+                EndIndex = occurrence.EndIndex,
+            }));
 
         return new()
         {
@@ -49,9 +65,10 @@ internal static class ChatMessageDataFactory
             IsBot = chatMessage.IsBot,
             CommandResponse = commandResponse,
             Color = chatMessage.Color,
-            Emotes = platform.Decorations.ExtractEmotes(chatMessage, obsChat.EmoteSizePixels),
+            AvatarUrl = chatMessage.AvatarUrl,
+            Emotes = emotes,
             Badges = badges,
-            BadgeUrls = platform.Decorations.ExtractBadgeUrls(chatMessage.Badges, obsChat.BadgeSizePixels),
+            BadgeUrls = badgeUrls,
         };
     }
 

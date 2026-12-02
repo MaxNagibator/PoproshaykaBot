@@ -43,7 +43,17 @@ public interface ITwitchHelixClient
 
     Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetGlobalChatBadgesAsync(CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetChannelChatBadgesAsync(string broadcasterId, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<IReadOnlyDictionary<string, GlobalBadgeInfo>>(new Dictionary<string, GlobalBadgeInfo>(StringComparer.Ordinal));
+    }
+
     Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetGlobalChatEmotesAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetChannelChatEmotesAsync(string broadcasterId, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<IReadOnlyDictionary<string, GlobalEmoteInfo>>(new Dictionary<string, GlobalEmoteInfo>(StringComparer.Ordinal));
+    }
 
     Task<string> CreateEventSubSubscriptionAsync(
         string type,

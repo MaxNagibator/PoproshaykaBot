@@ -25,9 +25,11 @@ public partial class MultiplatformChatTileView : UserControl, IView<Multiplatfor
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _scrollViewer ??= FindScrollViewer(FeedListBox);
+        ThemeManager.Changed += OnThemeChanged;
 
         if (_viewModel is not null)
         {
+            _viewModel.IsDarkTheme = ThemeManager.Current?.IsDark == true;
             AttachViewModelEvents();
 
             if (_viewModel.IsPinnedToBottom)
@@ -39,7 +41,16 @@ public partial class MultiplatformChatTileView : UserControl, IView<Multiplatfor
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        ThemeManager.Changed -= OnThemeChanged;
         DetachViewModelEvents();
+    }
+
+    private void OnThemeChanged(object? sender, ThemeDefinition theme)
+    {
+        if (_viewModel is not null)
+        {
+            _viewModel.IsDarkTheme = theme.IsDark;
+        }
     }
 
     private void OnMessageSearchVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)

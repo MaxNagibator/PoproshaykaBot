@@ -29,7 +29,8 @@ public sealed class ChatIngestionService(
     TimeProvider timeProvider,
     ILogger<ChatIngestionService> logger,
     PlatformChannelRegistry? channelRegistry = null,
-    [FromKeyedServices(TwitchEndpoints.EventSubBotSession)] EventSubConnectionHost? connectionHost = null)
+    [FromKeyedServices(TwitchEndpoints.EventSubBotSession)] EventSubConnectionHost? connectionHost = null,
+    ChatDecorationsProvider? decorations = null)
     : IHostedComponent
 {
     private const string ChatMessageSubscriptionType = "channel.chat.message";
@@ -152,6 +153,18 @@ public sealed class ChatIngestionService(
         if (moderationGeneration is { } moderation && eventSubClient.SessionId is { Length: > 0 } sessionId)
         {
             using var _ = PlatformAuthRequestOptions.UseContext(botContextId);
+            if (decorations is not null)
+            {
+                try
+                {
+                    await decorations.LoadChannelAsync(channel.ChannelId, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Не удалось загрузить оформление чата Twitch для канала {ChannelId}", channel.ChannelId);
+                }
+            }
+
             await SubscribeCoreAsync(generation, moderation, sessionId, throwOnFailure: true, cancellationToken).ConfigureAwait(false);
         }
     }

@@ -1,11 +1,13 @@
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Twitch;
 
 namespace PoproshaykaBot.Core.Infrastructure.Hosting.Components;
 
 internal sealed class ChatDecorationsHostedComponent(
     ChatDecorationsProvider provider,
-    ILogger<ChatDecorationsHostedComponent> logger)
+    ILogger<ChatDecorationsHostedComponent> logger,
+    IBroadcasterIdProvider broadcasterIdProvider)
     : IHostedComponent
 {
     public string Name => "Загрузка эмодзи и бэйджей...";
@@ -14,7 +16,19 @@ internal sealed class ChatDecorationsHostedComponent(
 
     public async Task StartAsync(IProgress<string> progress, CancellationToken cancellationToken)
     {
-        await provider.LoadAsync().ConfigureAwait(false);
+        try
+        {
+            await provider.LoadAsync().ConfigureAwait(false);
+            var channelId = await broadcasterIdProvider.GetAsync(cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(channelId))
+            {
+                await provider.LoadChannelAsync(channelId, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Не удалось загрузить каталог значков и эмотов Twitch");
+        }
 
         logger.LogInformation("Успешно загружено {GlobalEmotesCount} глобальных эмодзи и {GlobalBadgeSetsCount} наборов глобальных бэйджей",
             provider.GlobalEmotesCount,

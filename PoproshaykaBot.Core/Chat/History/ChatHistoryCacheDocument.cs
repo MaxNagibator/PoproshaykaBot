@@ -88,6 +88,9 @@ public sealed class PersistedChatMessage
 
     public string Color { get; set; } = string.Empty;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AvatarUrl { get; set; }
+
     public List<EmoteInfo> Emotes { get; set; } = [];
 
     public List<PersistedBadgeEntry> Badges { get; set; } = [];

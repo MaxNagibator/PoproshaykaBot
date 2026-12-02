@@ -125,7 +125,8 @@ internal sealed record YouTubeLiveChatAuthor(
     bool IsVerified,
     string? AvatarUrl = null,
     string? Handle = null,
-    string? MembershipBadgeLabel = null);
+    string? MembershipBadgeLabel = null,
+    string? MembershipBadgeImageUrl = null);
 
 internal sealed record YouTubeLiveChatItem(
     string Id,

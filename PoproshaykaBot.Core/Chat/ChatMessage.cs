@@ -20,6 +20,8 @@ public sealed record ChatMessage(
     string Color = "",
     string ChannelId = "",
     string? ChatSessionId = null,
-    ChatOrigin? Origin = null);
+    ChatOrigin? Origin = null,
+    string? AvatarUrl = null,
+    string? MembershipBadgeImageUrl = null);
 
-public sealed record EmoteOccurrence(string EmoteId, string Name, int StartIndex, int EndIndex);
+public sealed record EmoteOccurrence(string EmoteId, string Name, int StartIndex, int EndIndex, string? ImageUrl = null);

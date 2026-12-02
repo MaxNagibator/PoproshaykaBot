@@ -234,9 +234,15 @@ public abstract class TwitchHelixClient(IHttpClientFactory httpClientFactory, IL
         await EnsureSuccessAsync(httpRequest, response, cancellationToken);
     }
 
-    public async Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetGlobalChatBadgesAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetGlobalChatBadgesAsync(CancellationToken cancellationToken = default) =>
+        GetChatBadgesAsync(TwitchEndpoints.HelixChatBadgesGlobal, cancellationToken);
+
+    public Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetChannelChatBadgesAsync(string broadcasterId, CancellationToken cancellationToken = default) =>
+        GetChatBadgesAsync($"{TwitchEndpoints.HelixChatBadges}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}", cancellationToken);
+
+    private async Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetChatBadgesAsync(string uri, CancellationToken cancellationToken)
     {
-        var envelope = await GetRawAsync<HelixGlobalBadgesResponse>(TwitchEndpoints.HelixChatBadgesGlobal, cancellationToken);
+        var envelope = await GetRawAsync<HelixGlobalBadgesResponse>(uri, cancellationToken);
         return (envelope?.Data ?? [])
             .ToDictionary(b => b.SetId,
                 b => new GlobalBadgeInfo(b.SetId,
@@ -246,9 +252,15 @@ public abstract class TwitchHelixClient(IHttpClientFactory httpClientFactory, IL
                 StringComparer.Ordinal);
     }
 
-    public async Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetGlobalChatEmotesAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetGlobalChatEmotesAsync(CancellationToken cancellationToken = default) =>
+        GetChatEmotesAsync(TwitchEndpoints.HelixChatEmotesGlobal, cancellationToken);
+
+    public Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetChannelChatEmotesAsync(string broadcasterId, CancellationToken cancellationToken = default) =>
+        GetChatEmotesAsync($"{TwitchEndpoints.HelixChatEmotes}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}", cancellationToken);
+
+    private async Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetChatEmotesAsync(string uri, CancellationToken cancellationToken)
     {
-        var envelope = await GetRawAsync<HelixGlobalEmotesResponse>(TwitchEndpoints.HelixChatEmotesGlobal, cancellationToken);
+        var envelope = await GetRawAsync<HelixGlobalEmotesResponse>(uri, cancellationToken);
         return (envelope?.Data ?? [])
             .ToDictionary(e => e.Id,
                 e => new GlobalEmoteInfo(e.Id,

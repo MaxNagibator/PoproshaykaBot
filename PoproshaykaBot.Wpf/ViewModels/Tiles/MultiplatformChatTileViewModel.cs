@@ -145,6 +145,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         _showTimestamps = LoadBool(SettingsKeys.ChatFeedShowTimestamps, defaultValue: true);
         _showPlatformIcons = LoadBool(SettingsKeys.ChatFeedShowPlatformIcons, defaultValue: true);
         _showRoleBadges = LoadBool(SettingsKeys.ChatFeedShowRoleBadges, defaultValue: true);
+        _animateEmotes = LoadBool(SettingsKeys.ChatFeedAnimateEmotes, defaultValue: true);
 
         HeaderActions.Add(new ToolbarItemViewModel(
             PackIconLucideKind.ALargeSmall,
@@ -310,6 +311,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             ShowTimestamps = true;
             ShowPlatformIcons = true;
             ShowRoleBadges = true;
+            AnimateEmotes = true;
         }
         finally
         {
@@ -411,6 +413,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         PersistBool(SettingsKeys.ChatFeedShowTimestamps, ShowTimestamps);
         PersistBool(SettingsKeys.ChatFeedShowPlatformIcons, ShowPlatformIcons);
         PersistBool(SettingsKeys.ChatFeedShowRoleBadges, ShowRoleBadges);
+        PersistBool(SettingsKeys.ChatFeedAnimateEmotes, AnimateEmotes);
     }
 
     private void NotifyFontMetricsChanged()
@@ -662,8 +665,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         if (existing is not null)
         {
             var wasVisible = HasActiveSearch && Items.Contains(existing);
-            existing.MessageText = entry.Message;
-            ApplyMessageImage(existing);
+            UpdateMessageItem(existing, entry);
 
             if (HasActiveSearch && (wasVisible || MatchesCurrentSearch(entry)))
             {
@@ -811,7 +813,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             entry.StreamTitle,
             entry.MessageType);
 
-        ApplyMessageImage(item);
+        UpdateMessageItem(item, entry);
         return item;
     }
 
@@ -880,8 +882,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         var key = ChatFeedMessageItemViewModel.CreateKey(entry);
         if (FindMessageByKey(key) is { } existing)
         {
-            existing.MessageText = entry.Message;
-            ApplyMessageImage(existing);
+            UpdateMessageItem(existing, entry);
             return false;
         }
 

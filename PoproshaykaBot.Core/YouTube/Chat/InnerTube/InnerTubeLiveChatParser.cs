@@ -690,7 +690,8 @@ internal static partial class InnerTubeLiveChatParser
                 out var isModerator,
                 out var isSponsor,
                 out var isVerified,
-                out var badgeLabel);
+                out var badgeLabel,
+                out var badgeImageUrl);
 
             effectiveAuthor = fallbackAuthor with
             {
@@ -701,6 +702,7 @@ internal static partial class InnerTubeLiveChatParser
                 IsChatSponsor = isSponsor,
                 IsVerified = isVerified,
                 MembershipBadgeLabel = badgeLabel ?? fallbackAuthor.MembershipBadgeLabel,
+                MembershipBadgeImageUrl = badgeImageUrl ?? fallbackAuthor.MembershipBadgeImageUrl,
             };
         }
 
@@ -778,7 +780,8 @@ internal static partial class InnerTubeLiveChatParser
             out var isModerator,
             out var isSponsor,
             out var isVerified,
-            out var badgeLabel);
+            out var badgeLabel,
+            out var badgeImageUrl);
 
         var handle = renderer.AuthorPhoto?.Accessibility?.AccessibilityData?.Label;
         var author = new YouTubeLiveChatAuthor(
@@ -790,7 +793,8 @@ internal static partial class InnerTubeLiveChatParser
             isVerified,
             AvatarUrl: GetLastThumbnailUrl(renderer.AuthorPhoto?.Thumbnails),
             Handle: !string.IsNullOrWhiteSpace(handle) && handle.StartsWith('@') ? handle : null,
-            MembershipBadgeLabel: badgeLabel);
+            MembershipBadgeLabel: badgeLabel,
+            MembershipBadgeImageUrl: badgeImageUrl);
 
         return (author, badgeLabel);
     }
@@ -801,13 +805,15 @@ internal static partial class InnerTubeLiveChatParser
         out bool isModerator,
         out bool isSponsor,
         out bool isVerified,
-        out string? membershipBadgeLabel)
+        out string? membershipBadgeLabel,
+        out string? membershipBadgeImageUrl)
     {
         isOwner = false;
         isModerator = false;
         isSponsor = false;
         isVerified = false;
         membershipBadgeLabel = null;
+        membershipBadgeImageUrl = null;
 
         if (badges is null)
         {
@@ -827,6 +833,7 @@ internal static partial class InnerTubeLiveChatParser
             {
                 isSponsor = true;
                 membershipBadgeLabel ??= badge.Tooltip ?? badge.Accessibility?.AccessibilityData?.Label;
+                membershipBadgeImageUrl ??= GetLastThumbnailUrl(badge.CustomThumbnail.Thumbnails);
                 continue;
             }
 

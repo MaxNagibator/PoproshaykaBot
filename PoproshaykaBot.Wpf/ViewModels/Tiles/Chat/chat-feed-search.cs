@@ -95,8 +95,7 @@ public sealed partial class MultiplatformChatTileViewModel
 
                 if (!string.Equals(retained.MessageText, entry.Message, StringComparison.Ordinal))
                 {
-                    retained.MessageText = entry.Message;
-                    ApplyMessageImage(retained);
+                    UpdateMessageItem(retained, entry);
                 }
 
                 return retained;
