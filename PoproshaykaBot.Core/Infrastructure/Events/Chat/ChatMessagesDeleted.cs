@@ -8,7 +8,8 @@ public sealed record ChatMessagesDeleted(
     IReadOnlyList<string> DeletedMessageIds,
     string? ModeratedUserId = null,
     DateTimeOffset? CutoffUtc = null,
-    bool AllowReplacement = false) : EventBase, IPlatformEvent
+    bool AllowReplacement = false,
+    bool ClearScope = false) : EventBase, IPlatformEvent
 {
     public StreamingPlatform Platform => Scope.Platform;
 }

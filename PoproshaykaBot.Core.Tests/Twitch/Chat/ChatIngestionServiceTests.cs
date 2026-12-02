@@ -1,6 +1,10 @@
 ﻿using NSubstitute.ExceptionExtensions;
+using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.Handlers;
+using PoproshaykaBot.Core.Chat.History;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Chat;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.Tests.Twitch.EventSub;
@@ -22,12 +26,18 @@ public sealed class ChatIngestionServiceTests
         _eventSubClient = Substitute.For<ITwitchEventSubClient>();
 
         _helix = Substitute.For<ITwitchHelixClient>();
-        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+        _helix.CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),
                 Arg.Any<CancellationToken>())
             .Returns("sub-id");
+        _helix.CreateEventSubSubscriptionAsync(Arg.Is<string>(type => type != ChatMessageSubscriptionType),
+                Arg.Any<string>(),
+                Arg.Any<IReadOnlyDictionary<string, string>>(),
+                Arg.Any<string>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call => $"{call.ArgAt<string>(0)}:{call.ArgAt<string>(3)}");
 
         _broadcasterIdProvider = Substitute.For<IBroadcasterIdProvider>();
         _broadcasterIdProvider.GetAsync(Arg.Any<CancellationToken>()).Returns(BroadcasterId);
@@ -67,6 +77,7 @@ public sealed class ChatIngestionServiceTests
     }
 
     private static readonly IProgress<string> NullProgress = new Progress<string>(_ => { });
+    private const string ChatMessageSubscriptionType = "channel.chat.message";
     private const string BroadcasterId = "12345";
     private const string BotId = "67890";
 
@@ -79,6 +90,58 @@ public sealed class ChatIngestionServiceTests
     private InMemoryEventBus _eventBus = null!;
     private TestTimeProvider _timeProvider = null!;
     private ChatIngestionService _service = null!;
+
+    [TestCase("channel.chat.message_delete", "first")]
+    [TestCase("channel.chat.clear_user_messages", "first")]
+    [TestCase("channel.chat.clear", "first,second")]
+    public async Task Moderation_IsScopedAndDuplicateDeliveryDoesNotRemoveNewerMessages(string type, string removedIds)
+    {
+        _eventSubClient.SessionId.Returns("session-1");
+        using var history = new ChatHistoryManager(_settingsManager, _eventBus, timeProvider: _timeProvider);
+        using var moderation = new ChatModerationHandler(history, _eventBus);
+        var target = ChatHistoryScope.ForTwitch(BroadcasterId, "test-channel");
+        var other = ChatHistoryScope.ForTwitch("98765", "another-channel");
+        var cutoff = _timeProvider.GetUtcNow();
+        await _service.StartAsync(NullProgress, CancellationToken.None);
+        AddMessage(target, "first", "viewer", cutoff.AddSeconds(-1));
+        AddMessage(target, "second", "other-viewer", cutoff.AddSeconds(-1));
+        AddMessage(other, "first", "viewer", cutoff.AddSeconds(-1));
+
+        using var payload = JsonDocument.Parse($$$"""
+            {"event":{
+                "broadcaster_user_id":"{{{BroadcasterId}}}",
+                "broadcaster_user_login":"test-channel",
+                "message_id":"first",
+                "target_user_id":"viewer"
+            }}
+            """);
+        var notification = new EventSubNotificationArgs(type, "1", "evt", cutoff.UtcDateTime,
+            payload.RootElement, $"{type}:session-1");
+        _eventSubClient.OnNotification += Raise.Event<EventSubAsyncHandler<EventSubNotificationArgs>>(
+            notification with { SubscriptionId = "unrelated" }, CancellationToken.None);
+        Assert.That(history.GetHistory(target), Has.Count.EqualTo(2));
+
+        _eventSubClient.OnNotification += Raise.Event<EventSubAsyncHandler<EventSubNotificationArgs>>(notification, CancellationToken.None);
+        AddMessage(target, "first", "viewer", cutoff.AddSeconds(-1));
+        AddMessage(target, "new", "viewer", cutoff.AddSeconds(1));
+        _eventSubClient.OnNotification += Raise.Event<EventSubAsyncHandler<EventSubNotificationArgs>>(notification, CancellationToken.None);
+
+        var retained = new[] { "first", "second", "new" }.Except(removedIds.Split(','), StringComparer.Ordinal);
+        Assert.That(history.GetHistory(target).Select(message => message.MessageId), Is.EqualTo(retained));
+        Assert.That(history.GetHistory(other).Select(message => message.MessageId), Is.EqualTo(new[] { "first" }));
+
+        void AddMessage(ChatHistoryScope scope, string id, string userId, DateTimeOffset sentAt) =>
+            history.AddMessage(new ChatMessageData
+            {
+                Platform = StreamingPlatform.Twitch,
+                ChannelId = scope.ChannelId,
+                Channel = scope.ChannelName,
+                MessageId = id,
+                UserId = userId,
+                Message = "Тестовое сообщение",
+                Timestamp = sentAt.UtcDateTime,
+            });
+    }
 
     [Test]
     public async Task Reconnect_Invalidates_Origin_And_Rejects_Notification_From_Previous_Subscription()
@@ -104,7 +167,7 @@ public sealed class ChatIngestionServiceTests
         Assert.That(firstOrigin.Channel.ChannelId, Is.EqualTo(BroadcasterId));
 
         _eventSubClient.OnDisconnected += Raise.Event<EventSubAsyncHandler<EventSubDisconnectedArgs>>(new EventSubDisconnectedArgs("reconnect"), CancellationToken.None);
-        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+        _helix.CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType, Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns("new-sub");
         _eventSubClient.SessionId.Returns("session-2");
         _eventSubClient.OnSessionWelcome += Raise.Event<EventSubAsyncHandler<EventSubSessionWelcomeArgs>>(new EventSubSessionWelcomeArgs("session-2", 30), CancellationToken.None);
@@ -153,7 +216,7 @@ public sealed class ChatIngestionServiceTests
     [Test]
     public async Task Остановка_удаляет_подписку_последней_сессии_по_id_из_ответа_на_создание()
     {
-        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+        _helix.CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),
@@ -182,7 +245,7 @@ public sealed class ChatIngestionServiceTests
     public async Task Подписка_полученная_после_разрыва_удаляется_даже_при_отменённом_токене_обработчика()
     {
         var created = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+        _helix.CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),
@@ -248,7 +311,8 @@ public sealed class ChatIngestionServiceTests
 
         await _helix.Received(1).DeleteEventSubSubscriptionAsync("sub-reused", Arg.Any<CancellationToken>());
         await _helix.Received(1).DeleteEventSubSubscriptionAsync("sub-reused-twin", Arg.Any<CancellationToken>());
-        await _helix.Received(2).DeleteEventSubSubscriptionAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _helix.Received(2).DeleteEventSubSubscriptionAsync(
+            Arg.Is<string>(id => !id.StartsWith("channel.chat.", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
     }
 
     private static IEnumerable<TestCaseData> ConflictsWithoutOwnSubscription()
@@ -316,7 +380,7 @@ public sealed class ChatIngestionServiceTests
             time,
             NullLogger<ChatIngestionService>.Instance);
 
-        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+        _helix.CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),
@@ -356,7 +420,7 @@ public sealed class ChatIngestionServiceTests
         await service.StopAsync(NullProgress, CancellationToken.None);
 
         await _helix.Received(disconnect ? 1 : 2)
-            .CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+            .CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),
@@ -369,7 +433,7 @@ public sealed class ChatIngestionServiceTests
     [Test]
     public async Task Подписка_отключённой_сессии_удаляется_и_приём_открывается_на_текущей()
     {
-        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+        _helix.CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),
@@ -435,7 +499,7 @@ public sealed class ChatIngestionServiceTests
 
     private void SetUpConflict()
     {
-        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+        _helix.CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),
@@ -494,7 +558,7 @@ public sealed class ChatIngestionServiceTests
         _eventBus.Subscribe<ChatIngestionStarted>(_ => starts++);
 
         var pending = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+        _helix.CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),
@@ -527,7 +591,7 @@ public sealed class ChatIngestionServiceTests
         _eventBus.Subscribe<ChatIngestionStarted>(_ => facts.Add("start"));
         _eventBus.Subscribe<ChatIngestionStopped>(_ => facts.Add("stop"));
 
-        _helix.CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+        _helix.CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),
@@ -581,7 +645,7 @@ public sealed class ChatIngestionServiceTests
 
         Assert.That(_service.IsJoined, Is.False);
 
-        await _helix.Received(1).CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+        await _helix.Received(1).CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
             Arg.Any<string>(),
             Arg.Any<IReadOnlyDictionary<string, string>>(),
             Arg.Any<string>(),
@@ -635,7 +699,7 @@ public sealed class ChatIngestionServiceTests
         await _service.StartAsync(NullProgress, CancellationToken.None);
 
         await _helix.DidNotReceive()
-            .CreateEventSubSubscriptionAsync(Arg.Any<string>(),
+            .CreateEventSubSubscriptionAsync(ChatMessageSubscriptionType,
                 Arg.Any<string>(),
                 Arg.Any<IReadOnlyDictionary<string, string>>(),
                 Arg.Any<string>(),

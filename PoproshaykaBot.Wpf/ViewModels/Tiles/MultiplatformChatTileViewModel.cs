@@ -684,7 +684,8 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
                 && string.Equals(msg.UserId, deletedEvent.ModeratedUserId, StringComparison.Ordinal)
                 && (cutoffUtc is null || msg.TimestampUtc <= cutoffUtc.Value);
 
-            if (matchById || matchByUser)
+            var clearedByTime = deletedEvent.ClearScope && cutoffUtc is { } clearedThrough && msg.TimestampUtc <= clearedThrough;
+            if (matchById || matchByUser || clearedByTime)
             {
                 _allItems.RemoveAt(i);
                 removed = true;

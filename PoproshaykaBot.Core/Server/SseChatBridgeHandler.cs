@@ -171,7 +171,8 @@ public sealed class SseChatBridgeHandler :
             @event.CutoffUtc,
             @event.Scope.ChannelId,
             @event.Scope.SessionScopeId,
-            @event.AllowReplacement);
+            @event.AllowReplacement,
+            @event.ClearScope);
         return Task.CompletedTask;
     }
 

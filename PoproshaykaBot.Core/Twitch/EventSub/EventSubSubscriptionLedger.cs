@@ -30,6 +30,14 @@ public sealed class EventSubSubscriptionLedger(ITwitchHelixClient helix, ILogger
         }
     }
 
+    public bool Holds(string type, string subscriptionId)
+    {
+        lock (_lock)
+        {
+            return _idsByType.TryGetValue(type, out var ids) && ids.Contains(subscriptionId, StringComparer.Ordinal);
+        }
+    }
+
     public async Task<long> BeginSessionAsync(CancellationToken cancellationToken)
     {
         long generation;

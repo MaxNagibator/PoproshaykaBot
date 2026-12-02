@@ -456,6 +456,33 @@ public sealed class ChatHistoryBuffer
 
         switch (action.Kind)
         {
+            case ChatModerationActionKind.ChatCleared:
+                var clearedThrough = action.CutoffUtc == default ? nowUtc : action.CutoffUtc;
+                if (ClearedAtUtc is null || ClearedAtUtc.Value < clearedThrough)
+                {
+                    ClearedAtUtc = clearedThrough;
+                    changed = true;
+                }
+
+                for (var i = _entries.Count - 1; i >= 0; i--)
+                {
+                    var message = _entries[i].Message;
+                    if (message.Timestamp != default && ChatMessageDataFactory.ToUtcOffset(message.Timestamp) > clearedThrough)
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(message.MessageId))
+                    {
+                        removed.Add(message.MessageId);
+                    }
+
+                    RemoveEntryAt(i);
+                    changed = true;
+                }
+
+                break;
+
             case ChatModerationActionKind.MessageDeleted or ChatModerationActionKind.MessageReplaced:
                 if (!string.IsNullOrWhiteSpace(action.TargetMessageId))
                 {
@@ -557,8 +584,13 @@ public sealed class ChatHistoryBuffer
         return true;
     }
 
-    private bool IsBlockedByTombstone(string messageId, string userId, DateTimeOffset timestampUtc)
+    public bool IsBlockedByTombstone(string messageId, string userId, DateTimeOffset timestampUtc)
     {
+        if (ClearedAtUtc is { } clearedAt && timestampUtc <= clearedAt)
+        {
+            return true;
+        }
+
         if (!string.IsNullOrWhiteSpace(messageId) && _deletedMessages.ContainsKey(messageId))
         {
             return true;

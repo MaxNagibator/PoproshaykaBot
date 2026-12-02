@@ -618,8 +618,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     [RelayCommand]
     private void ClearChatHistory()
     {
-        if (!_dialogService.Confirm("Очистка истории чата",
-                "Вы уверены, что хотите очистить всю историю сообщений чата?\n\nЭто действие нельзя отменить."))
+        if (!_dialogService.Confirm("Очистка локальной истории",
+                "Очистить сохранённые в приложении сообщения на всех площадках?\n\nЭто действие нельзя отменить."))
         {
             return;
         }

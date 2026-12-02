@@ -244,6 +244,19 @@ internal sealed class Stage8Layer2Tests
             await bus.PublishAsync(new ChatMessagesDeleted(new ChatHistoryScope(StreamingPlatform.Twitch, "tw", "tw"), ["bulk-259"]));
             Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Any(m => m.Key.MessageId == "bulk-259"), Is.False);
 
+            var clearCutoff = t0.AddMinutes(3).AddSeconds(257);
+            await bus.PublishAsync(new ChatMessagesDeleted(ChatHistoryScope.ForTwitch("another", "another"), [],
+                CutoffUtc: clearCutoff, ClearScope: true));
+            Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Any(m => m.Key.MessageId == "bulk-257"), Is.True);
+
+            var platformClear = new ChatMessagesDeleted(ChatHistoryScope.ForTwitch("tw", "tw"), [],
+                CutoffUtc: clearCutoff, ClearScope: true);
+            await bus.PublishAsync(platformClear);
+            await bus.PublishAsync(platformClear);
+            Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>()
+                .Where(message => message.Platform == StreamingPlatform.Twitch)
+                .Select(message => message.Key.MessageId), Is.EqualTo(new[] { "bulk-258" }));
+
             await bus.PublishAsync(new ChatHistoryCleared(StreamingPlatform.Twitch, "tw", t0.AddHours(1)));
             Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Any(m => m.Platform == StreamingPlatform.Twitch), Is.False);
         }

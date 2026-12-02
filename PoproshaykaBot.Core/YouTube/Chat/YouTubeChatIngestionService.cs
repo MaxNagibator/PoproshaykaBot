@@ -989,7 +989,7 @@ internal sealed class YouTubeChatIngestionService(
                     }
                 }
 
-                cursor.MarkSeen(item.Id);
+                cursor.MarkSeen(item);
                 continue;
             }
 
@@ -999,7 +999,7 @@ internal sealed class YouTubeChatIngestionService(
                 historicalMessages.Add((mapped.Message, itemTimestampUtc));
             }
 
-            cursor.MarkSeen(item.Id);
+            cursor.MarkSeen(item);
         }
 
         if (origin.IsCurrent && IsBroadcastCurrent(broadcast))
@@ -1057,7 +1057,7 @@ internal sealed class YouTubeChatIngestionService(
                         isReplacement: true).ConfigureAwait(false);
                 }
 
-                cursor.MarkSeen(item.Id);
+                cursor.MarkSeen(item);
                 continue;
             }
 
@@ -1086,7 +1086,7 @@ internal sealed class YouTubeChatIngestionService(
                         ct).ConfigureAwait(false);
                 }
 
-                cursor.MarkSeen(item.Id);
+                cursor.MarkSeen(item);
                 continue;
             }
 
@@ -1100,7 +1100,7 @@ internal sealed class YouTubeChatIngestionService(
                 origin,
                 ct).ConfigureAwait(false);
 
-            cursor.MarkSeen(item.Id);
+            cursor.MarkSeen(item);
         }
 
         if (!IsBroadcastCurrent(broadcast))

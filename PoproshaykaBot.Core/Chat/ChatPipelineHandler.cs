@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat.Commands;
+using PoproshaykaBot.Core.Chat.History;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure;
 using PoproshaykaBot.Core.Infrastructure.Events;
@@ -120,6 +121,13 @@ public sealed class ChatPipelineHandler :
         var origin = chatMessage.Origin;
         var recordsUserData = _targetChannelProvider?.Current.RecordsUserData;
         if (origin is { IsCurrent: false })
+        {
+            return;
+        }
+
+        var channelId = @event.ChannelKey?.ChannelId ?? chatMessage.ChannelId;
+        var historyScope = new ChatHistoryScope(chatMessage.Platform, channelId, chatMessage.ChatSessionId, chatMessage.Channel);
+        if (_chatHistoryManager?.IsBlockedByModeration(historyScope, chatMessage.Id, chatMessage.UserId, @event.Timestamp) == true)
         {
             return;
         }
