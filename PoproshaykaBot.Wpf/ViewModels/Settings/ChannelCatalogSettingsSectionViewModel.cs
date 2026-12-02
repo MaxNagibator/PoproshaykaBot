@@ -658,7 +658,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     {
         foreach (var channel in _allChannels.Where(channel => channel.Platform == SelectedPlatform))
         {
-            var pending = channel.Roles.FirstOrDefault(role => (role.IsEdited || role.HasPendingVerificationInSession) && role.NeedsVerification);
+            var pending = channel.Roles.FirstOrDefault(static role => role.IsPendingVerification);
             if (pending is not null)
             {
                 var platformName = _platformRegistry?.Find(channel.Platform)?.DisplayName ?? PlatformVisuals.GetDisplayName(channel.Platform);
@@ -1760,7 +1760,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
                     if (role.NeedsRoleGrant)
                     {
-                        errors.Add($"Канал «{channel.DisplayName}»: для аккаунта «{role.AccountDisplayName ?? role.AccountId}» не выданы права роли «{role.Title}».");
+                        errors.Add($"Канал «{channel.DisplayName}» ({role.Title}): {role.Status}");
                         continue;
                     }
 
@@ -2022,7 +2022,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
         _savedObsOutputName = ObsOutputName;
         foreach (var role in Roles)
         {
-            if (!role.IsPendingVerification)
+            if (role.IsEdited && !role.IsPendingVerification)
             {
                 role.AcceptEdits();
             }

@@ -32,6 +32,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     private readonly YouTubeAccountsStore? _youtubeAccountsStore;
     private readonly IDialogService? _dialogService;
     private readonly IEventBus? _eventBus;
+    private readonly IDisposable? _authorizationSubscription;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<PlatformAccountsSectionViewModel>? _logger;
     private readonly IChatPlatformRegistry? _platformRegistry;
@@ -138,6 +139,8 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                 FlushManualEditsAsync,
                 exception => _logger?.LogWarning(exception, "Ошибка автосохранения ручных правок токена"));
         }
+
+        _authorizationSubscription = _eventBus?.SubscribeOnUi<PlatformAuthorizationRefreshed>(OnAuthorizationRefreshed);
     }
 
     public event EventHandler<StreamingPlatform>? AccountsChanged;
@@ -298,6 +301,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         }
 
         _disposed = true;
+        _authorizationSubscription?.Dispose();
         StopManualEditDebounce();
         UnsubscribeAllGrants();
         if (_twitchDraft is not null)
@@ -314,6 +318,26 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     }
 
     public void Load() => LoadInternal(dropDraft: null);
+
+    private void OnAuthorizationRefreshed(PlatformAuthorizationRefreshed change)
+    {
+        if (_disposed || SelectedPlatform != change.Platform
+            || !_accountDirectories.TryGetValue(change.Platform, out var directory))
+        {
+            return;
+        }
+
+        var contextId = AuthContextIds.Normalize(change.ContextId);
+        var hadCredentials = Accounts.SelectMany(static card => card.Grants).Any(grant =>
+            grant.Role == change.Role && grant.ContextId == contextId
+            && PlatformAuthRoles.HasCredentials(grant.InitialAccessToken, grant.InitialRefreshToken));
+        if (hadCredentials && directory.LoadAuthorization(change.Role, contextId) is { } account
+            && !PlatformAuthRoles.HasCredentials(account.AccessToken, account.RefreshToken))
+        {
+            Load();
+            RaiseAccountsChanged(change.Platform);
+        }
+    }
 
     internal void DiscardUnsavedManualEdits()
     {
@@ -1262,7 +1286,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     {
         if (!hasAccess && !hasRefresh)
         {
-            return ("Токен отсутствует – нужен повторный вход", StatusSeverity.Warning);
+            return ("Нужно войти заново", StatusSeverity.Warning);
         }
 
         if (scopeMismatch)
@@ -1653,8 +1677,9 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                     }
                     else
                     {
-                        uiGrant?.SetActionStatus("Токен отсутствует – требуется вход.", StatusSeverity.Error);
-                        errors.Add($"{roleLabel}: отсутствуют токены – требуется повторный вход.");
+                        uiGrant?.SetActionStatus("Войдите в аккаунт заново.", StatusSeverity.Error);
+                        errors.Add($"{roleLabel}: нужен повторный вход.");
+                        continue;
                     }
                 }
                 else if (login is { SupportsTokenValidation: true })

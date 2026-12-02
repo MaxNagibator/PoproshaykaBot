@@ -34,7 +34,6 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
     private bool _supportsAccounts;
     private bool _canVerify;
     private bool _hasRoleGrant = true;
-    private bool _hasPendingVerificationInSession;
 
     [ObservableProperty]
     private IReadOnlyList<ChannelAccountOption> _accounts = [];
@@ -104,11 +103,11 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
 
     public bool NeedsVerification => HasAssignedAccount && (_verifiedId != AccountId || !_hasRoleGrant);
 
-    internal bool IsEdited => _saved != (AccountId, ContextId, _verifiedId);
+    private bool HasAssignmentEdits => (_saved.Account, _saved.Context) != (AccountId, ContextId);
 
-    internal bool HasPendingVerificationInSession => _hasPendingVerificationInSession;
+    internal bool IsEdited => HasAssignmentEdits || (_verifiedId is not null && _saved.Verified != _verifiedId);
 
-    internal bool IsPendingVerification => (IsEdited || HasPendingVerificationInSession) && NeedsVerification;
+    internal bool IsPendingVerification => HasAssignmentEdits && NeedsVerification;
 
     internal void AcceptEdits()
     {
@@ -281,7 +280,6 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
         ContextId = contextId;
         _verifiedId = null;
         _hasRoleGrant = hasRoleGrant;
-        _hasPendingVerificationInSession = true;
 
         if (!hasRoleGrant)
         {
@@ -308,14 +306,16 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
         var verifiedId = verified ? result.SubjectId : null;
         SetStatus(verified ? "Доступ подтверждён" : result.FailureReason ?? "Площадка не подтвердила доступ назначенного аккаунта",
             verified ? StatusSeverity.Success : StatusSeverity.Error);
-        if (_verifiedId != verifiedId || _hasPendingVerificationInSession != !verified)
+        if (_verifiedId != verifiedId)
         {
             _verifiedId = verifiedId;
-            _hasPendingVerificationInSession = !verified && HasAssignedAccount;
             OnPropertyChanged(nameof(NeedsVerification));
             OnPropertyChanged(nameof(AccountDisplayName));
             OnPropertyChanged(nameof(SelectedAccount));
-            _onEdited();
+            if (verified && IsEdited)
+            {
+                _onEdited();
+            }
         }
     }
 
@@ -385,7 +385,6 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
         ContextId = AuthContextIds.Default;
         _verifiedId = null;
         _hasRoleGrant = true;
-        _hasPendingVerificationInSession = false;
         SetStatus(DefaultUnassignedNotice(),
             Role == PlatformAuthRole.Bot ? StatusSeverity.Warning : StatusSeverity.None);
         NotifyAccountOptionsChanged();

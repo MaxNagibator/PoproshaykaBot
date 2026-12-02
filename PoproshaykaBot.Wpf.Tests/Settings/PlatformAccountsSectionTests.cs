@@ -1301,6 +1301,38 @@ public sealed class PlatformAccountsSectionTests
     }
 
     [Test]
+    public async Task YouTube_card_stays_visible_and_requires_login_when_credentials_are_rejected()
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "channels.json"));
+        var accounts = new YouTubeAccountsStore(filePath: Path.Combine(_dir.FullName, "youtube-accounts.json"));
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        accounts.Mutate(PlatformAuthRole.Bot, account =>
+        {
+            account.ChannelId = "UC_BOT";
+            account.ChannelTitle = "Saved bot";
+            account.RefreshToken = "old-refresh";
+        });
+
+        using var vm = new PlatformAccountsSectionViewModel(catalog, youtubeAccountsStore: accounts, eventBus: bus)
+        {
+            SelectedPlatform = StreamingPlatform.YouTube,
+        };
+        Assert.That(vm.Accounts.Single().BotBadgeSeverity, Is.EqualTo(StatusSeverity.Info));
+
+        accounts.Mutate(PlatformAuthRole.Bot, account => account.RefreshToken = string.Empty);
+        await bus.PublishAsync(new PlatformAuthorizationRefreshed(StreamingPlatform.YouTube, PlatformAuthRole.Bot, AuthContextIds.Default));
+
+        var card = vm.Accounts.Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(card.DisplayName, Is.EqualTo("Saved bot"));
+            Assert.That(card.Grants.Single().TokenStatusText, Is.EqualTo("Нужно войти заново"));
+            Assert.That(card.BotBadgeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(vm.HasPendingManualEdits, Is.False);
+        }
+    }
+
+    [Test]
     [Apartment(ApartmentState.STA)]
     public void YouTube_card_shows_testing_oauth_warning_only_when_refresh_token_expiry_is_present()
     {

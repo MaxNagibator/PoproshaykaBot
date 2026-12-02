@@ -387,10 +387,12 @@ public sealed class MultistreamAutosaveAndChecksTests
         });
     }
 
-    [TestCase(false, 0)]
-    [TestCase(true, 1)]
-    public async Task ChannelCatalog_CheckPlatformChannelsAsync_skips_already_verified_youtube_roles_unless_forced(
+    [TestCase(false, true, 0)]
+    [TestCase(true, true, 1)]
+    [TestCase(true, false, 1)]
+    public async Task ChannelCatalog_rechecks_saved_youtube_role_only_when_forced_and_keeps_page_clean(
         bool force,
+        bool allowed,
         int expectedVerifyCalls)
     {
         await using var harness = new TestHarness();
@@ -420,18 +422,25 @@ public sealed class MultistreamAutosaveAndChecksTests
         harness.YouTubeAdapter.VerifyHandler = (_, _, _) =>
         {
             verifyCalls++;
-            return new(true, "UC_BOT");
+            return allowed ? new(true, "UC_BOT") : new(false, null, "Проверка доступа не удалась.");
         };
 
         harness.Catalog.SelectedPlatform = StreamingPlatform.YouTube;
         harness.Catalog.Load();
 
         var state = await harness.Catalog.CheckPlatformChannelsAsync(StreamingPlatform.YouTube, force);
+        var canLeave = await harness.Page.TrySaveUnsavedChangesAsync();
+        var role = harness.Catalog.VisibleChannels.Single().Roles.Single(r => r.Role == PlatformAuthRole.Bot);
 
         Assert.Multiple(() =>
         {
             Assert.That(verifyCalls, Is.EqualTo(expectedVerifyCalls));
-            Assert.That(state.Severity, Is.EqualTo(StatusSeverity.Success));
+            Assert.That(state.Severity, Is.EqualTo(allowed ? StatusSeverity.Success : StatusSeverity.Error));
+            Assert.That(role.NeedsVerification, Is.EqualTo(!allowed));
+            Assert.That(harness.Page.HasUnsavedChanges, Is.False);
+            Assert.That(canLeave, Is.True);
+            Assert.That(harness.CatalogStore.FindEntry(new(StreamingPlatform.YouTube, "UC_1"))?.BotVerifiedSubjectId,
+                Is.EqualTo("UC_BOT"));
         });
     }
 

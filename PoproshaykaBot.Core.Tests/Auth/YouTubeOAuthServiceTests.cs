@@ -368,7 +368,7 @@ public sealed class YouTubeOAuthServiceTests
     }
 
     [Test]
-    public async Task GetAccessTokenAsync_WhenGoogleReturnsInvalidGrant_ClearsAccountTokensAndRespectsCooldown()
+    public async Task GetAccessTokenAsync_WhenGoogleReturnsInvalidGrant_KeepsAccountAndClearsSharedTokens()
     {
         _accountsStore.Mutate(PlatformAuthRole.Bot, account =>
         {
@@ -377,6 +377,14 @@ public sealed class YouTubeOAuthServiceTests
             account.ChannelId = "UCbot";
             account.ChannelTitle = "BotChan";
             account.AccessTokenExpiresAt = _clock.UtcNow.AddMinutes(-10);
+            account.BrowserProfileName = "browser-profile";
+        });
+        _accountsStore.Mutate(PlatformAuthRole.Broadcaster, account =>
+        {
+            account.AccessToken = "sibling-access";
+            account.RefreshToken = "revoked-refresh";
+            account.ChannelId = "UCbot";
+            account.ChannelTitle = "BotChan";
         });
 
         _handler.Responder = (_, _) => MakeJson(HttpStatusCode.BadRequest, """
@@ -389,6 +397,7 @@ public sealed class YouTubeOAuthServiceTests
         var first = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
         var second = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
         var account = _accountsStore.LoadBot();
+        var retained = _accountsStore.ListAccounts().Single();
 
         using (Assert.EnterMultipleScope())
         {
@@ -396,9 +405,38 @@ public sealed class YouTubeOAuthServiceTests
             Assert.That(second, Is.Null);
             Assert.That(account.AccessToken, Is.Empty);
             Assert.That(account.RefreshToken, Is.Empty);
-            Assert.That(account.ChannelId, Is.Empty);
+            Assert.That(account.ChannelId, Is.EqualTo("UCbot"));
+            Assert.That(account.BrowserProfileName, Is.EqualTo("browser-profile"));
+            Assert.That(retained.DisplayName, Is.EqualTo("BotChan"));
+            Assert.That(retained.Authorizations, Has.Count.EqualTo(2));
+            Assert.That(retained.Authorizations.All(static grant => !grant.HasToken), Is.True);
             Assert.That(_handler.Requests, Has.Count.EqualTo(1));
         }
+    }
+
+    [Test]
+    public async Task GetAccessTokenAsync_WhenInvalidGrantArrivesAfterNewLogin_KeepsNewAuthorization()
+    {
+        _accountsStore.Mutate(PlatformAuthRole.Bot, account =>
+        {
+            account.ChannelId = "UCbot";
+            account.RefreshToken = "revoked-refresh";
+        });
+        _handler.Responder = (_, _) =>
+        {
+            _accountsStore.Mutate(PlatformAuthRole.Bot, account =>
+            {
+                account.AccessToken = "new-access";
+                account.RefreshToken = "new-refresh";
+                account.AccessTokenExpiresAt = _clock.UtcNow.AddHours(1);
+            });
+            return MakeJson(HttpStatusCode.BadRequest, """{"error":"invalid_grant"}""");
+        };
+
+        Assert.That(await _service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.Null);
+        Assert.That(await _service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.EqualTo("new-access"));
+        Assert.That(_accountsStore.LoadBot().RefreshToken, Is.EqualTo("new-refresh"));
+        Assert.That(_handler.Requests, Has.Count.EqualTo(1));
     }
 
     [Test]

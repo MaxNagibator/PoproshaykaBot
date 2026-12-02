@@ -68,12 +68,7 @@ public interface IOAuthTokenRefreshStrategy<in TAccount>
 
     OAuthRefreshFailureKind ClassifyFailure(Exception exception);
 
-    Task OnRefreshTokenRejectedAsync(PlatformAuthRole role, Exception exception, CancellationToken ct);
-
-    Task OnRefreshTokenRejectedAsync(PlatformAuthRole role, string contextId, Exception exception, CancellationToken ct)
-    {
-        return OnRefreshTokenRejectedAsync(role, exception, ct);
-    }
+    void OnRefreshTokenRejected(PlatformAuthRole role, string contextId, string refreshToken, Exception exception);
 
     void OnCredentialsRejected(PlatformAuthRole role, Exception exception, DateTimeOffset pausedUntil);
 

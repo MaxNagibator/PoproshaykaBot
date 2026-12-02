@@ -258,21 +258,27 @@ public sealed class YouTubeOAuthTokenRefresher : IDisposable
             };
         }
 
-        public Task OnRefreshTokenRejectedAsync(PlatformAuthRole role, Exception exception, CancellationToken ct)
+        public void OnRefreshTokenRejected(PlatformAuthRole role, string contextId, string refreshToken, Exception exception)
         {
-            return OnRefreshTokenRejectedAsync(role, AuthContextIds.Default, exception, ct);
-        }
+            var sync = accountsStore.MutateAndSyncSharedRefreshToken(
+                role, contextId, refreshToken,
+                YouTubeOAuthRoleHelpers.ClearCredentials, YouTubeOAuthRoleHelpers.ClearCredentials);
 
-        public Task OnRefreshTokenRejectedAsync(PlatformAuthRole role, string contextId, Exception exception, CancellationToken ct)
-        {
             logger.LogWarning(
                 exception,
-                "Google отозвал refresh-токен YouTube роли {Role} (контекст {ContextId}, invalid_grant) – сохранённая авторизация очищается.",
+                "Google отклонил refresh-токен YouTube роли {Role} (контекст {ContextId}, invalid_grant)",
                 role,
                 contextId);
 
-            accountWriter.ClearAccount(role, contextId, publishAuthorizationRefreshed: true);
-            return Task.CompletedTask;
+            if (sync.Applied)
+            {
+                statusReporter.Report(role, "Срок входа в YouTube истёк или доступ был отозван. Войдите в аккаунт заново.");
+                _ = eventBus.PublishAsync(new PlatformAuthorizationRefreshed(StreamingPlatform.YouTube, role, contextId));
+                foreach (var sibling in sync.SyncedSiblings)
+                {
+                    _ = eventBus.PublishAsync(new PlatformAuthorizationRefreshed(StreamingPlatform.YouTube, sibling.Role, sibling.ContextId));
+                }
+            }
         }
 
         public void OnCredentialsRejected(PlatformAuthRole role, Exception exception, DateTimeOffset pausedUntil)

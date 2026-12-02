@@ -133,6 +133,8 @@ public sealed class TwitchOAuthServiceTests
             Assert.That(bot.AccessToken, Is.Empty);
             Assert.That(bot.RefreshToken, Is.Empty);
             Assert.That(bot.AccessTokenExpiresAt, Is.Null);
+            Assert.That(bot.UserId, Is.EqualTo("bot-id"));
+            Assert.That(bot.Login, Is.EqualTo("bot-login"));
         }
 
         await _eventBus.Received(1)
@@ -254,6 +256,35 @@ public sealed class TwitchOAuthServiceTests
 
         Assert.That(_handler.Requests, Has.Count.EqualTo(requestsBefore + 1),
             "Успешное обновление снимает выдержку, накопленную прошлыми сбоями");
+    }
+
+    [TestCase("100", "renamed", "100", true)]
+    [TestCase("100", "streamer", "999", false)]
+    [TestCase("", "STREAMER", "100", true)]
+    [TestCase("", "other", "999", false)]
+    public async Task RefreshBroadcaster_UsesSavedAccountIdentityWhileAnotherChannelIsActive(
+        string savedId, string validatedLogin, string validatedId, bool accepted)
+    {
+        _settings.Twitch.Channel = "active-channel";
+        _accountsStore.Mutate(PlatformAuthRole.Broadcaster, account =>
+        {
+            account.Login = "streamer";
+            account.UserId = savedId;
+            account.RefreshToken = "streamer-refresh";
+        });
+
+        _handler.Responder = request => request.RequestUri!.AbsoluteUri.Contains("validate", StringComparison.Ordinal)
+            ? MakeJson(HttpStatusCode.OK, $$"""{"login":"{{validatedLogin}}","user_id":"{{validatedId}}","scopes":[],"expires_in":3600}""")
+            : MakeJson(HttpStatusCode.OK, """{"access_token":"fresh-access","refresh_token":"fresh-refresh","scope":[],"expires_in":3600}""");
+
+        var token = await _service.GetAccessTokenAsync(PlatformAuthRole.Broadcaster);
+        var saved = _accountsStore.LoadBroadcaster();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(token, Is.EqualTo(accepted ? "fresh-access" : null));
+            Assert.That(saved.UserId, Is.EqualTo(accepted ? validatedId : savedId));
+            Assert.That(saved.RefreshToken, Is.EqualTo(accepted ? "fresh-refresh" : "streamer-refresh"));
+        }
     }
 
     [Test]

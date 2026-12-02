@@ -4,15 +4,19 @@ internal static class YouTubeOAuthRoleHelpers
 {
     public static void ClearAccountInPlace(YouTubeAccountSettings account)
     {
-        ArgumentNullException.ThrowIfNull(account);
-
-        account.AccessToken = string.Empty;
-        account.RefreshToken = string.Empty;
+        ClearCredentials(account);
         account.ChannelId = string.Empty;
         account.ChannelTitle = string.Empty;
+        account.BrowserProfileName = null;
+    }
+
+    public static void ClearCredentials(YouTubeAccountSettings account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        account.AccessToken = string.Empty;
+        account.RefreshToken = string.Empty;
         account.StoredScopes = [];
         account.AccessTokenExpiresAt = null;
         account.RefreshTokenExpiresAtUtc = null;
-        account.BrowserProfileName = null;
     }
 }

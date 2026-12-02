@@ -18,11 +18,16 @@ internal static class OAuthRoleHelpers
 
     public static void ClearAccountInPlace(TwitchAccountSettings account)
     {
-        account.AccessToken = string.Empty;
-        account.RefreshToken = string.Empty;
+        ClearCredentials(account);
         account.Login = string.Empty;
         account.UserId = string.Empty;
         account.BrowserProfileName = null;
+    }
+
+    public static void ClearCredentials(TwitchAccountSettings account)
+    {
+        account.AccessToken = string.Empty;
+        account.RefreshToken = string.Empty;
         account.StoredScopes = [];
         account.AccessTokenExpiresAt = null;
     }
