@@ -14,8 +14,45 @@
              d:DesignWidth="380"
              d:DesignHeight="420">
 
+    <UserControl.InputBindings>
+        <KeyBinding Key="F" Modifiers="Control" Command="{Binding ToggleSearchPanelCommand}" />
+    </UserControl.InputBindings>
+
     <UserControl.Resources>
         <infra:BindingProxy x:Key="ViewModelProxy" Data="{Binding}" />
+        <ContextMenu x:Key="MessageMenu"
+                     x:Shared="False"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="Копировать сообщение"
+                      Command="{Binding Data.CopyMessageCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Открыть профиль автора"
+                      IsEnabled="{Binding HasUserLink}"
+                      Command="{Binding OpenUserCommand}"
+                      Visibility="{Binding Data.IsAuthorHistory, Source={StaticResource ViewModelProxy}, Converter={StaticResource InverseBoolToVisibility}}" />
+            <MenuItem Header="Открыть запись на этом времени"
+                      Command="{Binding Data.OpenRecordingCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Открыть ссылку"
+                      IsEnabled="{Binding HasLinks}"
+                      ItemsSource="{Binding Links}">
+                <MenuItem.ItemContainerStyle>
+                    <Style TargetType="MenuItem">
+                        <Setter Property="Header" Value="{Binding OriginalString}" />
+                        <Setter Property="ToolTip" Value="{Binding OriginalString}" />
+                        <Setter Property="Command" Value="{Binding Data.OpenMessageLinkCommand, Source={StaticResource ViewModelProxy}}" />
+                        <Setter Property="CommandParameter" Value="{Binding}" />
+                        <Setter Property="HeaderTemplate">
+                            <Setter.Value>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" MaxWidth="320" TextTrimming="CharacterEllipsis" />
+                                </DataTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </MenuItem.ItemContainerStyle>
+            </MenuItem>
+        </ContextMenu>
         <DataTemplate DataType="{x:Type chat:ChatFeedMessageItemViewModel}">
             <Border Margin="0,0,4,0"
                     Padding="{Binding Data.FeedItemPadding, Source={StaticResource ViewModelProxy}}">
@@ -82,6 +119,7 @@
                                     Padding="0"
                                     MinHeight="0"
                                     Margin="0,0,4,0"
+                                    IsTabStop="False"
                                     Cursor="Hand"
                                     VerticalAlignment="Center"
                                     IsEnabled="{Binding HasUserLink, Mode=OneWay}"
@@ -228,6 +266,7 @@
         </DockPanel>
 
         <ItemsControl DockPanel.Dock="Top"
+                      Visibility="{Binding IsAuthorHistory, Converter={StaticResource InverseBoolToVisibility}}"
                       ItemsSource="{Binding SourceStatuses}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
@@ -257,6 +296,7 @@
                                             <MultiDataTrigger.Conditions>
                                                 <Condition Binding="{Binding HasAction}" Value="True" />
                                                 <Condition Binding="{Binding Data.IsEmpty, Source={StaticResource ViewModelProxy}}" Value="True" />
+                                                <Condition Binding="{Binding Data.HasActiveSearch, Source={StaticResource ViewModelProxy}}" Value="False" />
                                             </MultiDataTrigger.Conditions>
                                             <Setter Property="Visibility" Value="Visible" />
                                         </MultiDataTrigger>
@@ -268,6 +308,54 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
+
+        <Grid DockPanel.Dock="Top"
+              Margin="0,0,0,6"
+              Visibility="{Binding IsSearchPanelOpen, Converter={StaticResource BoolToVisibility}}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Label Content="Текст"
+                   Target="{Binding ElementName=MessageSearchBox}"
+                   Margin="0,0,8,0"
+                   VerticalAlignment="Center"
+                   Foreground="{DynamicResource Fg.Secondary}" />
+            <TextBox x:Name="MessageSearchBox"
+                     Grid.Column="1"
+                     Style="{StaticResource TextBox.Form}"
+                     AutomationProperties.Name="Поиск по тексту сообщения"
+                     IsVisibleChanged="OnMessageSearchVisibilityChanged"
+                     Text="{Binding MessageSearch, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=250}" />
+            <Label Grid.Row="1"
+                   Content="Автор"
+                   Target="{Binding ElementName=AuthorSearchBox}"
+                   Margin="0,4,8,0"
+                   Visibility="{Binding IsAuthorHistory, Converter={StaticResource InverseBoolToVisibility}}"
+                   VerticalAlignment="Center"
+                   Foreground="{DynamicResource Fg.Secondary}" />
+            <TextBox x:Name="AuthorSearchBox"
+                     Grid.Row="1"
+                     Grid.Column="1"
+                     Margin="0,4,0,0"
+                     Style="{StaticResource TextBox.Form}"
+                     Visibility="{Binding IsAuthorHistory, Converter={StaticResource InverseBoolToVisibility}}"
+                     AutomationProperties.Name="Фильтр по имени или идентификатору автора"
+                     Text="{Binding AuthorSearch, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=250}" />
+            <Button Grid.Row="2"
+                    Grid.Column="1"
+                    Style="{StaticResource Button.Ghost}"
+                    Content="Сбросить поиск"
+                    Command="{Binding ClearFeedSearchCommand}"
+                    HorizontalAlignment="Left"
+                    MinHeight="24"
+                    Padding="6,2" />
+        </Grid>
 
         <Border x:Name="AppearancePanel"
                 Style="{StaticResource Card.Inset}"
@@ -344,11 +432,19 @@
                      Background="Transparent"
                      Padding="0"
                      HorizontalContentAlignment="Stretch"
+                     AutomationProperties.Name="Сообщения чата"
+                     KeyboardNavigation.TabNavigation="Once"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.CanContentScroll="True"
                      VirtualizingStackPanel.IsVirtualizing="True"
                      VirtualizingStackPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Item"
                      ScrollViewer.ScrollChanged="OnFeedScrollChanged">
+                <ListBox.InputBindings>
+                    <KeyBinding Key="C" Modifiers="Control"
+                                Command="{Binding CopyMessageCommand}"
+                                CommandParameter="{Binding SelectedItem, ElementName=FeedListBox}" />
+                </ListBox.InputBindings>
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -357,20 +453,40 @@
                         <Setter Property="Margin" Value="0" />
                         <Setter Property="Background" Value="Transparent" />
                         <Setter Property="BorderThickness" Value="0" />
-                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Focusable" Value="{Binding IsMessage}" />
+                        <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}" />
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
-                                    <ContentPresenter />
+                                    <Border x:Name="RowBorder"
+                                            Background="{TemplateBinding Background}"
+                                            BorderThickness="1"
+                                            BorderBrush="Transparent"
+                                            CornerRadius="{DynamicResource Radius.S}">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource Accent.Soft}" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                            <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource Accent.Primary}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Setter.Value>
                         </Setter>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsMessage}" Value="True">
+                                <Setter Property="ContextMenu" Value="{StaticResource MessageMenu}" />
+                            </DataTrigger>
+                        </Style.Triggers>
                     </Style>
                 </ListBox.ItemContainerStyle>
             </ListBox>
 
             <controls:EmptyState Icon="MessagesSquare"
-                                 Heading="Сообщений пока нет"
+                                 Heading="{Binding FeedEmptyHeading}"
                                  DescriptionMaxWidth="280"
                                  HorizontalAlignment="Center"
                                  VerticalAlignment="Center"

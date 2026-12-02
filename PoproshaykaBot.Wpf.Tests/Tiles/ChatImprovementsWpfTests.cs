@@ -473,6 +473,90 @@ internal sealed class ChatImprovementsWpfTests
         };
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void MultiplatformChatTile_SearchesBeyondVisibleMessagesAndRespectsHistorySetting(bool showHistory)
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-feed-search.json"));
+        var historySettings = new StaticHistorySettings(new ChatSettings { ShowHistoryInApp = showHistory });
+        using var history = new ChatHistoryManager(settings, bus, historySettings);
+        var start = DateTime.UtcNow.AddMinutes(-10);
+        var scope = ChatHistoryScope.ForTwitch("100", "test");
+        history.ImportHistory(scope, [Message("historical", "Кира", "Историческая Смета", -1)]);
+        history.AddMessage(Message("older", "Кира", "Смета", 0));
+        history.AddMessage(Message("other-author", "Иван", "Смета", 1));
+        for (var i = 0; i < MultiplatformChatTileViewModel.MaxFeedItems; i++)
+        {
+            history.AddMessage(Message($"new-{i}", "Кира", "Новое сообщение", i + 2));
+        }
+
+        using var tile = new MultiplatformChatTileViewModel(history, bus, historySettings);
+        Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Any(message => message.Key.MessageId == "older"), Is.False);
+        tile.MessageSearch = "СМЕТА";
+        tile.AuthorSearch = "@кира";
+        Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Select(message => message.Key.MessageId),
+            Is.EqualTo(showHistory ? new[] { "historical", "older" } : new[] { "older" }));
+
+        tile.AuthorSearch = "неизвестный";
+        Assert.That(tile.IsEmpty, Is.True);
+        Assert.That(tile.FeedEmptyHeading, Is.EqualTo("Совпадений нет"));
+        tile.ClearFeedSearchCommand.Execute(null);
+        Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Count(), Is.EqualTo(MultiplatformChatTileViewModel.MaxFeedItems));
+
+        tile.OpenAuthorHistory([new(StreamingPlatform.Twitch, "Кира")]);
+        tile.MessageSearch = "смета";
+        Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Select(message => message.Key.MessageId),
+            Is.EqualTo(showHistory ? new[] { "historical", "older" } : new[] { "older" }));
+
+        ChatMessageData Message(string id, string author, string text, int seconds) => new()
+        {
+            Platform = scope.Platform,
+            Channel = scope.ChannelName,
+            ChannelId = scope.ChannelId,
+            MessageId = id,
+            Timestamp = start.AddSeconds(seconds),
+            UserId = author,
+            DisplayName = author,
+            Message = text,
+        };
+    }
+
+    [Test]
+    public async Task MultiplatformChatTile_CopiesTextAndOpensWebLinksAndTimedYouTubePlayback()
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-feed-actions.json"));
+        using var history = new ChatHistoryManager(settings, bus);
+        var start = DateTime.UtcNow.AddMinutes(-4);
+        const string text = "Ссылки (https://example.test/one), http://example.test/two. file:///somewhere";
+        history.AddMessage(new()
+        {
+            Platform = StreamingPlatform.YouTube,
+            Channel = "YouTube",
+            ChannelId = "UC1",
+            MessageId = "message",
+            UserId = "author",
+            DisplayName = "Автор",
+            Message = text,
+            Timestamp = start.AddSeconds(42),
+            StreamStartedAtUtc = start,
+            StreamId = "abc123",
+        });
+        var clipboard = new StubClipboard();
+        var launcher = new StubShellLauncher();
+        using var tile = new MultiplatformChatTileViewModel(history, bus, clipboard: clipboard, shellLauncher: launcher);
+        var row = tile.Items.OfType<ChatFeedMessageItemViewModel>().Single();
+        tile.CopyMessageCommand.Execute(row);
+        tile.OpenMessageLinkCommand.Execute(row.Links[0]);
+        tile.OpenMessageLinkCommand.Execute(new Uri("file:///C:/test"));
+        await tile.OpenRecordingCommand.ExecuteAsync(row);
+
+        Assert.That(clipboard.Text, Is.EqualTo(text));
+        Assert.That(row.Links.Select(link => link.AbsoluteUri), Is.EqualTo(new[] { "https://example.test/one", "http://example.test/two" }));
+        Assert.That(launcher.Opened, Is.EqualTo(new[] { "https://example.test/one", "https://www.youtube.com/watch?v=abc123&t=42s" }));
+    }
+
     [Test]
     public async Task MultiplatformChatTile_TracksEachSourceAndRejectsAnOutdatedConnectAction()
     {
@@ -820,9 +904,26 @@ internal sealed class ChatImprovementsWpfTests
 
     private sealed class StubShellLauncher : IShellLauncher
     {
-        public bool Open(string pathOrUrl) => true;
+        public List<string> Opened { get; } = [];
+
+        public bool Open(string pathOrUrl)
+        {
+            Opened.Add(pathOrUrl);
+            return true;
+        }
         public bool Reveal(string path) => true;
         public bool Start(string executable, params string[] arguments) => true;
+    }
+
+    private sealed class StubClipboard : IClipboardService
+    {
+        public string? Text { get; private set; }
+
+        public bool TrySetText(string? text)
+        {
+            Text = text;
+            return true;
+        }
     }
 
     private sealed class StubDialogService : IDialogService

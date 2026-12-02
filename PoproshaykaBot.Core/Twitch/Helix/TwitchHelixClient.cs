@@ -81,6 +81,31 @@ public abstract class TwitchHelixClient(IHttpClientFactory httpClientFactory, IL
         return results;
     }
 
+    public async Task<string?> GetArchiveVideoIdAsync(string broadcasterId, string streamId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(broadcasterId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
+        var uri = $"{TwitchEndpoints.HelixVideos}?user_id={Uri.EscapeDataString(broadcasterId)}&type=archive&first=100";
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
+        string? cursor = null;
+
+        do
+        {
+            var request = cursor is null ? uri : $"{uri}&after={Uri.EscapeDataString(cursor)}";
+            var page = await GetRawAsync<HelixEnvelope<HelixArchiveDto>>(request, cancellationToken).ConfigureAwait(false);
+            var archive = page?.Data?.FirstOrDefault(video => string.Equals(video.StreamId, streamId, StringComparison.Ordinal));
+            if (archive is not null)
+            {
+                return archive.Id;
+            }
+
+            cursor = page?.Pagination?.Cursor;
+        }
+        while (!string.IsNullOrEmpty(cursor) && cursors.Add(cursor));
+
+        return null;
+    }
+
     public async Task<ChannelInfo?> GetChannelInfoAsync(string broadcasterId, CancellationToken cancellationToken = default)
     {
         var dto = await GetSingleAsync<HelixChannelDto>($"{TwitchEndpoints.HelixChannels}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}",

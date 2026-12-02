@@ -11,6 +11,7 @@ public static class TwitchEndpoints
     public const string EventSubWebSocket = "wss://eventsub.wss.twitch.tv/ws";
     public const string HelixUsers = "helix/users";
     public const string HelixStreams = "helix/streams";
+    public const string HelixVideos = "helix/videos";
     public const string HelixChannels = "helix/channels";
     public const string HelixGames = "helix/games";
     public const string HelixSearchCategories = "helix/search/categories";

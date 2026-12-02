@@ -1,6 +1,9 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using KeepShell.Services.Platform;
 using MahApps.Metro.IconPacks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Chat.History;
@@ -17,6 +20,8 @@ using PoproshaykaBot.Core.Server.Images;
 using PoproshaykaBot.Core.Settings.Obs;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Statistics;
+using PoproshaykaBot.Core.Twitch;
+using PoproshaykaBot.Core.Twitch.Helix;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.Infrastructure.Platforms;
@@ -47,6 +52,11 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
     private readonly IPlatformAuthRegistry? _authRegistry;
     private readonly ChannelCatalogStore? _channelCatalog;
     private readonly IReadOnlyList<IPlatformEnablementSource> _enablementSources;
+    private readonly IClipboardService? _clipboard;
+    private readonly IShellLauncher? _shellLauncher;
+    private readonly IDialogService? _dialogService;
+    private readonly ITwitchHelixClient? _twitchHelix;
+    private readonly ILogger<MultiplatformChatTileViewModel>? _logger;
     private readonly List<IDisposable> _subscriptions = [];
     private readonly List<ChatFeedItemViewModel> _allItems = [];
     private readonly ChatFeedHistoryBoundaryItemViewModel _historyBoundaryItem = new();
@@ -100,7 +110,12 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         IBotConnectionController? connectionController = null,
         IPlatformAuthRegistry? authRegistry = null,
         ChannelCatalogStore? channelCatalog = null,
-        IEnumerable<IPlatformEnablementSource>? enablementSources = null)
+        IEnumerable<IPlatformEnablementSource>? enablementSources = null,
+        IClipboardService? clipboard = null,
+        IShellLauncher? shellLauncher = null,
+        IDialogService? dialogService = null,
+        [FromKeyedServices(TwitchEndpoints.HelixBotClient)] ITwitchHelixClient? twitchHelix = null,
+        ILogger<MultiplatformChatTileViewModel>? logger = null)
         : base(TileTypeId, "Общий чат", minWidth: 280, minHeight: 220)
     {
         ArgumentNullException.ThrowIfNull(chatHistory);
@@ -117,6 +132,11 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         _authRegistry = authRegistry;
         _channelCatalog = channelCatalog;
         _enablementSources = enablementSources?.ToArray() ?? [];
+        _clipboard = clipboard;
+        _shellLauncher = shellLauncher;
+        _dialogService = dialogService;
+        _twitchHelix = twitchHelix;
+        _logger = logger;
         _obsChatSettings = obsChatStore?.Load();
         PlatformOptions = PlatformFilterOption.ForRegistry(platformRegistry);
 
@@ -130,6 +150,10 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             PackIconLucideKind.ALargeSmall,
             ToggleAppearancePanelCommand,
             "Шрифт и настройки отображения ленты"));
+        HeaderActions.Add(new ToolbarItemViewModel(
+            PackIconLucideKind.Search,
+            ToggleSearchPanelCommand,
+            "Поиск в истории чата"));
 
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatHistoryLoaded>(OnChatHistoryLoaded));
         _subscriptions.Add(eventBus.SubscribeOnUi<ChatMessageReceived>(OnChatMessageReceived));
@@ -180,6 +204,8 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
     public event EventHandler<PlatformUserKey>? UserRequested;
 
     public event EventHandler? ScrollToBottomRequested;
+
+    public event EventHandler? FeedRefreshed;
 
     public event EventHandler<StreamingPlatform>? ConnectionRequested;
 
@@ -635,12 +661,13 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
 
         if (existing is not null)
         {
+            var wasVisible = HasActiveSearch && Items.Contains(existing);
             existing.MessageText = entry.Message;
             ApplyMessageImage(existing);
 
-            if (messageEvent.IsReplacement)
+            if (HasActiveSearch && (wasVisible || MatchesCurrentSearch(entry)))
             {
-                return;
+                RebuildVisibleItems();
             }
 
             return;
@@ -649,6 +676,11 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         var item = CreateMessageItem(entry);
         InsertLiveMessage(item);
         TrimPlatformItems();
+        if (HasActiveSearch && !MatchesCurrentSearch(entry))
+        {
+            return;
+        }
+
         RebuildVisibleItems();
 
         if (Items.Contains(item))
@@ -692,7 +724,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             }
         }
 
-        if (!removed)
+        if (!removed && !HasActiveSearch)
         {
             return;
         }
@@ -715,7 +747,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
             }
         }
 
-        if (!removed)
+        if (!removed && !HasActiveSearch)
         {
             return;
         }
@@ -910,12 +942,13 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
     private void RebuildVisibleItems()
     {
         var filter = SelectedPlatformFilter?.Platform;
-        var filtered = new List<ChatFeedItemViewModel>(Math.Min(MaxFeedItems, _allItems.Count));
+        var items = HasActiveSearch ? FindSearchResults() : _allItems;
+        var filtered = new List<ChatFeedItemViewModel>(Math.Min(MaxFeedItems, items.Count));
         var remainingMessages = MaxFeedItems;
 
-        for (var i = _allItems.Count - 1; i >= 0; i--)
+        for (var i = items.Count - 1; i >= 0; i--)
         {
-            var item = _allItems[i];
+            var item = items[i];
             if (filter is not null && item.PlatformFilterKey != filter)
             {
                 continue;
@@ -939,6 +972,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         var target = BuildItemsWithStreamDividers(filtered);
         SyncVisibleItems(target);
         OnPropertyChanged(nameof(IsEmpty));
+        FeedRefreshed?.Invoke(this, EventArgs.Empty);
     }
 
     private List<ChatFeedItemViewModel> BuildItemsWithStreamDividers(List<ChatFeedItemViewModel> filtered)

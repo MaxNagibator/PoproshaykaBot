@@ -459,4 +459,7 @@ internal static partial class AppLog
 
     [LoggerMessage(EventId = 1812, Level = LogLevel.Error, Message = "Ошибка переноса баллов между источниками")]
     public static partial void UserPointsTransferFailed(this ILogger logger, Exception? exception);
+
+    [LoggerMessage(EventId = 1813, Level = LogLevel.Warning, Message = "Не удалось проверить доступность записи эфира")]
+    public static partial void ChatRecordingLookupFailed(this ILogger logger, Exception? exception);
 }

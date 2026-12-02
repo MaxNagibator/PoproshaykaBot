@@ -17,6 +17,7 @@ using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.Infrastructure.Platforms;
 using PoproshaykaBot.Wpf.ViewModels.Dialogs;
+using PoproshaykaBot.Wpf.ViewModels.Tiles;
 using Serilog;
 using System.Collections.ObjectModel;
 using System.Globalization;
@@ -47,6 +48,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private readonly IAccountLinkingService? _accountLinking;
     private readonly PointsTransferService _pointsTransfer;
     private readonly ILogger<UserStatisticsPageViewModel>? _logger;
+    private readonly Func<MultiplatformChatTileViewModel>? _createChatFeed;
     private readonly List<UserStatisticsRowViewModel> _allRows = [];
     private readonly ObservableCollection<UserStatisticsRowViewModel> _rows = [];
     private readonly ObservableCollection<UserStatisticsSliceOption> _sliceOptions = [];
@@ -66,6 +68,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     [NotifyPropertyChangedFor(nameof(CanManageLinks))]
     [NotifyCanExecuteChangedFor(nameof(ApplyAdjustmentCommand))]
     [NotifyCanExecuteChangedFor(nameof(LinkAccountCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenChatHistoryCommand))]
     [NotifyPropertyChangedFor(nameof(RankLadderSteps))]
     [NotifyPropertyChangedFor(nameof(RankLadderToggleText))]
     private UserStatisticsRowViewModel? _selectedRow;
@@ -180,7 +183,8 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         ChannelCatalogStore? channelCatalog = null,
         IAccountLinkingService? accountLinking = null,
         ILogger<UserStatisticsPageViewModel>? logger = null,
-        PointsTransferService? pointsTransfer = null)
+        PointsTransferService? pointsTransfer = null,
+        Func<MultiplatformChatTileViewModel>? createChatFeed = null)
     {
         _userStatistics = userStatistics;
         _statisticsAutoSaver = statisticsAutoSaver;
@@ -198,6 +202,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         _accountLinking = accountLinking;
         _logger = logger;
         _pointsTransfer = pointsTransfer ?? new PointsTransferService(userStatistics, eventBus, statisticsAutoSaver);
+        _createChatFeed = createChatFeed;
         _isBalanceExpanded = settings.GetBool(SettingsKeys.UserBalanceExpanded, true);
         _isSummaryExpanded = settings.GetBool(SettingsKeys.UserSummaryExpanded, true);
 
@@ -288,6 +293,23 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         : "Пользователи появятся здесь, когда бот начнёт собирать сообщения чата.";
 
     public bool HasSelectedRow => SelectedRow is not null;
+
+    public bool CanOpenChatHistory => _createChatFeed is not null && SelectedRow is not null;
+
+    [RelayCommand(CanExecute = nameof(CanOpenChatHistory))]
+    private async Task OpenChatHistoryAsync()
+    {
+        if (_createChatFeed is null || SelectedRow is not { } row)
+        {
+            return;
+        }
+
+        using var feed = _createChatFeed();
+        feed.OpenAuthorHistory(row.Aggregate.Accounts.Select(static account => account.Key));
+        var dialog = new UserChatHistoryDialogViewModel(row.Name, feed);
+        feed.UserRequested += (_, _) => dialog.CloseCommand.Execute(null);
+        await _dialogService.ShowAsync(dialog);
+    }
 
     public string? EmptyActionText => "Сбросить фильтр";
 

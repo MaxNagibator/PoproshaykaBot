@@ -1,5 +1,6 @@
 ﻿using KeepShell.Views;
 using PoproshaykaBot.Wpf.ViewModels.Tiles;
+using PoproshaykaBot.Wpf.ViewModels.Tiles.Chat;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -8,10 +9,9 @@ namespace PoproshaykaBot.Wpf.Views.Tiles;
 
 public partial class MultiplatformChatTileView : UserControl, IView<MultiplatformChatTileViewModel>
 {
-    private const double BottomSnapThresholdDip = 32.0;
-
     private MultiplatformChatTileViewModel? _viewModel;
     private ScrollViewer? _scrollViewer;
+    private ChatFeedItemViewModel? _scrollAnchor;
     private bool _programmaticScroll;
 
     public MultiplatformChatTileView()
@@ -28,8 +28,7 @@ public partial class MultiplatformChatTileView : UserControl, IView<Multiplatfor
 
         if (_viewModel is not null)
         {
-            _viewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
-            _viewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
+            AttachViewModelEvents();
 
             if (_viewModel.IsPinnedToBottom)
             {
@@ -40,25 +39,55 @@ public partial class MultiplatformChatTileView : UserControl, IView<Multiplatfor
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        if (_viewModel is not null)
+        DetachViewModelEvents();
+    }
+
+    private void OnMessageSearchVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is true && IsLoaded)
         {
-            _viewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            MessageSearchBox.Focus();
         }
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (_viewModel is not null)
+        DetachViewModelEvents();
+        _viewModel = DataContext as MultiplatformChatTileViewModel;
+        _scrollAnchor = null;
+        AttachViewModelEvents();
+    }
+
+    private void AttachViewModelEvents()
+    {
+        DetachViewModelEvents();
+        if (_viewModel is { } viewModel)
         {
-            _viewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            viewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
+            viewModel.FeedRefreshed += OnFeedRefreshed;
+        }
+    }
+
+    private void DetachViewModelEvents()
+    {
+        if (_viewModel is { } viewModel)
+        {
+            viewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            viewModel.FeedRefreshed -= OnFeedRefreshed;
+        }
+    }
+
+    private void OnFeedRefreshed(object? sender, EventArgs e)
+    {
+        if (_viewModel is not { IsPinnedToBottom: false } || _scrollViewer is null || _scrollAnchor is null)
+        {
+            return;
         }
 
-        _viewModel = DataContext as MultiplatformChatTileViewModel;
-
-        if (_viewModel is not null)
+        var index = FeedListBox.Items.IndexOf(_scrollAnchor);
+        if (index >= 0 && index != (int)_scrollViewer.VerticalOffset)
         {
-            _viewModel.ScrollToBottomRequested -= OnScrollToBottomRequested;
-            _viewModel.ScrollToBottomRequested += OnScrollToBottomRequested;
+            _scrollViewer.ScrollToVerticalOffset(index);
         }
     }
 
@@ -69,6 +98,7 @@ public partial class MultiplatformChatTileView : UserControl, IView<Multiplatfor
 
     private void ScrollToBottom()
     {
+        _scrollAnchor = null;
         _scrollViewer ??= FindScrollViewer(FeedListBox);
 
         if (_scrollViewer is null)
@@ -112,8 +142,12 @@ public partial class MultiplatformChatTileView : UserControl, IView<Multiplatfor
             return;
         }
 
-        var distanceFromBottom = _scrollViewer.ScrollableHeight - _scrollViewer.VerticalOffset;
-        _viewModel.UpdateScrollPosition(distanceFromBottom <= BottomSnapThresholdDip);
+        var atBottom = _scrollViewer.ScrollableHeight - _scrollViewer.VerticalOffset < 1;
+        _viewModel.UpdateScrollPosition(atBottom);
+        var firstVisible = (int)_scrollViewer.VerticalOffset;
+        _scrollAnchor = !atBottom && firstVisible < FeedListBox.Items.Count
+            ? FeedListBox.Items[firstVisible] as ChatFeedItemViewModel
+            : null;
     }
 
     private static ScrollViewer? FindScrollViewer(DependencyObject root)

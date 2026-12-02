@@ -10,6 +10,11 @@ public interface ITwitchHelixClient
 
     Task<HelixStreamInfo?> GetStreamAsync(string broadcasterId, CancellationToken cancellationToken = default);
 
+    Task<string?> GetArchiveVideoIdAsync(string broadcasterId, string streamId, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<string?>(null);
+    }
+
     Task<IReadOnlyList<HelixStreamInfo>> GetStreamsAsync(
         IEnumerable<string> broadcasterIds,
         CancellationToken cancellationToken = default)

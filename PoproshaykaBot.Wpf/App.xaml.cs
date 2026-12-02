@@ -671,6 +671,8 @@ public partial class App : Application
         services.AddSingleton<MultistreamPageViewModel>();
         services.AddSingleton<LogsViewModel>();
         services.AddSingleton<UserStatisticsPageViewModel>();
+        services.AddSingleton<Func<MultiplatformChatTileViewModel>>(
+            provider => () => ActivatorUtilities.CreateInstance<MultiplatformChatTileViewModel>(provider));
         services.AddSingleton<GameBoxArtProvider>();
         services.AddSingleton<UserAvatarProvider>();
         services.AddSingleton<ChatMessageImageProvider>();

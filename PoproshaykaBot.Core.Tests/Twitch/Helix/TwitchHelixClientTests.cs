@@ -22,6 +22,35 @@ public sealed class TwitchHelixClientTests
     }
 
     [Test]
+    public async Task GetArchiveVideoIdAsync_PaginatesAndMatchesTheBroadcastId()
+    {
+        using var handler = new StubHttpMessageHandler();
+        handler.Responder = request => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                request.RequestUri!.Query.Contains("after=next%2Fpage", StringComparison.Ordinal)
+                    ? """{"data":[{"id":"402","stream_id":"stream-id"}]}"""
+                    : """{"data":[{"id":"401","stream_id":"another"}],"pagination":{"cursor":"next/page"}}""",
+                System.Text.Encoding.UTF8, "application/json"),
+        };
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(handler, disposeHandler: false)
+        {
+            BaseAddress = new(HelixBaseUrl),
+        });
+        var client = new BotHelixClient(factory, NullLogger<BotHelixClient>.Instance);
+
+        var id = await client.GetArchiveVideoIdAsync("101", "stream-id");
+
+        Assert.That(id, Is.EqualTo("402"));
+        Assert.That(handler.Requests.Select(request => request.RequestUri!.AbsoluteUri), Is.EqualTo(new[]
+        {
+            HelixBaseUrl + "helix/videos?user_id=101&type=archive&first=100",
+            HelixBaseUrl + "helix/videos?user_id=101&type=archive&first=100&after=next%2Fpage",
+        }));
+    }
+
+    [Test]
     public async Task GetUserByLoginAsync_BuildsCorrectUrlAndDeserializesPayload()
     {
         const string Body = """

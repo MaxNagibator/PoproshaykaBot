@@ -5,6 +5,7 @@ using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Users;
 using PoproshaykaBot.Wpf.Infrastructure;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Windows.Media;
 
 namespace PoproshaykaBot.Wpf.ViewModels.Tiles.Chat;
@@ -17,13 +18,20 @@ public readonly record struct ChatFeedMessageKey(
 public abstract class ChatFeedItemViewModel : ObservableObject
 {
     public virtual StreamingPlatform? PlatformFilterKey => null;
+    public abstract string AutomationName { get; }
+    public virtual bool IsMessage => false;
 }
 
 public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
 {
+    private static readonly Regex WebLinks = new(@"https?://[^\s<>""\p{Cc}]+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     private readonly Action<PlatformUserKey>? _openUser;
+    private IReadOnlyList<Uri>? _links;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AutomationName), nameof(Links), nameof(HasLinks))]
     private string _messageText;
 
     [ObservableProperty]
@@ -119,6 +127,23 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
 
     public string? RoleBadgeText { get; }
 
+    public override bool IsMessage => true;
+
+    public override string AutomationName => $"{PlatformDisplayName}, {TimestampText}, {DisplayName}. {MessageText}";
+
+    public IReadOnlyList<Uri> Links => _links ??= WebLinks.Matches(MessageText)
+        .Select(match => Uri.TryCreate(match.Value.TrimEnd('.', ',', ';', '!', ')', ']', '»'), UriKind.Absolute, out var link)
+            ? link
+            : null)
+        .Where(MultiplatformChatTileViewModel.IsWebLink)
+        .Cast<Uri>()
+        .DistinctBy(static link => link.AbsoluteUri, StringComparer.Ordinal)
+        .ToArray();
+
+    public bool HasLinks => Links.Count > 0;
+
+    partial void OnMessageTextChanged(string value) => _links = null;
+
     public bool HasRoleBadge => !string.IsNullOrEmpty(RoleBadgeText);
 
     public bool HasUserLink => !string.IsNullOrWhiteSpace(UserId);
@@ -202,6 +227,7 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
 public sealed class ChatFeedHistoryBoundaryItemViewModel : ChatFeedItemViewModel
 {
     public string Label => "Загружена предыдущая история";
+    public override string AutomationName => Label;
 }
 
 public sealed class ChatFeedStreamDividerItemViewModel(string key, string label, bool isStreamBoundary) : ChatFeedItemViewModel
@@ -209,6 +235,7 @@ public sealed class ChatFeedStreamDividerItemViewModel(string key, string label,
     public string Key { get; } = key;
 
     public string Label { get; } = label;
+    public override string AutomationName => Label;
 
     public bool IsStreamBoundary { get; } = isStreamBoundary;
 }
@@ -249,4 +276,5 @@ public sealed class ChatFeedGapItemViewModel : ChatFeedItemViewModel
     public string TimestampText { get; }
 
     public string Text => "Разрыв связи · часть сообщений могла быть пропущена";
+    public override string AutomationName => $"{PlatformDisplayName}, {TimestampText}. {Text}";
 }
