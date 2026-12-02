@@ -96,8 +96,9 @@ public sealed class YouTubeAccountLogin(
         YouTubeOAuthFlowResult? flow = null;
         if (!request.UseSystemBrowser && embeddedYouTubeAuth is not null)
         {
+            var profileName = combined ? null : FindBrowserProfileName(accountsStore.ListAccounts(), request.AccountId);
             var embedded = await embeddedYouTubeAuth.AuthorizeAsync(
-                new(primaryRole, settings.ClientId, secret, scopes, combined),
+                new(primaryRole, settings.ClientId, secret, scopes, combined, profileName, request.AccountId),
                 cancellationToken);
             if (embedded.Outcome != EmbeddedYouTubeAuthOutcome.SwitchToBrowser)
             {
@@ -145,11 +146,7 @@ public sealed class YouTubeAccountLogin(
         var now = timeProvider.GetUtcNow();
         var grantedScopes = flow.Scopes ?? [];
         var existingAccounts = accountsStore.ListAccounts();
-        var existingBrowserProfileName = existingAccounts
-            .FirstOrDefault(a => string.Equals(a.Key.AccountId, id, StringComparison.Ordinal))
-            ?.Authorizations
-            .Select(static g => g.ChatBrowserProfile?.ProfileName)
-            .FirstOrDefault(static profile => !string.IsNullOrWhiteSpace(profile));
+        var existingBrowserProfileName = FindBrowserProfileName(existingAccounts, id);
         List<(PlatformAuthRole Role, string ContextId, string Label, YouTubeAccountSettings Account)> entriesToSave = [];
         List<PlatformAuthRole> missingRoles = [];
 
@@ -385,10 +382,7 @@ public sealed class YouTubeAccountLogin(
             return new(PlatformWebChatLoginOutcome.Unavailable, null, false, "Встроенный вход в веб-чат недоступен.", StatusSeverity.Warning);
         }
 
-        var browserProfileName = accountsStore.ListAccounts()
-            .FirstOrDefault(account => string.Equals(account.Key.AccountId, accountId, StringComparison.Ordinal))
-            ?.Authorizations.Select(static grant => grant.ChatBrowserProfile?.ProfileName)
-            .FirstOrDefault(static name => name is not null);
+        var browserProfileName = FindBrowserProfileName(accountsStore.ListAccounts(), accountId);
         var result = await webChatLoginDialog.SignInAsync(new(PlatformWebChatDescriptors.YouTube, accountId, accountLabel, browserProfileName));
         if (result.Outcome != PlatformWebChatLoginOutcome.Completed || string.IsNullOrWhiteSpace(result.BrowserProfileName))
         {
@@ -420,6 +414,11 @@ public sealed class YouTubeAccountLogin(
 
     public void ResetRetryState(PlatformAuthRole role, string contextId) =>
         youtubeOAuth?.ResetRetryState(role, contextId);
+
+    private static string? FindBrowserProfileName(IReadOnlyList<PlatformAccount> accounts, string? accountId) =>
+        accounts.FirstOrDefault(account => string.Equals(account.Key.AccountId, accountId, StringComparison.Ordinal))
+            ?.Authorizations.Select(static grant => grant.ChatBrowserProfile?.ProfileName)
+            .FirstOrDefault(static name => name is not null);
 
     private static string ResolveContextForSave(
         IReadOnlyList<PlatformAccount> accounts,

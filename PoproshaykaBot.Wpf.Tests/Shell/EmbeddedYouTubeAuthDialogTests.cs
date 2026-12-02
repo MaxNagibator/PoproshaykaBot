@@ -1,11 +1,18 @@
 ﻿using KeepShell.Services.Platform;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Twitch.Auth;
 using PoproshaykaBot.Core.YouTube.Auth;
 using PoproshaykaBot.Wpf.Infrastructure;
+using PoproshaykaBot.Wpf.Tests.Support;
 using PoproshaykaBot.Wpf.ViewModels.Dialogs;
+using PoproshaykaBot.Wpf.Views.Dialogs;
+using System.IO;
 using System.Net;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace PoproshaykaBot.Wpf.Tests.Shell;
 
@@ -49,12 +56,13 @@ public class EmbeddedYouTubeAuthDialogTests
         }
     }
 
-    [Test]
-    public async Task Cancel_aborts_flow_marks_profile_for_cleanup_and_unsubscribes()
+    [TestCase(null)]
+    [TestCase("0123456789abcdef0123456789abcdef")]
+    public async Task Cancel_aborts_flow_and_keeps_only_previously_saved_profiles(string? profileName)
     {
         var oauth = new FakeYouTubeOAuthService();
         using var viewModel = Create(oauth);
-        viewModel.Configure(Request);
+        viewModel.Configure(Request with { BrowserProfileName = profileName });
 
         var flow = viewModel.RunFlowAsync();
         Assert.That(oauth.HasStatusSubscribers, Is.True);
@@ -66,8 +74,131 @@ public class EmbeddedYouTubeAuthDialogTests
         {
             Assert.That(viewModel.Result.Outcome, Is.EqualTo(EmbeddedYouTubeAuthOutcome.Canceled));
             Assert.That(viewModel.Result.Flow, Is.Null);
-            Assert.That(viewModel.ShouldKeepBrowserProfile, Is.False);
+            Assert.That(viewModel.ShouldKeepBrowserProfile, Is.EqualTo(profileName is not null));
+            Assert.That(viewModel.BrowserProfileName == profileName, Is.EqualTo(profileName is not null));
             Assert.That(oauth.HasStatusSubscribers, Is.False);
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Recovery_waits_for_profile_choice_before_opening_browser(bool reuse)
+    {
+        const string savedProfile = "0123456789abcdef0123456789abcdef";
+        var oauth = new FakeYouTubeOAuthService();
+        using var viewModel = Create(oauth);
+        viewModel.Configure(Request, [new(savedProfile, "Сохранённый профиль")]);
+        var choice = viewModel.WaitForBrowserProfileAsync(CancellationToken.None);
+        Assert.That(choice.IsCompleted, Is.False);
+
+        if (reuse)
+        {
+            viewModel.SelectedBrowserProfile = viewModel.BrowserProfiles[1];
+        }
+
+        viewModel.ContinueWithBrowserProfileCommand.Execute(null);
+        await choice;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.BrowserProfileName == savedProfile, Is.EqualTo(reuse));
+            Assert.That(viewModel.ShouldKeepBrowserProfile, Is.EqualTo(reuse));
+            Assert.That(oauth.IsStarted, Is.False);
+        }
+    }
+
+    [TestCase("UC1", true)]
+    [TestCase("UC2", false)]
+    public async Task Linked_profile_cannot_authorize_a_different_channel(string returnedAccountId, bool accepted)
+    {
+        var oauth = new FakeYouTubeOAuthService();
+        using var viewModel = Create(oauth);
+        viewModel.Configure(Request, [new("0123456789abcdef0123456789abcdef", "Сохранённый аккаунт", "UC1")]);
+        viewModel.SelectedBrowserProfile = viewModel.BrowserProfiles[1];
+        viewModel.ContinueWithBrowserProfileCommand.Execute(null);
+
+        var flow = viewModel.RunFlowAsync();
+        oauth.Completion.SetResult(new("yt-access", "yt-refresh", [YouTubeScopes.ForceSsl], returnedAccountId, "Channel", 3600));
+        await flow;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.Result.Outcome, Is.EqualTo(accepted ? EmbeddedYouTubeAuthOutcome.Completed : EmbeddedYouTubeAuthOutcome.Failed));
+            Assert.That(viewModel.Result.Flow?.ChannelId, Is.EqualTo(accepted ? returnedAccountId : null));
+            Assert.That(viewModel.ShouldKeepBrowserProfile, Is.True);
+        }
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public void Recovery_dialog_shows_profile_picker_before_starting_webview()
+    {
+        TestResources.Ensure();
+        var oauth = new FakeYouTubeOAuthService();
+        using var viewModel = Create(oauth);
+        viewModel.Configure(Request,
+        [
+            new("0123456789abcdef0123456789abcdef", "Профиль от 24.11.2026 21:51:54"),
+        ]);
+        var window = new EmbeddedTwitchAuthWindow(viewModel);
+        OffScreenWindow.Prepare(window, 620, 760);
+        try
+        {
+            window.Show();
+            window.Dispatcher.Invoke(static () => { }, DispatcherPriority.Loaded);
+            window.UpdateLayout();
+            var picker = (ContentControl)window.FindName("YouTubeProfilePicker");
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(picker.IsVisible, Is.True);
+                Assert.That(picker.ActualWidth, Is.GreaterThan(0));
+                Assert.That(oauth.IsStarted, Is.False);
+            }
+
+            TestResources.CaptureAccountLayout((FrameworkElement)window.Content, "youtube-browser-profile-picker", 620, 760);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Test]
+    public void Browser_profile_picker_filters_by_account_and_shows_unlinked_profiles()
+    {
+        const string linked = "0123456789abcdef0123456789abcdef";
+        const string unlinked = "a123456789abcdef0123456789abcdef";
+        const string empty = "b123456789abcdef0123456789abcdef";
+        var root = Directory.CreateTempSubdirectory("youtube-oauth-profiles-");
+        try
+        {
+            foreach (var name in new[] { $"WV2Profile_{linked}", $"WV2Profile_{unlinked}", "Default", "WV2Profile_unknown" })
+            {
+                var profile = root.CreateSubdirectory(Path.Combine("EBWebView", name));
+                File.WriteAllText(Path.Combine(profile.FullName, "Preferences"), "{}");
+            }
+
+            root.CreateSubdirectory(Path.Combine("EBWebView", $"WV2Profile_{empty}"));
+            var store = new YouTubeAccountsStore(filePath: Path.Combine(root.FullName, "accounts.json"));
+            store.Mutate(PlatformAuthRole.Bot, account =>
+            {
+                account.ChannelId = "UC1";
+                account.BrowserProfileName = linked;
+            });
+
+            var accounts = store.ListAccounts();
+            var all = EmbeddedYouTubeAuthDialog.FindBrowserProfiles(root.FullName, accounts, null, NullLogger.Instance);
+            var forOtherAccount = EmbeddedYouTubeAuthDialog.FindBrowserProfiles(root.FullName, accounts, "UC2", NullLogger.Instance);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(all.Select(static choice => choice.Name), Is.EquivalentTo(new[] { linked, unlinked }));
+                Assert.That(all.Single(choice => choice.Name == linked).AccountId, Is.EqualTo("UC1"));
+                Assert.That(forOtherAccount.Select(static choice => choice.Name), Is.EqualTo(new[] { unlinked }));
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
         }
     }
 
