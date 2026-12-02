@@ -142,8 +142,9 @@ public sealed class ChatPipelineHandler :
 
         var messages = _settingsManager.Current.ChatMessages;
         var obsChat = _obsChatStore.Load();
-        var audience = _audienceTracker.ForIncomingMessage(chatMessage.Platform, @event.ChannelKey, origin);
-        if (audience is null)
+        var isActivity = chatMessage.IsStandaloneActivity;
+        var audience = isActivity ? null : _audienceTracker.ForIncomingMessage(chatMessage.Platform, @event.ChannelKey, origin);
+        if (audience is null && !isActivity)
         {
             return;
         }
@@ -153,7 +154,7 @@ public sealed class ChatPipelineHandler :
             : null;
         var broadcastId = liveStream is not null ? _broadcastState?.CurrentBroadcastId : null;
 
-        var seenBeforeInStream = !chatMessage.IsBot
+        var seenBeforeInStream = !isActivity && !chatMessage.IsBot
                                  && !@event.IsReplacement
                                  && (liveStream is not null || !string.IsNullOrWhiteSpace(chatMessage.ChatSessionId))
                                  && _chatHistoryManager?.HasUserMessageInCurrentStream(
@@ -168,10 +169,10 @@ public sealed class ChatPipelineHandler :
 
         var isFirstSeen = !chatMessage.IsBot
                           && !@event.IsReplacement
-                          && audience.OnUserMessage(chatMessage.UserId, chatMessage.DisplayName)
+                          && audience?.OnUserMessage(chatMessage.UserId, chatMessage.DisplayName) == true
                           && !seenBeforeInStream;
 
-        var commandResponse = chatMessage.IsBot
+        var commandResponse = !isActivity && chatMessage.IsBot
             ? _commandResponseTracker.TryConsume(chatMessage.Platform, chatMessage.Id, @event.ChannelKey, chatMessage.ChatSessionId)
             : null;
 
@@ -204,11 +205,11 @@ public sealed class ChatPipelineHandler :
             commandResponse,
             @event.IsReplacement,
             origin,
-            recordsUserData), cancellationToken);
+            isActivity ? false : recordsUserData), cancellationToken);
 
-        if (chatMessage.IsBot || @event.IsReplacement)
+        if (isActivity || chatMessage.IsBot || @event.IsReplacement)
         {
-            if (chatMessage.IsBot)
+            if (!isActivity && chatMessage.IsBot)
             {
                 _logger.LogDebug("[Бот, эхо] {DisplayName}: {Message}", chatMessage.DisplayName, chatMessage.Message);
             }
@@ -246,7 +247,7 @@ public sealed class ChatPipelineHandler :
 
         if (messages.WelcomeEnabled && isFirstSeen)
         {
-            var welcomeMessage = audience.CreateWelcome(chatMessage.DisplayName);
+            var welcomeMessage = audience?.CreateWelcome(chatMessage.DisplayName);
 
             if (!string.IsNullOrWhiteSpace(welcomeMessage))
             {

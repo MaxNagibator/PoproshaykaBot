@@ -665,6 +665,7 @@ public sealed class ChatHistoryBuffer
             Color = message.Color,
             AvatarUrl = message.AvatarUrl,
             Reply = message.Reply,
+            ActivityLabel = message.ActivityLabel,
             Emotes = message.Emotes,
             Badges = message.Badges,
             BadgeUrls = message.BadgeUrls,
@@ -702,6 +703,7 @@ public sealed class ChatHistoryBuffer
             Color = message.Color,
             AvatarUrl = message.AvatarUrl,
             Reply = message.Reply,
+            ActivityLabel = message.ActivityLabel,
             Emotes = [.. message.Emotes],
             Badges = [.. message.Badges.Select(static b => new PersistedBadgeEntry { Key = b.Key, Value = b.Value })],
             BadgeUrls = new(message.BadgeUrls, StringComparer.Ordinal),
@@ -736,6 +738,7 @@ public sealed class ChatHistoryBuffer
             Color = persisted.Color,
             AvatarUrl = persisted.AvatarUrl,
             Reply = persisted.Reply,
+            ActivityLabel = persisted.ActivityLabel,
             Emotes = persisted.Emotes is null ? [] : [.. persisted.Emotes.Where(static e => e is not null)],
             Badges = persisted.Badges is null
                 ? []

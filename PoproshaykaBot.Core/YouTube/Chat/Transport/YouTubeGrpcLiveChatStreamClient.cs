@@ -206,6 +206,8 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
                 snippet.SuperChatDetails?.UserComment ?? string.Empty,
             LiveChatMessageSnippet.DisplayedContentOneofCase.MemberMilestoneChatDetails =>
                 snippet.MemberMilestoneChatDetails?.UserComment ?? string.Empty,
+            LiveChatMessageSnippet.DisplayedContentOneofCase.GiftDetails =>
+                snippet.GiftDetails?.GiftName ?? string.Empty,
             _ => string.Empty,
         };
     }
@@ -246,7 +248,8 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
                     null,
                     null,
                     null,
-                    gd.HasAltText ? gd.AltText : string.Empty,
+                    string.Empty,
+                    StickerAltText: gd.HasAltText ? gd.AltText : null,
                     StickerImageUrl: gd.HasGiftUrl ? gd.GiftUrl : null,
                     JewelsAmount: gd.HasJewelsAmount ? gd.JewelsAmount : null);
             default:

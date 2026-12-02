@@ -1844,13 +1844,6 @@ internal sealed class YouTubeChatIngestionService(
                 _receivedMessages++;
             }
         }
-        else if (mapped.Kind == YouTubeChatMapKind.IgnoredMonetizationOrMembership)
-        {
-            logger.LogDebug(
-                "YouTube чат: событие {EventType} ({Summary}) пропущено (не поддерживается обработчиком чата)",
-                mapped.DiagnosticEventType,
-                mapped.DiagnosticSummary ?? "-");
-        }
     }
 
     private static ChatModerationAction? TryMapModeration(YouTubeModerationDetails moderation, DateTimeOffset cutoffUtc)

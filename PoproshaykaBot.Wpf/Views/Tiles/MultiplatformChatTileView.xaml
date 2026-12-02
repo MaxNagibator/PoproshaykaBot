@@ -87,6 +87,10 @@
                     <Style TargetType="Border">
                         <Setter Property="Opacity" Value="1" />
                         <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasActivity}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource Bg.SurfaceAlt}" />
+                                <Setter Property="CornerRadius" Value="{DynamicResource Radius.S}" />
+                            </DataTrigger>
                             <DataTrigger Binding="{Binding IsHistorical}" Value="True">
                                 <Setter Property="Opacity" Value="0.72" />
                             </DataTrigger>
@@ -95,6 +99,12 @@
                 </Border.Style>
 
                 <StackPanel>
+                    <TextBlock Text="{Binding ActivityLabel}"
+                               Foreground="{DynamicResource Fg.Primary}"
+                               FontWeight="SemiBold"
+                               FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
+                               TextWrapping="Wrap"
+                               Visibility="{Binding HasActivity, Converter={StaticResource BoolToVisibility}}" />
                     <TextBlock Text="{Binding ReplyContextText}"
                                Foreground="{DynamicResource Fg.Secondary}"
                                FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"

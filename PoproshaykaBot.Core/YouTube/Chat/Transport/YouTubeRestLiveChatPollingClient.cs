@@ -185,7 +185,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
             return snippet.FanFundingEventDetails.UserComment;
         }
 
-        return snippet.MemberMilestoneChatDetails?.UserComment ?? string.Empty;
+        return snippet.MemberMilestoneChatDetails?.UserComment ?? snippet.GiftDetails?.GiftName ?? string.Empty;
     }
 
     private static YouTubeMonetaryDetails? MapMonetary(LiveChatMessageSnippetDto? snippet)
@@ -224,6 +224,11 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
                 ff.AmountMicros.HasValue ? ff.AmountMicros.Value / 1_000_000m : null,
                 ff.Currency,
                 ff.AmountDisplayString ?? string.Empty);
+        }
+
+        if (snippet.GiftDetails is { } gift)
+        {
+            return new(null, null, null, string.Empty, StickerAltText: gift.AltText, JewelsAmount: gift.JewelsAmount);
         }
 
         return null;
@@ -402,6 +407,9 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
         [JsonPropertyName("giftMembershipReceivedDetails")]
         public LiveChatGiftMembershipReceivedDetailsDto? GiftMembershipReceivedDetails { get; set; }
 
+        [JsonPropertyName("giftDetails")]
+        public LiveChatGiftDetailsDto? GiftDetails { get; set; }
+
         [JsonPropertyName("messageDeletedDetails")]
         public LiveChatMessageDeletedDetailsDto? MessageDeletedDetails { get; set; }
 
@@ -503,6 +511,18 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
 
         [JsonPropertyName("giftMembershipsLevelName")]
         public string? GiftMembershipsLevelName { get; set; }
+    }
+
+    internal sealed class LiveChatGiftDetailsDto
+    {
+        [JsonPropertyName("giftName")]
+        public string? GiftName { get; set; }
+
+        [JsonPropertyName("altText")]
+        public string? AltText { get; set; }
+
+        [JsonPropertyName("jewelsAmount")]
+        public int? JewelsAmount { get; set; }
     }
 
     internal sealed class LiveChatGiftMembershipReceivedDetailsDto

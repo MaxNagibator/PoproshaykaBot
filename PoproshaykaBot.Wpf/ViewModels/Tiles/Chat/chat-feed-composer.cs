@@ -219,7 +219,7 @@ public sealed partial class MultiplatformChatTileViewModel
     [RelayCommand]
     private void StartReply(ChatFeedMessageItemViewModel? message)
     {
-        if (message is null || message.Platform != StreamingPlatform.Twitch || string.IsNullOrWhiteSpace(message.Key.MessageId))
+        if (message is not { CanReplyInThread: true } || string.IsNullOrWhiteSpace(message.Key.MessageId))
         {
             return;
         }

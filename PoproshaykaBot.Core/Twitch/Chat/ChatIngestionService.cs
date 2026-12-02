@@ -37,9 +37,10 @@ public sealed class ChatIngestionService(
     private const string ChatMessageDeleteSubscriptionType = "channel.chat.message_delete";
     private const string ChatClearUserSubscriptionType = "channel.chat.clear_user_messages";
     private const string ChatClearSubscriptionType = "channel.chat.clear";
+    private const string ChatNoticeSubscriptionType = "channel.chat.notification";
 
-    private static readonly string[] ModerationSubscriptionTypes =
-        [ChatMessageDeleteSubscriptionType, ChatClearUserSubscriptionType, ChatClearSubscriptionType];
+    private static readonly string[] AdditionalChatSubscriptionTypes =
+        [ChatMessageDeleteSubscriptionType, ChatClearUserSubscriptionType, ChatClearSubscriptionType, ChatNoticeSubscriptionType];
 
     private readonly Lock _joinLock = new();
     private readonly EventSubSubscriptionRetry _retry = new(helix, eventSubClient, timeProvider, logger);
@@ -301,7 +302,7 @@ public sealed class ChatIngestionService(
                     return false;
                 }
 
-                await Task.WhenAll(ModerationSubscriptionTypes.Select(type =>
+                await Task.WhenAll(AdditionalChatSubscriptionTypes.Select(type =>
                     SubscribeModerationAsync(moderationGeneration, type, condition, sessionId, ct))).ConfigureAwait(false);
                 return true;
             }
@@ -338,9 +339,9 @@ public sealed class ChatIngestionService(
 
     private async Task HandleNotificationAsync(EventSubNotificationArgs args, CancellationToken ct)
     {
-        if (ModerationSubscriptionTypes.Contains(args.SubscriptionType, StringComparer.Ordinal))
+        if (AdditionalChatSubscriptionTypes.Contains(args.SubscriptionType, StringComparer.Ordinal))
         {
-            await HandleModerationNotificationAsync(args, ct).ConfigureAwait(false);
+            await HandleAdditionalChatNotificationAsync(args, ct).ConfigureAwait(false);
             return;
         }
 
@@ -394,11 +395,11 @@ public sealed class ChatIngestionService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "ChatIngestionService: не удалось подписаться на событие модерации Twitch {Type}", type);
+            logger.LogWarning(ex, "ChatIngestionService: не удалось подписаться на событие чата Twitch {Type}", type);
         }
     }
 
-    private Task HandleModerationNotificationAsync(EventSubNotificationArgs args, CancellationToken ct)
+    private Task HandleAdditionalChatNotificationAsync(EventSubNotificationArgs args, CancellationToken ct)
     {
         ChatOrigin? origin;
         lock (_joinLock)
@@ -420,6 +421,13 @@ public sealed class ChatIngestionService(
         }
 
         var cutoff = new DateTimeOffset(args.MessageTimestamp, TimeSpan.Zero);
+        if (args.SubscriptionType == ChatNoticeSubscriptionType)
+        {
+            return EventSubChatMessageMapper.MapNotice(args.Payload, payload) is { } notice
+                ? eventBus.PublishAsync(new RawChatMessageReceived(notice with { Origin = origin }, cutoff), ct)
+                : Task.CompletedTask;
+        }
+
         var action = args.SubscriptionType switch
         {
             ChatMessageDeleteSubscriptionType when ReadString(payload, "message_id") is { } messageId
@@ -468,7 +476,7 @@ public sealed class ChatIngestionService(
 
     private async Task HandleRevocationAsync(EventSubRevocationArgs args, CancellationToken ct)
     {
-        if (ModerationSubscriptionTypes.Contains(args.SubscriptionType, StringComparer.Ordinal))
+        if (AdditionalChatSubscriptionTypes.Contains(args.SubscriptionType, StringComparer.Ordinal))
         {
             await RestoreModerationSubscriptionAsync(args, ct).ConfigureAwait(false);
             return;

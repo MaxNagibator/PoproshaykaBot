@@ -21,6 +21,7 @@ public sealed partial class MultiplatformChatTileViewModel
     {
         item.MessageText = entry.Message;
         item.ReplyContext = entry.Reply;
+        item.ActivityLabel = entry.ActivityLabel;
         var assets = new List<ChatFeedBadge>();
         var displayed = new HashSet<string>(StringComparer.Ordinal);
         if (entry.IsBot)

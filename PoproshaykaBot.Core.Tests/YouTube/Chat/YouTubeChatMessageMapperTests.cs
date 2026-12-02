@@ -67,13 +67,15 @@ public class YouTubeChatMessageMapperTests
         }
     }
 
-    [TestCase(nameof(YouTubeLiveChatItemKind.SuperChat), "superChatEvent")]
-    [TestCase(nameof(YouTubeLiveChatItemKind.SuperSticker), "superStickerEvent")]
-    [TestCase(nameof(YouTubeLiveChatItemKind.NewSponsor), "newSponsorEvent")]
-    [TestCase(nameof(YouTubeLiveChatItemKind.Gift), "giftEvent")]
-    public void Ignores_Monetization_And_Membership_Events_Without_ChatMessage(
+    [TestCase(nameof(YouTubeLiveChatItemKind.SuperChat), "Super Chat · €2", "super message")]
+    [TestCase(nameof(YouTubeLiveChatItemKind.SuperSticker), "Super Sticker · €2", "Улыбка")]
+    [TestCase(nameof(YouTubeLiveChatItemKind.NewSponsor), "Новый участник", "Зритель")]
+    [TestCase(nameof(YouTubeLiveChatItemKind.MembershipGifting), "Подарочные подписки · 3", "Зритель")]
+    [TestCase(nameof(YouTubeLiveChatItemKind.Gift), "Подарок · €2", "super message")]
+    public void Maps_Monetization_And_Membership_As_Activity(
         string kindName,
-        string rawType)
+        string expectedLabel,
+        string expectedText)
     {
         var kind = Enum.Parse<YouTubeLiveChatItemKind>(kindName);
         var mapper = new YouTubeChatMessageMapper();
@@ -84,15 +86,23 @@ public class YouTubeChatMessageMapperTests
             "super message",
             "super display",
             new("UCdonor", "Donor", false, false, false, false),
-            rawType);
+            kindName,
+            Monetary: kind is YouTubeLiveChatItemKind.SuperChat or YouTubeLiveChatItemKind.SuperSticker or YouTubeLiveChatItemKind.Gift
+                ? new(2_000_000, 2, "EUR", "€2", StickerAltText: "Улыбка")
+                : null,
+            Membership: kind is YouTubeLiveChatItemKind.NewSponsor or YouTubeLiveChatItemKind.MembershipGifting
+                ? new(YouTubeMembershipEventKind.NewMember, LevelName: "Зритель",
+                    GiftCount: kind == YouTubeLiveChatItemKind.MembershipGifting ? 3 : null)
+                : null);
 
         var result = mapper.Map(item, "UCchannel", "UCbot", "UCbroadcaster");
 
         Assert.Multiple(() =>
         {
-            Assert.That(result.Kind, Is.EqualTo(YouTubeChatMapKind.IgnoredMonetizationOrMembership));
-            Assert.That(result.Message, Is.Null);
-            Assert.That(result.DiagnosticEventType, Is.EqualTo(rawType));
+            Assert.That(result.Kind, Is.EqualTo(YouTubeChatMapKind.ChatMessage));
+            Assert.That(result.Message!.ActivityLabel, Is.EqualTo(expectedLabel));
+            Assert.That(result.Message.IsStandaloneActivity, Is.True);
+            Assert.That(result.Message.Message, Is.EqualTo(expectedText));
         });
     }
 

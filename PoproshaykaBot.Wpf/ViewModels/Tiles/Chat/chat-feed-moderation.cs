@@ -27,7 +27,9 @@ public sealed partial class MultiplatformChatTileViewModel
     private bool CanBanChatUser(ChatFeedMessageItemViewModel? message) => CanModerate(message, ChatModerationRequestKind.Ban);
 
     private bool CanModerate(ChatFeedMessageItemViewModel? message, ChatModerationRequestKind kind) =>
-        message is not null && _moderation?.CanApply(ModerationTarget(message), kind) == true;
+        message is not null
+        && (kind != ChatModerationRequestKind.Delete || message.MessageType != ChatMessageType.ChannelActivity)
+        && _moderation?.CanApply(ModerationTarget(message), kind) == true;
 
     private static ChatModerationTarget ModerationTarget(ChatFeedMessageItemViewModel message) =>
         new(new ChannelKey(message.Platform, message.Key.ChannelId), message.Channel, message.ChatSessionId, message.UserId, message.Key.MessageId);
@@ -40,7 +42,7 @@ public sealed partial class MultiplatformChatTileViewModel
         }
 
         var target = ModerationTarget(message);
-        if (!_moderation.CanApply(target, kind))
+        if (!CanModerate(message, kind))
         {
             _dialogService.Info("Модерация чата", "Проверьте выбранный канал и права аккаунта.");
             return;

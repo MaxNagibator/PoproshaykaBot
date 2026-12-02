@@ -125,6 +125,7 @@ public sealed class ChatHistoryManager : IDisposable
                 foreach (var entry in buffer.GetSnapshot())
                 {
                     if (entry.IsBot
+                        || entry.MessageType == ChatMessageType.ChannelActivity
                         || !string.Equals(entry.UserId, userId, StringComparison.Ordinal))
                     {
                         continue;

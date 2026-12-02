@@ -40,7 +40,7 @@ public sealed partial class MultiplatformChatTileViewModel
     [RelayCommand]
     private void ShowThread(ChatFeedMessageItemViewModel? message)
     {
-        if (message is { Platform: StreamingPlatform.Twitch })
+        if (message is { CanReplyInThread: true })
         {
             OpenThread = message.Key with { MessageId = message.ReplyContext?.ThreadMessageId ?? message.Key.MessageId };
         }

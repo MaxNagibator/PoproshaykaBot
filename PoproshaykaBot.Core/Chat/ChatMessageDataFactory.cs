@@ -58,7 +58,8 @@ internal static class ChatMessageDataFactory
             UserId = chatMessage.UserId,
             DisplayName = chatMessage.DisplayName,
             Message = chatMessage.Message,
-            MessageType = chatMessage.IsBot ? ChatMessageType.BotResponse : ChatMessageType.UserMessage,
+            MessageType = chatMessage.IsStandaloneActivity ? ChatMessageType.ChannelActivity
+                : chatMessage.IsBot ? ChatMessageType.BotResponse : ChatMessageType.UserMessage,
             Status = GetUserStatusFlags(chatMessage),
             IsFirstTime = isFirstTime,
             IsHistorical = isHistorical,
@@ -67,6 +68,7 @@ internal static class ChatMessageDataFactory
             Color = chatMessage.Color,
             AvatarUrl = chatMessage.AvatarUrl,
             Reply = chatMessage.Reply,
+            ActivityLabel = chatMessage.ActivityLabel,
             Emotes = emotes,
             Badges = badges,
             BadgeUrls = badgeUrls,

@@ -18,6 +18,8 @@ public static class TwitchScopes
     public const string UserManageWhispers = "user:manage:whispers";
     public const string ModeratorManageChatMessages = "moderator:manage:chat_messages";
     public const string ModeratorManageBannedUsers = "moderator:manage:banned_users";
+    public const string ChannelReadRedemptions = "channel:read:redemptions";
+    public const string ChannelManageRedemptions = "channel:manage:redemptions";
 
     public static readonly IReadOnlyList<string> BotRequired =
     [
@@ -40,7 +42,7 @@ public static class TwitchScopes
     ];
 
     public static readonly IReadOnlyList<string> BroadcasterOptional =
-        [UserWriteChat, ModeratorManageChatMessages, ModeratorManageBannedUsers];
+        [UserWriteChat, ModeratorManageChatMessages, ModeratorManageBannedUsers, ChannelReadRedemptions];
 
     public static readonly IReadOnlyList<string> CombinedDefault =
     [
