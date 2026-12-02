@@ -31,6 +31,7 @@ public sealed partial class ChatDisplayPaneViewModel(
     private ICommand? _setupCommand;
     private string? _setupActionText;
     private bool _supportsWebChatLogin;
+    private bool _supportsDefaultBrowserSignIn;
     private bool _updatingAccounts;
     private StreamingPlatform? _accountsPlatform;
 
@@ -113,9 +114,8 @@ public sealed partial class ChatDisplayPaneViewModel(
 
     public bool HasAccountChoices => AccountChoices.Count > 1;
 
-    public bool CanSignInBrowser => _supportsWebChatLogin
-        && !string.IsNullOrWhiteSpace(SelectedAccount?.Id)
-        && SelectedAccount.BrowserProfile is null
+    public bool CanSignInBrowser => SelectedAccount is { BrowserProfile: null } account
+        && (account.Id.Length == 0 ? _supportsDefaultBrowserSignIn : _supportsWebChatLogin)
         && _signInBrowserAsync is not null;
 
     public bool CanResetBrowserSession => _supportsWebChatLogin
@@ -127,10 +127,12 @@ public sealed partial class ChatDisplayPaneViewModel(
 
     internal void SetBrowserSessionHandlers(
         bool supportsWebChatLogin,
+        bool supportsDefaultBrowserSignIn,
         Func<string, string, Task>? signInBrowserAsync,
         Action<string, string>? resetBrowserSession)
     {
         _supportsWebChatLogin = supportsWebChatLogin;
+        _supportsDefaultBrowserSignIn = supportsDefaultBrowserSignIn;
         _signInBrowserAsync = signInBrowserAsync;
         _resetBrowserSession = resetBrowserSession;
         OnPropertyChanged(nameof(CanSignInBrowser));
@@ -167,7 +169,7 @@ public sealed partial class ChatDisplayPaneViewModel(
         var options = new List<ChatDisplayAccountOption> { new(string.Empty, defaultLabel, null) };
         foreach (var account in directory?.ListAccounts() ?? [])
         {
-            var authorizations = account.Authorizations.Where(static grant => grant.HasToken).ToArray();
+            var authorizations = account.Authorizations.Where(static grant => grant.HasToken || grant.ChatBrowserProfile is not null).ToArray();
             if (authorizations.Length == 0)
             {
                 continue;

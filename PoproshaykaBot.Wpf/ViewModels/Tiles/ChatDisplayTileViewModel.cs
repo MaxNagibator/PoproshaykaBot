@@ -696,6 +696,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
             var canSignIn = CanSignInWebChat(platformId, directory);
             pane.SetBrowserSessionHandlers(
                 canSignIn,
+                platformId == StreamingPlatform.YouTube && !isUnconfiguredPlatform && _webChatLogin is not null,
                 (accountId, accountLabel) => SignInBrowserAsync(pane, accountId, accountLabel),
                 (accountId, accountLabel) => ResetPaneSessionRequested?.Invoke(pane, accountId, accountLabel));
 
@@ -1076,6 +1077,26 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     private async Task SignInBrowserAsync(ChatDisplayPaneViewModel pane, string accountId, string accountLabel)
     {
         var platform = pane.Platform;
+        if (platform == StreamingPlatform.YouTube && accountId.Length == 0 && _webChatLogin is not null)
+        {
+            var descriptorForPane = PlatformWebChatDescriptors.YouTube with { UserDataFolder = GetDefaultUserDataFolder(pane) };
+            var defaultLogin = await _webChatLogin.SignInAsync(new(descriptorForPane, accountId, pane.DisplayName, "Default"));
+            if (pane.Platform == platform)
+            {
+                if (defaultLogin.Outcome == PlatformWebChatLoginOutcome.Completed)
+                {
+                    pane.StatusNotice = null;
+                    OpenRequested?.Invoke(pane, true);
+                }
+                else if (!string.IsNullOrWhiteSpace(defaultLogin.Message))
+                {
+                    pane.StatusNotice = defaultLogin.Message;
+                }
+            }
+
+            return;
+        }
+
         if (_accountLogins.TryGetValue(platform, out var login) && login.SupportsWebChatSignIn)
         {
             var loginResult = await login.SignInWebChatAsync(accountId, accountLabel);

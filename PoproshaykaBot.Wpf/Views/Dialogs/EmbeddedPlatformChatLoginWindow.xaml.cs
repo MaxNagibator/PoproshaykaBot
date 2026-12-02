@@ -185,7 +185,7 @@ public partial class EmbeddedPlatformChatLoginWindow : Window
         }
 
         _viewModel.SetBrowserReady();
-        WebView.CoreWebView2.Navigate(_viewModel.Descriptor.StartUrl);
+        WebView.CoreWebView2.Navigate(_viewModel.StartUrl);
     }
 
     private async Task<bool> TryInitializeWebViewAsync()
@@ -282,7 +282,7 @@ public partial class EmbeddedPlatformChatLoginWindow : Window
         _themeBackground.Detach();
         _lifetime.Cancel();
 
-        var shouldDeleteProfile = _viewModel.Result.Outcome != PlatformWebChatLoginOutcome.Completed;
+        var shouldDeleteProfile = !_viewModel.ShouldKeepBrowserProfile;
         var userDataFolder = _viewModel.Descriptor.UserDataFolder;
         var profileName = _viewModel.BrowserProfileName;
 

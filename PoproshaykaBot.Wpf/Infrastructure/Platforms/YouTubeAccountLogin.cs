@@ -385,7 +385,11 @@ public sealed class YouTubeAccountLogin(
             return new(PlatformWebChatLoginOutcome.Unavailable, null, false, "Встроенный вход в веб-чат недоступен.", StatusSeverity.Warning);
         }
 
-        var result = await webChatLoginDialog.SignInAsync(new(PlatformWebChatDescriptors.YouTube, accountId, accountLabel));
+        var browserProfileName = accountsStore.ListAccounts()
+            .FirstOrDefault(account => string.Equals(account.Key.AccountId, accountId, StringComparison.Ordinal))
+            ?.Authorizations.Select(static grant => grant.ChatBrowserProfile?.ProfileName)
+            .FirstOrDefault(static name => name is not null);
+        var result = await webChatLoginDialog.SignInAsync(new(PlatformWebChatDescriptors.YouTube, accountId, accountLabel, browserProfileName));
         if (result.Outcome != PlatformWebChatLoginOutcome.Completed || string.IsNullOrWhiteSpace(result.BrowserProfileName))
         {
             return new(result.Outcome, null, false, result.Message,

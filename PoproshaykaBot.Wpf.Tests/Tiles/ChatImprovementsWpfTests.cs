@@ -194,25 +194,31 @@ internal sealed class ChatImprovementsWpfTests
         Assert.That(saved.FetchRecentMessages, Is.False);
     }
 
-    [Test]
-    public void YouTubePane_IncludesBroadcasterOnlyAccount_ForFirstBrowserSignIn()
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(false, false)]
+    public async Task YouTubePane_OffersEmbeddedSignInAndRetainsBrowserProfilesWithoutApiTokens(
+        bool hasToken, bool hasBrowserProfile)
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-bc.json"));
         var displayStore = new ChatDisplayStore(NullLogger<ChatDisplayStore>.Instance, _tempDir);
         var ytAccounts = new YouTubeAccountsStore(NullLogger<YouTubeAccountsStore>.Instance, Path.Combine(_tempDir, "yt-bc.json"));
+        var savedProfile = hasBrowserProfile ? Guid.NewGuid().ToString("N") : null;
         ytAccounts.UpsertContexts(
         [
             (PlatformAuthRole.Broadcaster, "yt-broadcaster-UCB", "BroadcasterOnly", new YouTubeAccountSettings
             {
-                AccessToken = "tok",
+                AccessToken = hasToken ? "tok" : string.Empty,
                 ChannelId = "UCB",
                 ChannelTitle = "BroadcasterOnly",
+                BrowserProfileName = savedProfile,
             }),
         ]);
 
         var ytPlatform = new StubYouTubePlatform(new StubStreamStatus(), new DenyAccountMessenger());
         var registry = new ChatPlatformRegistry([ytPlatform]);
+        var webLogin = new StubWebChatLoginDialog(PlatformWebChatLoginResult.Completed("Default"));
 
         using var tile = new ChatDisplayTileViewModel(
             settings,
@@ -224,12 +230,37 @@ internal sealed class ChatImprovementsWpfTests
             displayStore,
             platformRegistry: registry,
             accountDirectories: [ytAccounts],
-            webChatLogin: new StubWebChatLoginDialog(PlatformWebChatLoginResult.Canceled()));
+            webChatLogin: webLogin);
 
-        var option = tile.PrimaryChat.AccountChoices.SingleOrDefault(o => o.Id == "UCB");
-        Assert.That(option, Is.Not.Null);
-        tile.PrimaryChat.SelectedAccount = option;
-        Assert.That(tile.PrimaryChat.CanSignInBrowser, Is.True);
+        var pane = tile.PrimaryChat;
+        var option = pane.AccountChoices.SingleOrDefault(o => o.Id == "UCB");
+        if (hasToken || hasBrowserProfile)
+        {
+            Assert.That(option, Is.Not.Null);
+            pane.SelectedAccount = option;
+            Assert.That(pane.SelectedAccount?.BrowserProfile?.ProfileName, Is.EqualTo(savedProfile));
+            Assert.That(pane.CanSignInBrowser, Is.EqualTo(!hasBrowserProfile));
+        }
+        else
+        {
+            Assert.That(option, Is.Null);
+        }
+
+        pane.SelectedAccount = pane.AccountChoices[0];
+        Assert.That(pane.CanSignInBrowser, Is.True);
+        var reloads = 0;
+        tile.OpenRequested += (_, reload) => reloads += reload ? 1 : 0;
+
+        await pane.SignInBrowserCommand.ExecuteAsync(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(webLogin.LastRequest?.BrowserProfileName, Is.EqualTo("Default"));
+            Assert.That(webLogin.LastRequest?.Descriptor.UserDataFolder, Is.EqualTo(tile.GetDefaultUserDataFolder(pane)));
+            Assert.That(reloads, Is.EqualTo(1));
+            Assert.That(ytAccounts.ListAccounts().Single().Authorizations.Single().ChatBrowserProfile?.ProfileName,
+                Is.EqualTo(savedProfile));
+        }
     }
 
     [TestCase(StreamingPlatform.Twitch)]
@@ -270,6 +301,28 @@ internal sealed class ChatImprovementsWpfTests
 
         vm.ShowRuntimeMissing();
         Assert.That(vm.HasTopHint, Is.False);
+    }
+
+    [TestCase("Default", true)]
+    [TestCase("0123456789abcdef0123456789abcdef", true)]
+    [TestCase("../other", false)]
+    [TestCase(null, false)]
+    public void EmbeddedYouTubeChatLogin_OpensSavedProfileAndKeepsItOnCancel(string? profileName, bool reuse)
+    {
+        var descriptor = PlatformWebChatDescriptors.YouTube;
+        var vm = new ViewModels.Dialogs.EmbeddedPlatformChatLoginDialogViewModel(
+            new StubShellLauncher(),
+            NullLogger<ViewModels.Dialogs.EmbeddedPlatformChatLoginDialogViewModel>.Instance);
+        vm.Configure(new(descriptor, "acc1", "TestAccount", profileName));
+        vm.CloseDialogCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(vm.BrowserProfileName == profileName, Is.EqualTo(reuse));
+            Assert.That(vm.StartUrl, Is.EqualTo(reuse ? descriptor.CookieTargetUrl : descriptor.StartUrl));
+            Assert.That(vm.ShouldKeepBrowserProfile, Is.EqualTo(reuse));
+            Assert.That(vm.Result.Outcome, Is.EqualTo(PlatformWebChatLoginOutcome.Canceled));
+        }
     }
 
     [Test]
@@ -571,7 +624,13 @@ internal sealed class ChatImprovementsWpfTests
 
     private sealed class StubWebChatLoginDialog(PlatformWebChatLoginResult result) : IPlatformWebChatLoginDialog
     {
-        public Task<PlatformWebChatLoginResult> SignInAsync(PlatformWebChatLoginRequest request) => Task.FromResult(result);
+        public PlatformWebChatLoginRequest? LastRequest { get; private set; }
+
+        public Task<PlatformWebChatLoginResult> SignInAsync(PlatformWebChatLoginRequest request)
+        {
+            LastRequest = request;
+            return Task.FromResult(result);
+        }
     }
 
     private sealed class StubTargetChannelProvider : ITargetChannelProvider

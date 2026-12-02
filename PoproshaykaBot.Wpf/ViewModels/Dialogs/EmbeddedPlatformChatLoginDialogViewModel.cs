@@ -43,6 +43,7 @@ public sealed partial class EmbeddedPlatformChatLoginDialogViewModel(
     private bool _isSignedIn;
 
     private string _accountDisplayLabel = string.Empty;
+    private bool _reuseBrowserProfile;
 
     [ObservableProperty]
     private bool _canDownloadRuntime;
@@ -61,6 +62,11 @@ public sealed partial class EmbeddedPlatformChatLoginDialogViewModel(
 
     public string BrowserProfileName { get; private set; } = Guid.NewGuid().ToString("N");
 
+    public string StartUrl => _reuseBrowserProfile ? Descriptor.CookieTargetUrl : Descriptor.StartUrl;
+
+    public bool ShouldKeepBrowserProfile =>
+        _reuseBrowserProfile || Result.Outcome == PlatformWebChatLoginOutcome.Completed;
+
     public PlatformWebChatLoginResult Result { get; private set; } = PlatformWebChatLoginResult.Canceled();
 
     public event EventHandler? CloseRequested;
@@ -71,7 +77,9 @@ public sealed partial class EmbeddedPlatformChatLoginDialogViewModel(
         ArgumentNullException.ThrowIfNull(request.Descriptor);
 
         Descriptor = request.Descriptor;
-        BrowserProfileName = Guid.NewGuid().ToString("N");
+        var savedProfile = request.BrowserProfileName;
+        _reuseBrowserProfile = savedProfile == "Default" || Guid.TryParseExact(savedProfile, "N", out _);
+        BrowserProfileName = _reuseBrowserProfile ? savedProfile! : Guid.NewGuid().ToString("N");
         Result = PlatformWebChatLoginResult.Canceled();
         HasError = false;
         IsBrowserReady = false;
