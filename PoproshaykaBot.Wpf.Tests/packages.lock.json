@@ -401,7 +401,7 @@
           "KeepShell.Updates.Wpf": "[0.1.351, )",
           "MahApps.Metro.IconPacks.Lucide": "[6.2.1, )",
           "Microsoft.Web.WebView2": "[1.0.3650.58, )",
-          "PoproshaykaBot.Core": "[3.2.1, )",
+          "PoproshaykaBot.Core": "[3.2.2, )",
           "Serilog.Extensions.Logging": "[10.0.0, )",
           "Serilog.Sinks.Console": "[6.1.1, )",
           "Serilog.Sinks.Debug": "[3.0.0, )",
