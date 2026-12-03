@@ -56,6 +56,8 @@ public sealed class ChatHistoryCacheStoreTests
                 UserId = "u1",
                 DisplayName = "Viewer",
                 Message = "hello",
+                MessageType = ChatMessageType.ChannelActivity,
+                ActivityLabel = "Объявление",
             });
 
             manager.AddMessage(new()
@@ -88,7 +90,9 @@ public sealed class ChatHistoryCacheStoreTests
         using var store2 = new ChatHistoryCacheStore(NullLogger<ChatHistoryCacheStore>.Instance, _cacheDir, clock);
         using var manager2 = CreateManager(settingsPath, chatPath, store2, clock, out var bus2);
         var loadedEvents = new List<ChatHistoryLoaded>();
+        var receivedEvents = new List<ChatMessageReceived>();
         using var sub = bus2.Subscribe<ChatHistoryLoaded>(e => loadedEvents.Add(e));
+        using var subReceived = bus2.Subscribe<ChatMessageReceived>(e => receivedEvents.Add(e));
         using var lifecycle = new ChatHistoryCacheLifecycle(manager2, store2, bus2, NullLogger<ChatHistoryCacheLifecycle>.Instance, clock);
 
         await lifecycle.StartAsync(CancellationToken.None);
@@ -102,6 +106,10 @@ public sealed class ChatHistoryCacheStoreTests
             Assert.That(loadedEvents, Has.Count.EqualTo(2));
             Assert.That(restored, Has.Count.EqualTo(2));
             Assert.That(restored, Is.All.Matches<ChatMessageData>(static m => m.IsHistorical));
+            Assert.That(receivedEvents, Is.Empty);
+            Assert.That(restored.Single(static m => m.Platform == StreamingPlatform.Twitch),
+                Has.Property(nameof(ChatMessageData.ActivityLabel)).EqualTo("Объявление")
+                    .And.Property(nameof(ChatMessageData.MessageType)).EqualTo(ChatMessageType.ChannelActivity));
             Assert.That(ytRestored.IsBot, Is.True);
             Assert.That(ytRestored.CommandResponse, Is.EqualTo(new CommandResponseMark("ранг", CommandSettings.WhisperToCaller)));
         }

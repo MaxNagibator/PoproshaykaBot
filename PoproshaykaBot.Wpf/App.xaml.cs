@@ -655,7 +655,8 @@ public partial class App : Application
         services.AddSingleton<DashboardTileViewModel, StreamPreviewTileViewModel>();
         services.AddSingleton<DashboardTileViewModel, BroadcastStatusTileViewModel>();
         services.AddSingleton<DashboardTileViewModel, BroadcastProfilesTileViewModel>();
-        services.AddSingleton<DashboardTileViewModel, PollsTileViewModel>();
+        services.AddSingleton<PollsTileViewModel>();
+        services.AddSingleton<DashboardTileViewModel>(static provider => provider.GetRequiredService<PollsTileViewModel>());
         services.AddSingleton<DashboardTileViewModel, ObsInfoTileViewModel>();
         services.AddSingleton<DashboardTileViewModel, ChatDisplayTileViewModel>();
         services.AddSingleton<DashboardTileViewModel, ChatOverlayPreviewTileViewModel>();
@@ -671,9 +672,12 @@ public partial class App : Application
         services.AddSingleton<MultistreamPageViewModel>();
         services.AddSingleton<LogsViewModel>();
         services.AddSingleton<UserStatisticsPageViewModel>();
+        services.AddSingleton<Func<MultiplatformChatTileViewModel>>(
+            provider => () => ActivatorUtilities.CreateInstance<MultiplatformChatTileViewModel>(provider));
         services.AddSingleton<GameBoxArtProvider>();
         services.AddSingleton<UserAvatarProvider>();
         services.AddSingleton<ChatMessageImageProvider>();
+        services.AddSingleton<ChatModerationRequests>();
         services.AddSingleton<StreamHistoryPageViewModel>();
         services.AddSingleton<CommandsPageViewModel>();
         services.AddSingleton<BotMessagingNavigation>();
@@ -716,6 +720,7 @@ public partial class App : Application
         services.AddSingleton<IPlatformAccountLogin, TwitchAccountLogin>();
         services.AddSingleton<IPlatformAccountLogin, YouTubeAccountLogin>();
         services.AddSingleton<StreamMonitoringViewModel>();
+        services.AddSingleton<LiveViewersIndicatorViewModel>();
         services.AddSingleton<AutoBroadcastIndicatorViewModel>();
         services.AddSingleton<IMainWindowController, MainWindowController>();
         services.AddSingleton<ShellViewModel>();

@@ -12,6 +12,7 @@ internal sealed class YouTubeChatSessionCursor(
     int seenCapacity = BoundedSeenMessageIdSet.DefaultCapacity)
 {
     private readonly BoundedSeenMessageIdSet _seenIds = new(seenCapacity);
+    private readonly BoundedSeenMessageIdSet _seenModerationIds = new(seenCapacity);
 
     public string LiveChatId { get; } = liveChatId;
 
@@ -35,7 +36,7 @@ internal sealed class YouTubeChatSessionCursor(
         {
             if (item.Kind != YouTubeLiveChatItemKind.ChatEnded)
             {
-                _seenIds.TryAdd(item.Id);
+                MarkSeen(item);
             }
         }
 
@@ -43,7 +44,7 @@ internal sealed class YouTubeChatSessionCursor(
         {
             if (item.Kind != YouTubeLiveChatItemKind.ChatEnded)
             {
-                _seenIds.TryAdd(item.Id);
+                MarkSeen(item);
             }
         }
 
@@ -57,7 +58,7 @@ internal sealed class YouTubeChatSessionCursor(
 
         var live = new List<YouTubeLiveChatItem>(batch.Items.Count);
         var historical = HasTransitionedToLive ? null : new List<YouTubeLiveChatItem>();
-        var batchSeen = new HashSet<string>(StringComparer.Ordinal);
+        var batchSeen = new HashSet<(string Id, bool IsModeration)>();
 
         foreach (var item in batch.Items)
         {
@@ -68,8 +69,8 @@ internal sealed class YouTubeChatSessionCursor(
             }
 
             if (string.IsNullOrWhiteSpace(item.Id)
-                || _seenIds.Contains(item.Id)
-                || !batchSeen.Add(item.Id))
+                || SeenIdsFor(item).Contains(item.FeedId)
+                || !batchSeen.Add((item.FeedId, item.Moderation is not null)))
             {
                 continue;
             }
@@ -94,10 +95,13 @@ internal sealed class YouTubeChatSessionCursor(
         return new(live, (IReadOnlyList<YouTubeLiveChatItem>?)historical ?? []);
     }
 
-    public void MarkSeen(string? messageId)
+    public void MarkSeen(YouTubeLiveChatItem item)
     {
-        _seenIds.TryAdd(messageId);
+        SeenIdsFor(item).TryAdd(item.FeedId);
     }
+
+    private BoundedSeenMessageIdSet SeenIdsFor(YouTubeLiveChatItem item) =>
+        item.Moderation is null ? _seenIds : _seenModerationIds;
 
     public void CompleteBatch(YouTubeLiveChatBatch batch, bool sawLiveItems)
     {
@@ -225,6 +229,7 @@ internal sealed class YouTubeChatSessionCursor(
         var gapDetected = SeenCount > 0 || HasTransitionedToLive;
 
         _seenIds.Clear();
+        _seenModerationIds.Clear();
         PageToken = null;
         CursorToken = null;
         HasTransitionedToLive = false;

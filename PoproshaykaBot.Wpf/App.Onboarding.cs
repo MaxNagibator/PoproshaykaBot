@@ -3,6 +3,7 @@ using PoproshaykaBot.Core.Infrastructure;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Migrations.LegacyImport;
 using PoproshaykaBot.Wpf.Bootstrap;
+using PoproshaykaBot.Wpf.Infrastructure.Dashboard;
 using PoproshaykaBot.Wpf.ViewModels.Migration;
 using PoproshaykaBot.Wpf.Views.Migration;
 using Serilog;
@@ -139,9 +140,13 @@ public partial class App
             startLogger,
             import: (sourcePath, location, importLogger) =>
             {
+                var dashboardMigration = new DashboardLayoutMigrationOptions(
+                    DashboardLayoutPresets.CreateCompact(),
+                    DashboardLayoutPresets.ModernMarkerTypeIds);
+
                 if (location != FirstRunStorageLocation.AppData)
                 {
-                    return LegacyDataImporter.Import(sourcePath, AppPaths.BaseDirectory, overwrite: false, importLogger);
+                    return LegacyDataImporter.Import(sourcePath, AppPaths.BaseDirectory, overwrite: false, importLogger, dashboardMigration);
                 }
 
                 var effectiveLogger = importLogger ?? startLogger;
@@ -149,7 +154,7 @@ public partial class App
                 try
                 {
                     var effectiveSource = RemapSourceAfterAppDataBackup(sourcePath, AppPaths.AppDataDirectory, backupPath);
-                    var result = LegacyDataImporter.Import(effectiveSource, AppPaths.AppDataDirectory, overwrite: false, importLogger);
+                    var result = LegacyDataImporter.Import(effectiveSource, AppPaths.AppDataDirectory, overwrite: false, importLogger, dashboardMigration);
 
                     if (!result.HasChanges && result.Failures.Count > 0)
                     {

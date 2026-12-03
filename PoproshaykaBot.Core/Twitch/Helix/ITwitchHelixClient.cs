@@ -10,6 +10,11 @@ public interface ITwitchHelixClient
 
     Task<HelixStreamInfo?> GetStreamAsync(string broadcasterId, CancellationToken cancellationToken = default);
 
+    Task<string?> GetArchiveVideoIdAsync(string broadcasterId, string streamId, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<string?>(null);
+    }
+
     Task<IReadOnlyList<HelixStreamInfo>> GetStreamsAsync(
         IEnumerable<string> broadcasterIds,
         CancellationToken cancellationToken = default)
@@ -36,9 +41,40 @@ public interface ITwitchHelixClient
 
     Task SendWhisperAsync(string fromUserId, string toUserId, string message, CancellationToken cancellationToken = default);
 
+    Task DeleteChatMessageAsync(string broadcasterId, string moderatorId, string messageId, CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException());
+
+    Task SetChatPinAsync(string broadcasterId, string moderatorId, string messageId, bool pin, CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException());
+
+    Task<HelixChatSettings?> GetChatSettingsAsync(string broadcasterId, CancellationToken cancellationToken) =>
+        Task.FromResult<HelixChatSettings?>(null);
+
+    Task<HelixChatSettings?> UpdateChatModeAsync(string broadcasterId, string moderatorId, HelixChatMode mode, bool enabled,
+        CancellationToken cancellationToken) => Task.FromResult<HelixChatSettings?>(null);
+
+    Task<HelixAutoModSettings?> GetAutoModSettingsAsync(string broadcasterId, string moderatorId,
+        CancellationToken cancellationToken) => Task.FromResult<HelixAutoModSettings?>(null);
+
+    Task<HelixPredictionSummary?> GetLatestPredictionAsync(string broadcasterId, CancellationToken cancellationToken) =>
+        Task.FromResult<HelixPredictionSummary?>(null);
+
+    Task BanChatUserAsync(string broadcasterId, string moderatorId, string userId, int? durationSeconds, CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException());
+
     Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetGlobalChatBadgesAsync(CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetChannelChatBadgesAsync(string broadcasterId, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<IReadOnlyDictionary<string, GlobalBadgeInfo>>(new Dictionary<string, GlobalBadgeInfo>(StringComparer.Ordinal));
+    }
+
     Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetGlobalChatEmotesAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetChannelChatEmotesAsync(string broadcasterId, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult<IReadOnlyDictionary<string, GlobalEmoteInfo>>(new Dictionary<string, GlobalEmoteInfo>(StringComparer.Ordinal));
+    }
 
     Task<string> CreateEventSubSubscriptionAsync(
         string type,

@@ -260,6 +260,158 @@ public sealed class ObsChatSettingsSectionTests
         }
     }
 
+    [Test]
+    public async Task SaveAsync_RefreshesConnectedObsSourcesNonBlockingly_AndShowsCalmHintWhenDisconnectedOrEmpty()
+    {
+        var vm = CreateViewModel(out var obsChatStore, out var settingsManager);
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var dialogs = DispatchProxy.Create<IDialogService, InertProxy>();
+        var kestrel = new KestrelHttpServer(null!, settingsManager, [], NullLogger<KestrelHttpServer>.Instance, NullLoggerFactory.Instance);
+        var obsClient = new StubObsWebSocketClient();
+        var obsService = new PoproshaykaBot.Core.Obs.ObsIntegrationService(obsClient, settingsManager, NullLogger<PoproshaykaBot.Core.Obs.ObsIntegrationService>.Instance);
+        var obsIntegration = new ObsIntegrationSectionViewModel(obsService, settingsManager, NullLogger<ObsIntegrationSectionViewModel>.Instance, dialogs, null!);
+        var obsIntegrationStore = new ObsIntegrationStore(bus, null, Path.Combine(_directory.FullName, "obs-integration-cache.json"));
+        obsIntegrationStore.Save(new() { Enabled = true, ChatRefreshSources = ["Chat Overlay"] });
+
+        var contributor = new ObsSettingsSectionContributor(
+            obsIntegration,
+            vm,
+            new(kestrel, dialogs, null!),
+            obsIntegrationStore,
+            obsChatStore,
+            dialogs,
+            obsService);
+
+        var session = new SettingsSessionState { Settings = settingsManager.Current };
+        contributor.Load(session);
+
+        var dirtyCount = 0;
+        using var sub = contributor.SubscribeDirty(session, () => dirtyCount++, () => { });
+        Assert.That(vm.HasCacheRefreshHint, Is.True);
+        Assert.That(dirtyCount, Is.Zero);
+
+        vm.FontSize = 16;
+        contributor.BeginSave(settingsManager.Current);
+        await contributor.SaveAsync(settingsManager.Current, appSettingsWritten: true);
+        Assert.That(vm.HasCacheRefreshHint, Is.True);
+        Assert.That(obsClient.RefreshRequests, Is.Zero);
+
+        await obsService.ConnectAsync(new() { Enabled = true }, CancellationToken.None);
+        var pendingRefresh = new TaskCompletionSource<System.Text.Json.JsonElement?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        obsClient.PendingRefresh = pendingRefresh.Task;
+
+        vm.FontSize = 18;
+        contributor.BeginSave(settingsManager.Current);
+        var saveTask = contributor.SaveAsync(settingsManager.Current, appSettingsWritten: true);
+        Assert.That(saveTask.IsCompleted, Is.True, "SaveAsync не должен ждать ответа OBS");
+        await saveTask;
+        Assert.That(obsClient.RefreshRequests, Is.EqualTo(1));
+
+        pendingRefresh.SetException(new InvalidOperationException("raw obs failure"));
+        await Task.Delay(30);
+        Assert.That(vm.HasCacheRefreshHint, Is.True);
+        Assert.That(vm.CacheRefreshHint, Does.Not.Contain("raw obs failure"));
+    }
+
+    [Test]
+    public async Task SaveAsync_ShowsFailedCacheHint_OnPartialRefreshFailure_AndPreservesItAcrossStatusTextUpdate()
+    {
+        var vm = CreateViewModel(out var obsChatStore, out var settingsManager);
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var dialogs = DispatchProxy.Create<IDialogService, InertProxy>();
+        var kestrel = new KestrelHttpServer(null!, settingsManager, [], NullLogger<KestrelHttpServer>.Instance, NullLoggerFactory.Instance);
+        var obsClient = new StubObsWebSocketClient { FailOnRefreshIndex = 2 };
+        var obsService = new PoproshaykaBot.Core.Obs.ObsIntegrationService(obsClient, settingsManager, NullLogger<PoproshaykaBot.Core.Obs.ObsIntegrationService>.Instance);
+        var obsIntegration = new ObsIntegrationSectionViewModel(obsService, settingsManager, NullLogger<ObsIntegrationSectionViewModel>.Instance, dialogs, null!);
+        var obsIntegrationStore = new ObsIntegrationStore(bus, null, Path.Combine(_directory.FullName, "obs-integration-partial.json"));
+        obsIntegrationStore.Save(new() { Enabled = true, ChatRefreshSources = ["Chat 1", "Chat 2"] });
+
+        await obsService.ConnectAsync(new() { Enabled = true }, CancellationToken.None);
+
+        var contributor = new ObsSettingsSectionContributor(
+            obsIntegration,
+            vm,
+            new(kestrel, dialogs, null!),
+            obsIntegrationStore,
+            obsChatStore,
+            dialogs,
+            obsService);
+
+        var session = new SettingsSessionState { Settings = settingsManager.Current };
+        contributor.Load(session);
+        using var sub = contributor.SubscribeDirty(session, () => { }, () => { });
+
+        vm.FontSize = 20;
+        contributor.BeginSave(settingsManager.Current);
+        await contributor.SaveAsync(settingsManager.Current, appSettingsWritten: true);
+        await Task.Delay(30);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(obsClient.RefreshRequests, Is.EqualTo(2));
+            Assert.That(vm.HasCacheRefreshHint, Is.True);
+            Assert.That(vm.CacheRefreshHint, Does.Contain("Не удалось автоматически обновить кэш"));
+        });
+
+        obsIntegration.StatusText = "Подключено";
+        Assert.Multiple(() =>
+        {
+            Assert.That(vm.HasCacheRefreshHint, Is.True);
+            Assert.That(vm.CacheRefreshHint, Does.Contain("Не удалось автоматически обновить кэш"));
+        });
+    }
+
+    private sealed class StubObsWebSocketClient : PoproshaykaBot.Core.Obs.IObsWebSocketClient
+    {
+        public event EventHandler<PoproshaykaBot.Core.Obs.ObsWebSocketEventArgs>? EventReceived
+        {
+            add { }
+            remove { }
+        }
+
+        public bool IsConnected { get; private set; }
+        public DateTimeOffset? LastExchangeAt { get; private set; }
+        public DateTimeOffset? LastEventAt => null;
+        public int RefreshRequests { get; private set; }
+        public int? FailOnRefreshIndex { get; set; }
+        public Task<System.Text.Json.JsonElement?>? PendingRefresh { get; set; }
+
+        public Task<PoproshaykaBot.Core.Obs.ObsConnectionSnapshot> ConnectAsync(PoproshaykaBot.Core.Obs.ObsConnectionOptions options, CancellationToken cancellationToken)
+        {
+            IsConnected = true;
+            return Task.FromResult(new PoproshaykaBot.Core.Obs.ObsConnectionSnapshot(true, "31.0.0", "5.5.2", null));
+        }
+
+        public Task DisconnectAsync(CancellationToken cancellationToken)
+        {
+            IsConnected = false;
+            return Task.CompletedTask;
+        }
+
+        public Task<System.Text.Json.JsonElement?> SendRequestAsync(string requestType, object? requestData, CancellationToken cancellationToken)
+        {
+            if (string.Equals(requestType, "PressInputPropertiesButton", StringComparison.Ordinal))
+            {
+                RefreshRequests++;
+                if (FailOnRefreshIndex == RefreshRequests)
+                {
+                    return Task.FromException<System.Text.Json.JsonElement?>(new InvalidOperationException("partial refresh error"));
+                }
+
+                if (PendingRefresh is { } pending)
+                {
+                    PendingRefresh = null;
+                    return pending;
+                }
+            }
+
+            LastExchangeAt = DateTimeOffset.UtcNow;
+            return Task.FromResult<System.Text.Json.JsonElement?>(null);
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     private ObsChatSettingsSectionViewModel CreateViewModel(out ObsChatStore obsChatStore, out SettingsManager settingsManager)
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);

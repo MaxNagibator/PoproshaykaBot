@@ -19,7 +19,8 @@ public sealed record YouTubeChatStatus(
     DateTimeOffset? LastMessageAt,
     long ReceivedMessages,
     int GapCount,
-    int ReconnectAttempt)
+    int ReconnectAttempt,
+    TimeSpan? PollingInterval = null)
 {
     public ChatConnectionStatus ToChatConnectionStatus() =>
         new(State, Channel, ConnectedSince, LastMessageAt, Issue);

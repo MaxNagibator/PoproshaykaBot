@@ -178,6 +178,47 @@ public sealed class ObsIntegrationService(
         }
     }
 
+    public async Task<IReadOnlyList<string>> ListSecondaryOutputNamesAsync(
+        ObsIntegrationSettings settings,
+        bool connectIfNeeded,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        if (!settings.Enabled)
+        {
+            return [];
+        }
+
+        await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            using var cts = CreateTimeoutToken(cancellationToken);
+            var connection = await EnsureDashboardConnectionAsync(settings, connectIfNeeded, cts.Token)
+                .ConfigureAwait(false);
+
+            if (!connection.IsConnected)
+            {
+                return [];
+            }
+
+            var outputs = await TryGetSecondaryOutputsIsolatedAsync(cts.Token).ConfigureAwait(false);
+            return
+            [
+                .. outputs
+                    .Select(output => output.Name?.Trim() ?? string.Empty)
+                    .Where(name => name.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Order(StringComparer.OrdinalIgnoreCase),
+            ];
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
     public async Task<int> RefreshConfiguredChatSourcesAsync(
         ObsIntegrationSettings settings,
         CancellationToken cancellationToken)
@@ -343,7 +384,7 @@ public sealed class ObsIntegrationService(
             var created = await CreateOrUpdateBrowserSourceAsync(sourceName, sceneName, browserSettings, cts.Token)
                 .ConfigureAwait(false);
 
-            await TryRefreshBrowserSourceAsync(sourceName, cts.Token).ConfigureAwait(false);
+            await TryRefreshBrowserSourceCoreAsync(sourceName, cts.Token).ConfigureAwait(false);
 
             LogBrowserSourceProvisioned(logger,
                 created ? "создан" : "обновлён",
@@ -993,7 +1034,46 @@ public sealed class ObsIntegrationService(
         }
     }
 
-    private async Task TryRefreshBrowserSourceAsync(string sourceName, CancellationToken cancellationToken)
+    public async Task<bool> TryRefreshBrowserSourceAsync(string sourceName, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(sourceName) || !client.IsConnected)
+        {
+            return false;
+        }
+
+        var normalizedName = sourceName.Trim();
+
+        try
+        {
+            await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!client.IsConnected)
+            {
+                return false;
+            }
+
+            using var cts = CreateTimeoutToken(cancellationToken);
+            return await TryRefreshBrowserSourceCoreAsync(normalizedName, cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception)
+        {
+            LogBrowserSourceRefreshFailed(logger, normalizedName, exception);
+            return false;
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
+    private async Task<bool> TryRefreshBrowserSourceCoreAsync(string sourceName, CancellationToken cancellationToken)
     {
         try
         {
@@ -1001,10 +1081,12 @@ public sealed class ObsIntegrationService(
                     new { inputName = sourceName, propertyName = "refreshnocache" },
                     cancellationToken)
                 .ConfigureAwait(false);
+            return true;
         }
         catch (Exception exception)
         {
             LogBrowserSourceRefreshFailed(logger, sourceName, exception);
+            return false;
         }
     }
 

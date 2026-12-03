@@ -133,7 +133,7 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
     {
         var items = new List<YouTubeLiveChatItem>(response.Items.Count);
 
-        foreach (var proto in response.Items)
+        foreach (var proto in response.Items.Prepend(response.ActivePollItem))
         {
             if (proto is null || string.IsNullOrWhiteSpace(proto.Id))
             {
@@ -141,7 +141,8 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
             }
 
             var snippet = proto.Snippet;
-            var kind = MapKind(snippet?.Type ?? ProtoMessageType.InvalidType);
+            var kind = snippet?.PollDetails is not null
+                ? YouTubeLiveChatItemKind.Poll : MapKind(snippet?.Type ?? ProtoMessageType.InvalidType);
             var publishedAt = TryParseTimestamp(snippet?.HasPublishedAt == true ? snippet.PublishedAt : null);
             var author = proto.AuthorDetails;
             var channelId = author?.ChannelId ?? snippet?.AuthorChannelId ?? string.Empty;
@@ -167,7 +168,8 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
                 (snippet?.Type ?? ProtoMessageType.InvalidType).ToString(),
                 Monetary: MapMonetary(snippet),
                 Membership: MapMembership(snippet),
-                Moderation: MapModeration(proto.Id, kind, snippet)));
+                Moderation: MapModeration(proto.Id, kind, snippet),
+                Poll: MapPoll(snippet?.PollDetails, ReferenceEquals(proto, response.ActivePollItem))));
         }
 
         var interval = response.HasPollingIntervalMillis && response.PollingIntervalMillis > 0
@@ -206,8 +208,27 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
                 snippet.SuperChatDetails?.UserComment ?? string.Empty,
             LiveChatMessageSnippet.DisplayedContentOneofCase.MemberMilestoneChatDetails =>
                 snippet.MemberMilestoneChatDetails?.UserComment ?? string.Empty,
+            LiveChatMessageSnippet.DisplayedContentOneofCase.GiftDetails =>
+                snippet.GiftDetails?.GiftName ?? string.Empty,
             _ => string.Empty,
         };
+    }
+
+    private static YouTubeLiveChatPoll? MapPoll(LiveChatPollDetails? details, bool isActiveItem)
+    {
+        if (details?.Metadata is not { QuestionText.Length: > 0 } metadata)
+        {
+            return null;
+        }
+
+        var closed = details.Status switch
+        {
+            LiveChatPollDetails.Types.PollStatusWrapper.Types.PollStatus.Active => (bool?)false,
+            LiveChatPollDetails.Types.PollStatusWrapper.Types.PollStatus.Closed => true,
+            _ => isActiveItem ? false : null,
+        };
+        return new(metadata.QuestionText, metadata.Options.Select(option =>
+            new YouTubeLiveChatPollOption(option.OptionText, option.HasTally ? option.Tally : null)).ToArray(), closed);
     }
 
     private static YouTubeMonetaryDetails? MapMonetary(LiveChatMessageSnippet? snippet)
@@ -246,7 +267,8 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
                     null,
                     null,
                     null,
-                    gd.HasAltText ? gd.AltText : string.Empty,
+                    string.Empty,
+                    StickerAltText: gd.HasAltText ? gd.AltText : null,
                     StickerImageUrl: gd.HasGiftUrl ? gd.GiftUrl : null,
                     JewelsAmount: gd.HasJewelsAmount ? gd.JewelsAmount : null);
             default:

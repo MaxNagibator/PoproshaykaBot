@@ -69,6 +69,8 @@ public sealed class McpConnectNotificationGate : IMcpConnectNotificationGate
 
 public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
 {
+    public const double AutoCollapseNavWidthThreshold = 1050;
+
     internal static readonly TimeSpan AutoConnectCancelGraceWindow = TimeSpan.FromSeconds(1);
 
     private readonly IBotConnectionController _connectionManager;
@@ -106,6 +108,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     private int _userRequestVersion;
     private long? _autoConnectStartedAt;
     private bool _userInitiatedConnect;
+    private bool _isAutoNavCollapsed;
+    private bool _applyingAutoNavCollapse;
     private bool _disposed;
 
     [ObservableProperty]
@@ -114,6 +118,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     [NotifyPropertyChangedFor(nameof(ConnectButtonAutomationName))]
     [NotifyPropertyChangedFor(nameof(IsDisconnectConfirmationArmed))]
     [NotifyPropertyChangedFor(nameof(IsConnectBlockedBySetup))]
+    [NotifyPropertyChangedFor(nameof(IsConnectButtonPrimary))]
     [NotifyCanExecuteChangedFor(nameof(ToggleConnectCommand))]
     private BotLifecyclePhase _phase;
 
@@ -150,7 +155,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         BotPageViewModel? botPage = null,
         BotMessagingNavigation? botMessagingNavigation = null,
         AutoBroadcastIndicatorViewModel? autoBroadcastIndicator = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        LiveViewersIndicatorViewModel? liveViewers = null)
         : base(modal)
     {
         _unsavedChangesPrompt = unsavedChangesPrompt;
@@ -173,6 +179,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         ChannelSwitchBanner = channelSwitchBanner;
         DebugBanner = debugBanner;
         StreamMonitoring = streamMonitoring;
+        LiveViewers = liveViewers;
         AutoBroadcastIndicator = autoBroadcastIndicator;
 
         Overview = overview;
@@ -227,6 +234,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         if (multistreamPage is not null)
         {
             _multistreamSection = new("Каналы и профили", PackIconLucideKind.Layers, multistreamPage, key: SectionKeys.Multistream);
+            multistreamPage.OverviewRequested += OnMultistreamOverviewRequested;
             Sections.Add(_multistreamSection);
         }
 
@@ -268,6 +276,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
 
     public StreamMonitoringViewModel StreamMonitoring { get; }
 
+    public LiveViewersIndicatorViewModel? LiveViewers { get; }
+
     public AutoBroadcastIndicatorViewModel? AutoBroadcastIndicator { get; }
 
     public DashboardViewModel Overview { get; }
@@ -300,6 +310,11 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     public bool IsConnectBlockedBySetup =>
         Phase is not (BotLifecyclePhase.Connecting or BotLifecyclePhase.Connected or BotLifecyclePhase.Disconnecting)
         && !OnboardingBanner.IsProfileReady;
+
+    public bool IsConnectButtonPrimary =>
+        Phase is not (BotLifecyclePhase.Connected or BotLifecyclePhase.Disconnecting)
+        && !IsConnectBlockedBySetup
+        && !IsDisconnectConfirmationArmed;
 
     public string ConnectButtonTooltip
     {
@@ -394,6 +409,11 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     {
         _disposed = true;
         _disconnectConfirmation.Dispose();
+        if (_multistreamSection?.Content is MultistreamPageViewModel multistreamPage)
+        {
+            multistreamPage.OverviewRequested -= OnMultistreamOverviewRequested;
+        }
+
         _uiSettings.WriteFailed -= OnUiSettingsWriteFailed;
         _settingsPage.SettingsSaved -= OnSettingsSaved;
         if (_botMessagingNavigation is not null)
@@ -467,6 +487,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             Selected = _overviewSection;
         }
     }
+
+    private void OnMultistreamOverviewRequested(object? sender, EventArgs e) => OpenOverview();
 
     private void OnOverviewPlatformRequested(object? sender, StreamingPlatform platform) => OpenMultistream(platform, fromOverview: true);
 
@@ -596,8 +618,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     [RelayCommand]
     private void ClearChatHistory()
     {
-        if (!_dialogService.Confirm("Очистка истории чата",
-                "Вы уверены, что хотите очистить всю историю сообщений чата?\n\nЭто действие нельзя отменить."))
+        if (!_dialogService.Confirm("Очистка локальной истории",
+                "Очистить сохранённые в приложении сообщения на всех площадках?\n\nЭто действие нельзя отменить."))
         {
             return;
         }
@@ -631,8 +653,50 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             ? _commandsSection : FindByKey(key);
     }
 
+    public void UpdateAutoNavCollapse(double windowWidth, double fontScale = 1.0)
+    {
+        if (double.IsNaN(windowWidth) || double.IsInfinity(windowWidth) || windowWidth <= 0)
+        {
+            return;
+        }
+
+        var effectiveScale = double.IsFinite(fontScale) && fontScale > 0 ? fontScale : 1.0;
+        var shouldCollapse = windowWidth < AutoCollapseNavWidthThreshold * effectiveScale;
+
+        if (shouldCollapse == _isAutoNavCollapsed)
+        {
+            return;
+        }
+
+        _isAutoNavCollapsed = shouldCollapse;
+        SetNavCollapsedFromAuto(shouldCollapse || _preferences.NavCollapsed);
+    }
+
+    private void SetNavCollapsedFromAuto(bool collapsed)
+    {
+        if (IsNavCollapsed == collapsed)
+        {
+            return;
+        }
+
+        _applyingAutoNavCollapse = true;
+        try
+        {
+            IsNavCollapsed = collapsed;
+        }
+        finally
+        {
+            _applyingAutoNavCollapse = false;
+        }
+    }
+
     protected override void OnNavCollapsedChanged(bool value)
     {
+        if (_applyingAutoNavCollapse || (_isAutoNavCollapsed && !value))
+        {
+            return;
+        }
+
         _preferences.NavCollapsed = value;
     }
 
@@ -724,6 +788,15 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     {
         foreach (var section in GatedSections())
         {
+            if (section.Content is IPageLeaveAware leaveAware)
+            {
+                await leaveAware.TryFlushBeforeLeaveAsync();
+                if (_disposed)
+                {
+                    return false;
+                }
+            }
+
             if (DirtyPageOf(section) is not { } page)
             {
                 continue;
@@ -767,11 +840,44 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             return false;
         }
 
-        if (ReferenceEquals(_current, target) || _current is not { } section || DirtyPageOf(section) is not { } page)
+        if (ReferenceEquals(_current, target) || _current is not { } section)
         {
             return true;
         }
 
+        if (section.Content is IPageLeaveAware leaveAware)
+        {
+            var flushTask = leaveAware.TryFlushBeforeLeaveAsync();
+            if (!flushTask.IsCompletedSuccessfully)
+            {
+                ReturnToPage(section);
+                _leavingPage = true;
+                _ = UiAsync.RunGuardedAsync(
+                    () => FlushThenLeaveAsync(section, flushTask, target, afterNavigation),
+                    exception =>
+                    {
+                        _leavingPage = false;
+                        Serilog.Log.ForContext<ShellViewModel>()
+                            .Warning(exception, "Не удалось завершить автосохранение перед переходом со страницы");
+                    });
+                return false;
+            }
+        }
+
+        if (DirtyPageOf(section) is not { } page)
+        {
+            return true;
+        }
+
+        return PromptAndLeaveDirtyPage(section, page, target, afterNavigation);
+    }
+
+    private bool PromptAndLeaveDirtyPage(
+        NavigationItem section,
+        IUnsavedChangesPage page,
+        NavigationItem? target,
+        Action? afterNavigation)
+    {
         _leavingPage = true;
         var saving = false;
         try
@@ -806,6 +912,32 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             {
                 _leavingPage = false;
             }
+        }
+    }
+
+    private async Task FlushThenLeaveAsync(
+        NavigationItem source,
+        Task flushTask,
+        NavigationItem? target,
+        Action? afterNavigation)
+    {
+        try
+        {
+            await flushTask;
+        }
+        finally
+        {
+            _leavingPage = false;
+        }
+
+        if (_disposed || _closing || _settingsPage.IsSaving || !ReferenceEquals(_current, source) || target is null)
+        {
+            return;
+        }
+
+        if (DirtyPageOf(source) is not { } page || PromptAndLeaveDirtyPage(source, page, target, afterNavigation))
+        {
+            Navigate(target, afterNavigation);
         }
     }
 
@@ -944,6 +1076,13 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
                 break;
 
             case BotLifecyclePhase.Connected:
+                if (!_dialogService.Confirm(
+                        $"Отключение площадки {platformName}",
+                        $"Отключить площадку {platformName}? Бот перестанет читать чат и отправлять сообщения на {platformName}."))
+                {
+                    return;
+                }
+
                 _logger.PlatformDisconnectRequested(platformName);
 
                 try
@@ -1065,6 +1204,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             or null)
         {
             OnPropertyChanged(nameof(IsConnectBlockedBySetup));
+            OnPropertyChanged(nameof(IsConnectButtonPrimary));
             OnPropertyChanged(nameof(ConnectButtonTooltip));
             ToggleConnectCommand.NotifyCanExecuteChanged();
         }
@@ -1076,6 +1216,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         DebugBanner.Refresh();
         RefreshPartialFailureStatus();
         OnPropertyChanged(nameof(IsConnectBlockedBySetup));
+        OnPropertyChanged(nameof(IsConnectButtonPrimary));
         OnPropertyChanged(nameof(ConnectButtonTooltip));
         ToggleConnectCommand.NotifyCanExecuteChanged();
     }
@@ -1241,6 +1382,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     private void OnDisconnectConfirmationChanged()
     {
         OnPropertyChanged(nameof(IsDisconnectConfirmationArmed));
+        OnPropertyChanged(nameof(IsConnectButtonPrimary));
         OnPropertyChanged(nameof(ConnectButtonText));
         OnPropertyChanged(nameof(ConnectButtonTooltip));
         OnPropertyChanged(nameof(ConnectButtonAutomationName));

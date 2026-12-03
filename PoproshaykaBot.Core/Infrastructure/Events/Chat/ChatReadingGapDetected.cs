@@ -6,5 +6,6 @@ public sealed record ChatReadingGapDetected(
     StreamingPlatform Platform,
     string Channel,
     string LiveChatId,
-    DateTimeOffset DetectedAtUtc)
+    DateTimeOffset DetectedAtUtc,
+    string? ChannelId = null)
     : EventBase, IPlatformEvent;

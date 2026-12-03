@@ -177,7 +177,7 @@ public sealed class YouTubeSettingsSectionViewTests
     }
 
     [Test]
-    public void YouTubeSettingsSectionView_инструкция_свёрнута_по_умолчанию()
+    public void YouTubeSettingsSectionView_инструкция_раскрыта_при_незаполненном_Шаге_1_и_свёрнута_при_заполненном()
     {
         using var editor = CreateSectionViewModel();
 
@@ -187,6 +187,15 @@ public sealed class YouTubeSettingsSectionViewTests
         settingsView.UpdateLayout();
 
         var guideExpander = Descendants<Expander>(settingsView).First(e => Equals(e.Header, "Памятка по проекту Google Cloud"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(editor.IsGuideExpanded, Is.True);
+            Assert.That(guideExpander.IsExpanded, Is.True);
+        }
+
+        editor.Load(new YouTubeSettings { Enabled = true, ClientId = "cid" }, "csec");
+        settingsView.UpdateLayout();
 
         using (Assert.EnterMultipleScope())
         {

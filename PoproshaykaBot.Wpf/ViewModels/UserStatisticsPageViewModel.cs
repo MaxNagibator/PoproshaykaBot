@@ -17,6 +17,7 @@ using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.Infrastructure.Platforms;
 using PoproshaykaBot.Wpf.ViewModels.Dialogs;
+using PoproshaykaBot.Wpf.ViewModels.Tiles;
 using Serilog;
 using System.Collections.ObjectModel;
 using System.Globalization;
@@ -47,11 +48,13 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private readonly IAccountLinkingService? _accountLinking;
     private readonly PointsTransferService _pointsTransfer;
     private readonly ILogger<UserStatisticsPageViewModel>? _logger;
+    private readonly Func<MultiplatformChatTileViewModel>? _createChatFeed;
     private readonly List<UserStatisticsRowViewModel> _allRows = [];
     private readonly ObservableCollection<UserStatisticsRowViewModel> _rows = [];
     private readonly ObservableCollection<UserStatisticsSliceOption> _sliceOptions = [];
     private readonly ObservableCollection<AdjustmentTargetOption> _adjustmentTargetOptions = [];
     private readonly List<IDisposable> _subscriptions = [];
+    private IReadOnlyList<StreamingPlatform> _unattributedPlatforms = [];
     private int _platformSliceCount;
     private int _allChannelsCount;
     private bool _isHydrated;
@@ -65,6 +68,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     [NotifyPropertyChangedFor(nameof(CanManageLinks))]
     [NotifyCanExecuteChangedFor(nameof(ApplyAdjustmentCommand))]
     [NotifyCanExecuteChangedFor(nameof(LinkAccountCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenChatHistoryCommand))]
     [NotifyPropertyChangedFor(nameof(RankLadderSteps))]
     [NotifyPropertyChangedFor(nameof(RankLadderToggleText))]
     private UserStatisticsRowViewModel? _selectedRow;
@@ -179,7 +183,8 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         ChannelCatalogStore? channelCatalog = null,
         IAccountLinkingService? accountLinking = null,
         ILogger<UserStatisticsPageViewModel>? logger = null,
-        PointsTransferService? pointsTransfer = null)
+        PointsTransferService? pointsTransfer = null,
+        Func<MultiplatformChatTileViewModel>? createChatFeed = null)
     {
         _userStatistics = userStatistics;
         _statisticsAutoSaver = statisticsAutoSaver;
@@ -197,6 +202,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         _accountLinking = accountLinking;
         _logger = logger;
         _pointsTransfer = pointsTransfer ?? new PointsTransferService(userStatistics, eventBus, statisticsAutoSaver);
+        _createChatFeed = createChatFeed;
         _isBalanceExpanded = settings.GetBool(SettingsKeys.UserBalanceExpanded, true);
         _isSummaryExpanded = settings.GetBool(SettingsKeys.UserSummaryExpanded, true);
 
@@ -262,6 +268,22 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
     public bool CanManageLinks => _accountLinking is not null && SelectedRow is not null;
 
+    public bool HasUnattributedPlatforms => _unattributedPlatforms.Count > 0;
+
+    public string UnattributedBannerText
+    {
+        get
+        {
+            if (_unattributedPlatforms.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            var platforms = string.Join(", ", _unattributedPlatforms.Select(static p => PlatformVisuals.GetDisplayName(p)));
+            return $"Найдены старые данные без канала ({platforms}) – перенесите баллы на нужный канал.";
+        }
+    }
+
     public bool HasUsers => _rows.Count > 0;
 
     public string EmptyHeading => IsFilterActive ? "Ничего не найдено" : "Статистики пока нет";
@@ -271,6 +293,23 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         : "Пользователи появятся здесь, когда бот начнёт собирать сообщения чата.";
 
     public bool HasSelectedRow => SelectedRow is not null;
+
+    public bool CanOpenChatHistory => _createChatFeed is not null && SelectedRow is not null;
+
+    [RelayCommand(CanExecute = nameof(CanOpenChatHistory))]
+    private async Task OpenChatHistoryAsync()
+    {
+        if (_createChatFeed is null || SelectedRow is not { } row)
+        {
+            return;
+        }
+
+        using var feed = _createChatFeed();
+        feed.OpenAuthorHistory(row.Aggregate.Accounts.Select(static account => account.Key));
+        var dialog = new UserChatHistoryDialogViewModel(row.Name, feed);
+        feed.UserRequested += (_, _) => dialog.CloseCommand.Execute(null);
+        await _dialogService.ShowAsync(dialog);
+    }
 
     public string? EmptyActionText => "Сбросить фильтр";
 
@@ -875,6 +914,27 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             _ => null,
         };
 
+        await OpenTransferPointsDialogAsync(initialSource);
+    }
+
+    [RelayCommand]
+    private async Task TransferUnattributedPointsAsync()
+    {
+        if (_unattributedPlatforms.Count == 0)
+        {
+            return;
+        }
+
+        var preferredPlatform = SelectedSliceOption?.Slice.Kind == StatisticsSliceKind.UnattributedPlatform
+            && SelectedSliceOption.Slice.Platform is { } activePlatform
+            ? activePlatform
+            : _unattributedPlatforms[0];
+
+        await OpenTransferPointsDialogAsync(PointsTransferSource.ForUnattributed(preferredPlatform));
+    }
+
+    private async Task OpenTransferPointsDialogAsync(PointsTransferSource? initialSource)
+    {
         var filteredKeys = _rows
             .SelectMany(static r => r.Aggregate.Accounts.Select(static a => a.Key))
             .Distinct()
@@ -1173,7 +1233,12 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
                 StatisticsSlice.ForPlatform(platform)));
         }
 
-        foreach (var platform in _userStatistics.GetUnattributedPlatforms())
+        var unattributedPlatforms = _userStatistics.GetUnattributedPlatforms();
+        _unattributedPlatforms = unattributedPlatforms;
+        OnPropertyChanged(nameof(HasUnattributedPlatforms));
+        OnPropertyChanged(nameof(UnattributedBannerText));
+
+        foreach (var platform in unattributedPlatforms)
         {
             nextOptions.Add(new(
                 $"unattributed:{platform}",

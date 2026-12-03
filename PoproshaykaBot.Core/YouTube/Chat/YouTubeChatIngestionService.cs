@@ -80,8 +80,10 @@ internal sealed class YouTubeChatIngestionService(
 
     private YouTubeChatSessionCursor? _cursor;
     private ConnectionState _state = ConnectionState.Disconnected;
+    private ConnectionState _publishedState = ConnectionState.Disconnected;
     private YouTubeChatTransport _transport;
     private ChatReadIssue _issue;
+    private ChatReadIssue _publishedIssue;
     private string? _channel;
     private string? _liveChatId;
     private ChatOrigin? _origin;
@@ -94,6 +96,7 @@ internal sealed class YouTubeChatIngestionService(
     private long _receivedMessages;
     private int _gapCount;
     private int _reconnectAttempt;
+    private TimeSpan? _pollingInterval;
 
     private int _consecutiveRapidCloses;
     private int _consecutiveTransientFailures;
@@ -201,6 +204,7 @@ internal sealed class YouTubeChatIngestionService(
             _transport = YouTubeChatTransport.None;
             _issue = ChatReadIssue.None;
             _connectedSince = null;
+            _pollingInterval = null;
             _loggedChatDisabledVideoId = null;
         }
 
@@ -232,6 +236,7 @@ internal sealed class YouTubeChatIngestionService(
         runCts?.Dispose();
         await ClearAndAwaitHoldDrainAsync().ConfigureAwait(false);
         await MarkIngestionStoppedAsync(timeProvider.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+        await PublishChatStatusIfChangedAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     public YouTubeChatStatus CaptureDiagnostics()
@@ -249,7 +254,8 @@ internal sealed class YouTubeChatIngestionService(
                 _lastMessageAt,
                 _receivedMessages,
                 _gapCount,
-                _reconnectAttempt);
+                _reconnectAttempt,
+                _transport == YouTubeChatTransport.None ? null : _pollingInterval);
         }
     }
 
@@ -352,6 +358,13 @@ internal sealed class YouTubeChatIngestionService(
     }
 
     internal async Task<TimeSpan> RunSingleIterationAsync(CancellationToken ct)
+    {
+        var delay = await RunSingleIterationCoreAsync(ct).ConfigureAwait(false);
+        await PublishChatStatusIfChangedAsync(ct).ConfigureAwait(false);
+        return delay;
+    }
+
+    private async Task<TimeSpan> RunSingleIterationCoreAsync(CancellationToken ct)
     {
         var broadcast = streamMonitor.CurrentBroadcast;
         var broadcastKey = GetBroadcastKey(broadcast);
@@ -699,7 +712,10 @@ internal sealed class YouTubeChatIngestionService(
             _transport = mappedTransport;
             _issue = ChatReadIssue.None;
             _connectedSince ??= openedAt;
+            _pollingInterval = null;
         }
+
+        await PublishChatStatusIfChangedAsync(loopCt).ConfigureAwait(false);
 
         var maxBatches = selectedTransport == YouTubeChatTransportKind.OfficialGrpc
             || (_compositeReader is null && chatReader.IsServerStream)
@@ -725,7 +741,7 @@ internal sealed class YouTubeChatIngestionService(
             if (!transitionCommitted)
             {
                 transitionCommitted = true;
-                await CommitTransportTransitionAsync(cursor, selectedTransport, target.Mode, channelLabel, loopCt)
+                await CommitTransportTransitionAsync(cursor, selectedTransport, target.Mode, channelLabel, broadcast.ChannelId, loopCt)
                     .ConfigureAwait(false);
             }
 
@@ -742,6 +758,7 @@ internal sealed class YouTubeChatIngestionService(
             {
                 _consecutiveTransientFailures = 0;
                 _reconnectAttempt = 0;
+                _pollingInterval = batch.PollingInterval > TimeSpan.Zero ? batch.PollingInterval : null;
             }
 
             var batchOutcome = await ProcessBatchAsync(broadcast, cursor, batch, channelLabel, origin, loopCt).ConfigureAwait(false);
@@ -842,6 +859,7 @@ internal sealed class YouTubeChatIngestionService(
         YouTubeChatTransportKind nextTransport,
         YouTubeChatMode nextMode,
         string channelLabel,
+        string channelId,
         CancellationToken ct)
     {
         var transitionNow = timeProvider.GetUtcNow();
@@ -865,7 +883,7 @@ internal sealed class YouTubeChatIngestionService(
         CoreLog.YouTubeIncompatibleTransportSwitch(logger, cursor.LiveChatId, nextTransport.ToString());
 
         await eventBus.PublishAsync(
-            new ChatReadingGapDetected(StreamingPlatform.YouTube, channelLabel, cursor.LiveChatId, transitionNow),
+            new ChatReadingGapDetected(StreamingPlatform.YouTube, channelLabel, cursor.LiveChatId, transitionNow, channelId),
             ct).ConfigureAwait(false);
     }
 
@@ -971,7 +989,7 @@ internal sealed class YouTubeChatIngestionService(
                     }
                 }
 
-                cursor.MarkSeen(item.Id);
+                cursor.MarkSeen(item);
                 continue;
             }
 
@@ -981,7 +999,7 @@ internal sealed class YouTubeChatIngestionService(
                 historicalMessages.Add((mapped.Message, itemTimestampUtc));
             }
 
-            cursor.MarkSeen(item.Id);
+            cursor.MarkSeen(item);
         }
 
         if (origin.IsCurrent && IsBroadcastCurrent(broadcast))
@@ -1039,7 +1057,7 @@ internal sealed class YouTubeChatIngestionService(
                         isReplacement: true).ConfigureAwait(false);
                 }
 
-                cursor.MarkSeen(item.Id);
+                cursor.MarkSeen(item);
                 continue;
             }
 
@@ -1068,7 +1086,7 @@ internal sealed class YouTubeChatIngestionService(
                         ct).ConfigureAwait(false);
                 }
 
-                cursor.MarkSeen(item.Id);
+                cursor.MarkSeen(item);
                 continue;
             }
 
@@ -1082,7 +1100,7 @@ internal sealed class YouTubeChatIngestionService(
                 origin,
                 ct).ConfigureAwait(false);
 
-            cursor.MarkSeen(item.Id);
+            cursor.MarkSeen(item);
         }
 
         if (!IsBroadcastCurrent(broadcast))
@@ -1120,7 +1138,7 @@ internal sealed class YouTubeChatIngestionService(
             cursor.LiveChatId);
 
         await eventBus.PublishAsync(
-            new ChatReadingGapDetected(StreamingPlatform.YouTube, channelLabel, cursor.LiveChatId, nowUtc),
+            new ChatReadingGapDetected(StreamingPlatform.YouTube, channelLabel, cursor.LiveChatId, nowUtc, broadcast.ChannelId),
             ct).ConfigureAwait(false);
 
         return MinimumStreamReconnectFloor;
@@ -1426,6 +1444,52 @@ internal sealed class YouTubeChatIngestionService(
             _state = ConnectionState.Disconnected;
             _transport = YouTubeChatTransport.None;
             _connectedSince = null;
+            _pollingInterval = null;
+        }
+
+        await PublishChatStatusIfChangedAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task PublishChatStatusIfChangedAsync(CancellationToken ct)
+    {
+        ConnectionState state;
+        ChatReadIssue issue;
+        ConnectionState previousPublishedState;
+        ChatReadIssue previousPublishedIssue;
+
+        lock (_sync)
+        {
+            if (_disposed || (_publishedState == _state && _publishedIssue == _issue))
+            {
+                return;
+            }
+
+            previousPublishedState = _publishedState;
+            previousPublishedIssue = _publishedIssue;
+            _publishedState = _state;
+            _publishedIssue = _issue;
+            state = _state;
+            issue = _issue;
+        }
+
+        try
+        {
+            await eventBus.PublishAsync(
+                new PlatformChatStatusChanged(StreamingPlatform.YouTube, state, issue),
+                ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_sync)
+            {
+                if (_publishedState == state && _publishedIssue == issue)
+                {
+                    _publishedState = previousPublishedState;
+                    _publishedIssue = previousPublishedIssue;
+                }
+            }
+
+            throw;
         }
     }
 
@@ -1779,13 +1843,6 @@ internal sealed class YouTubeChatIngestionService(
                 _lastMessageAt = timestamp;
                 _receivedMessages++;
             }
-        }
-        else if (mapped.Kind == YouTubeChatMapKind.IgnoredMonetizationOrMembership)
-        {
-            logger.LogDebug(
-                "YouTube чат: событие {EventType} ({Summary}) пропущено (не поддерживается обработчиком чата)",
-                mapped.DiagnosticEventType,
-                mapped.DiagnosticSummary ?? "-");
         }
     }
 

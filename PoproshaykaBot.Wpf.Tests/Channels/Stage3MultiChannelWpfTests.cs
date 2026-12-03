@@ -4,6 +4,8 @@ using System.Reflection;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using KeepShell.Services;
+using KeepShell.Services.Modal;
 using KeepShell.Services.Platform;
 using KeepShell.ViewModels;
 using Microsoft.Extensions.Logging;
@@ -281,7 +283,7 @@ public sealed class Stage3MultiChannelWpfTests
             settings.Platforms = [new() { Platform = platform, ActiveChannelId = "a" }];
         });
         var coordinator = new StubSwitchCoordinator(catalog);
-        var vm = new ChannelCatalogSettingsSectionViewModel(catalog) { SelectedPlatform = platform };
+        var vm = new ChannelCatalogSettingsSectionViewModel(catalog, switchCoordinator: coordinator) { SelectedPlatform = platform };
         var contributor = new ChannelsSettingsSectionContributor(
             vm, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog, coordinator);
         var session = new SettingsSessionState { Settings = new() };
@@ -301,18 +303,16 @@ public sealed class Stage3MultiChannelWpfTests
             return new(ChannelSwitchOutcome.Switched, target);
         };
 
-        vm.VisibleChannels.First().RemoveCommand.Execute(null);
-        var result = await contributor.SaveAsync(new(), appSettingsWritten: true);
+        await vm.VisibleChannels.First().RemoveCommand.ExecuteAsync(null);
         Assert.Multiple(() =>
         {
-            Assert.That(result.Written, Is.False);
-            Assert.That(result.FailureMessage, Is.EqualTo("Отказ переключения"));
+            Assert.That(vm.StatusNotice, Is.EqualTo("Отказ переключения"));
             Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.EqualTo("a"));
-            Assert.That(vm.SelectedChannel?.ChannelId, Is.EqualTo("b"));
+            Assert.That(vm.VisibleChannels.First().ChannelId, Is.EqualTo("a"));
         });
 
         refuse = false;
-        Assert.That((await contributor.SaveAsync(new(), appSettingsWritten: true)).Written, Is.True);
+        await vm.VisibleChannels.First().RemoveCommand.ExecuteAsync(null);
         Assert.Multiple(() =>
         {
             Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.EqualTo("b"));
@@ -326,7 +326,6 @@ public sealed class Stage3MultiChannelWpfTests
             settings.Platforms.Single().ActiveChannelId = "c";
         });
         vm.SelectedChannel!.DisplayName = "Правка после сохранения";
-        Assert.That((await contributor.SaveAsync(new(), appSettingsWritten: true)).Written, Is.True);
         Assert.Multiple(() =>
         {
             Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.EqualTo("c"));
@@ -473,8 +472,8 @@ public sealed class Stage3MultiChannelWpfTests
                     [new("vk-bot-grant", PlatformAuthRole.Bot, "Бот", "vk-bot", "Бот VK", HasToken: true, IsDefault: false)]),
             ]);
 
-        var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter]) { SelectedPlatform = platform };
         var coordinator = new StubSwitchCoordinator(catalog);
+        var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], switchCoordinator: coordinator) { SelectedPlatform = platform };
         var contributor = new ChannelsSettingsSectionContributor(
             catalogVm, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog, coordinator);
         var session = new SettingsSessionState { Settings = new() };
@@ -503,7 +502,7 @@ public sealed class Stage3MultiChannelWpfTests
         await bot.VerifyCommand.ExecuteAsync(null);
         Assert.That(contributor.ValidateBeforeSave(), Is.Null);
         channel.MonitoringEnabled = false;
-        channel.MakeActiveCommand.Execute(null);
+        await channel.MakeActiveCommand.ExecuteAsync(null);
         catalogVm.SelectedSwitchModeOption = catalogVm.SwitchModeOptions.Single(option => option.Mode == ChannelSwitchMode.PreselectedNext);
         catalogVm.SelectedPreselectedNextOption = catalogVm.PreselectedNextOptions.Single(option => option.ChannelId == "vk-b");
 
@@ -512,7 +511,6 @@ public sealed class Stage3MultiChannelWpfTests
             settings.Channels.Add(new() { Platform = StreamingPlatform.YouTube, ChannelId = "yt-external", IsConfigured = true });
             settings.Platforms.Add(new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = "yt-external" });
         });
-        Assert.That((await contributor.SaveAsync(new(), appSettingsWritten: true)).Written, Is.True);
         Assert.That(coordinator.Switched, Is.EqualTo(new[] { (platform, target, true) }));
 
         catalogVm.Load();
@@ -765,6 +763,258 @@ public sealed class Stage3MultiChannelWpfTests
         });
     }
 
+    [Test]
+    public async Task Selecting_unverified_or_ungranted_role_warns_and_does_not_persist_to_catalog_until_verified()
+    {
+        var accounts = new AccountsStore(filePath: Path.Combine(_root, "accounts-f5.json"));
+        accounts.UpsertContext(PlatformAuthRole.Broadcaster, "tw-bc-90", "streamer90",
+            new() { UserId = "90", Login = "streamer90", AccessToken = "tok-bc", RefreshToken = "ref-bc" });
+        accounts.UpsertContext(PlatformAuthRole.Bot, "tw-bot-91", "bot91",
+            new() { UserId = "91", Login = "bot91", AccessToken = "tok-bot", RefreshToken = "ref-bot" });
+
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-f5.json"));
+        catalog.Save(new()
+        {
+            Channels =
+            [
+                new() { Platform = StreamingPlatform.Twitch, ChannelId = "10", DisplayName = "Канал 10", IsConfigured = true },
+            ],
+        });
+
+        var adapter = new NullResolveAdapter(StreamingPlatform.Twitch, (_, _, _) => new(true, "91"));
+        var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts);
+        var contributor = new ChannelsSettingsSectionContributor(
+            editor, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog);
+        var session = new SettingsSessionState { Settings = new() };
+        contributor.Load(session);
+        using var dirty = contributor.SubscribeDirty(session, static () => { }, static () => { });
+
+        var bot = editor.VisibleChannels.Single().Roles.Single(r => r.Role == PlatformAuthRole.Bot);
+
+        // Выбор аккаунта без прав роли: предупреждение и запрет записи в channels.json.
+        bot.SelectedAccount = bot.Accounts.Single(option => option.AccountId == "90");
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(editor.StatusNotice, Does.Contain("Выдайте права роли"));
+            Assert.That(contributor.ValidateBeforeSave(), Does.Contain("Выдайте права роли"));
+            Assert.That(catalog.Load().Channels.Single().BotAccountId, Is.Null);
+        });
+
+        // Выбор аккаунта с правами роли, но без проверки доступа: тоже не пишется на диск.
+        bot.SelectedAccount = bot.Accounts.Single(option => option.AccountId == "91");
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(editor.StatusNotice, Does.Contain("Проверьте доступ"));
+            Assert.That(contributor.ValidateBeforeSave(), Does.Contain("Проверьте доступ"));
+            Assert.That(catalog.Load().Channels.Single().BotAccountId, Is.Null);
+        });
+
+        // После успешной проверки доступа назначение сохраняется и предупреждение снимается.
+        await bot.VerifyCommand.ExecuteAsync(null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(contributor.ValidateBeforeSave(), Is.Null);
+            Assert.That(editor.StatusNotice, Is.Null);
+            var persisted = catalog.Load().Channels.Single();
+            Assert.That(persisted.BotAccountId, Is.EqualTo("91"));
+            Assert.That(persisted.BotVerifiedSubjectId, Is.EqualTo("91"));
+        });
+    }
+
+    [Test]
+    public async Task Removing_only_active_channel_clears_active_channel_via_switch_coordinator()
+    {
+        const StreamingPlatform platform = StreamingPlatform.YouTube;
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-f7.json"));
+        catalog.Mutate(settings =>
+        {
+            settings.Channels = [new() { Platform = platform, ChannelId = "UC_ONLY", DisplayName = "Only", IsConfigured = true }];
+            settings.Platforms = [new() { Platform = platform, ActiveChannelId = "UC_ONLY", PreselectedNextChannelId = null }];
+        });
+
+        var coordinator = new StubSwitchCoordinator(catalog);
+        var vm = new ChannelCatalogSettingsSectionViewModel(catalog, switchCoordinator: coordinator) { SelectedPlatform = platform };
+        vm.Load();
+
+        await vm.VisibleChannels.Single().RemoveCommand.ExecuteAsync(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(coordinator.ClearedPlatforms, Is.EqualTo(new[] { platform }));
+            Assert.That(catalog.Load().Channels, Is.Empty);
+            Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.Null);
+        });
+    }
+
+    [Test]
+    public void ValidateAssignments_is_scoped_to_selected_platform_and_switching_clears_foreign_warning()
+    {
+        var accounts = new AccountsStore(filePath: Path.Combine(_root, "accounts-scope.json"));
+        accounts.UpsertContext(PlatformAuthRole.Broadcaster, "tw-bc-90", "streamer90",
+            new() { UserId = "90", Login = "streamer90", AccessToken = "tok-bc", RefreshToken = "ref-bc" });
+        var ytAccounts = new YouTubeAccountsStore(NullLogger<YouTubeAccountsStore>.Instance, Path.Combine(_root, "yt-scope.json"));
+        ytAccounts.UpsertContext(PlatformAuthRole.Bot, "yt-bot", "YT Bot",
+            new() { ChannelId = "UC_BOT", ChannelTitle = "YT Bot", AccessToken = "tok-yt" });
+
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-scope.json"));
+        catalog.Save(new()
+        {
+            Channels =
+            [
+                new() { Platform = StreamingPlatform.Twitch, ChannelId = "10", DisplayName = "thevsakeeper", IsConfigured = true },
+                new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC_MAIN", DisplayName = "@bob217", IsConfigured = true, BotAccountId = "UC_BOT", BotVerifiedSubjectId = "UC_BOT" },
+            ],
+        });
+
+        var twitchAdapter = new NullResolveAdapter(StreamingPlatform.Twitch);
+        var youtubeAdapter = new NullResolveAdapter(StreamingPlatform.YouTube);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(
+            catalog, [twitchAdapter, youtubeAdapter], twitchAccountsStore: accounts, youtubeAccountsStore: ytAccounts);
+        editor.Load();
+
+        var broadcaster = editor.VisibleChannels.Single().Roles.Single(r => r.Role == PlatformAuthRole.Broadcaster);
+        broadcaster.SelectedAccount = broadcaster.Accounts.Single(o => o.AccountId == "90");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.ValidateAssignments(), Does.Contain("thevsakeeper").And.Contain("Twitch"));
+            Assert.That(editor.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(editor.StatusNotice, Does.Contain("Twitch"));
+        });
+
+        editor.SelectedPlatform = StreamingPlatform.YouTube;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.ValidateAssignments(), Is.Null);
+            Assert.That(editor.StatusNotice, Is.Null);
+        });
+
+        editor.SelectedPlatform = StreamingPlatform.Twitch;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor.ValidateAssignments(), Does.Contain("thevsakeeper"));
+            Assert.That(editor.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(editor.StatusNotice, Does.Contain("thevsakeeper"));
+        });
+    }
+
+    [Test]
+    public async Task RemoveChannel_requires_confirmation_and_keeps_channel_when_cancelled()
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-confirm.json"));
+        catalog.Save(new()
+        {
+            Channels = [new() { Platform = StreamingPlatform.Twitch, ChannelId = "10", DisplayName = "Канал 10", IsConfigured = true }],
+            Platforms = [new() { Platform = StreamingPlatform.Twitch, ActiveChannelId = "10" }],
+        });
+
+        var dialogs = new StubDialogService { ConfirmResult = false };
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, dialogService: dialogs);
+        editor.Load();
+
+        await editor.VisibleChannels.Single().RemoveCommand.ExecuteAsync(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(dialogs.ConfirmCalls, Is.EqualTo(1));
+            Assert.That(editor.VisibleChannels, Has.Count.EqualTo(1));
+            Assert.That(catalog.Load().Channels, Has.Count.EqualTo(1));
+        });
+
+        dialogs.ConfirmResult = true;
+        await editor.VisibleChannels.Single().RemoveCommand.ExecuteAsync(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(dialogs.ConfirmCalls, Is.EqualTo(2));
+            Assert.That(editor.VisibleChannels, Is.Empty);
+            Assert.That(catalog.Load().Channels, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void CopyChannelId_copies_id_to_clipboard_and_sets_copied_feedback()
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-copy.json"));
+        catalog.Save(new()
+        {
+            Channels = [new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC_COPY_123", DisplayName = "@bob217", IsConfigured = true }],
+        });
+
+        var clipboard = new StubClipboardService();
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, clipboard: clipboard);
+        editor.SelectedPlatform = StreamingPlatform.YouTube;
+        editor.Load();
+
+        var item = editor.VisibleChannels.Single();
+        item.CopyChannelIdCommand.Execute(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(clipboard.LastText, Is.EqualTo("UC_COPY_123"));
+            Assert.That(item.IsIdCopied, Is.True);
+        });
+    }
+
+    [Test]
+    public async Task CheckPlatformChannelsAsync_youtube_ready_details_is_concise_without_trailing_fragment()
+    {
+        var ytAccounts = new YouTubeAccountsStore(NullLogger<YouTubeAccountsStore>.Instance, Path.Combine(_root, "yt-ready.json"));
+        ytAccounts.UpsertContext(PlatformAuthRole.Bot, "default", "YT Bot",
+            new() { ChannelId = "UC_BOT", ChannelTitle = "YT Bot", AccessToken = "tok-yt" });
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels-ready.json"));
+        catalog.Save(new()
+        {
+            Channels = [new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC_MAIN", DisplayName = "@bob217", IsConfigured = true, BotAccountId = "UC_BOT", BotContextId = "default", BotVerifiedSubjectId = "UC_BOT" }],
+        });
+
+        var adapter = new NullResolveAdapter(StreamingPlatform.YouTube);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], youtubeAccountsStore: ytAccounts);
+        editor.SelectedPlatform = StreamingPlatform.YouTube;
+        editor.Load();
+
+        var state = await editor.CheckPlatformChannelsAsync(StreamingPlatform.YouTube, force: false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.Kind, Is.EqualTo(MultistreamStepCheckKind.Ready));
+            Assert.That(state.Details, Is.Not.Null);
+            Assert.That(state.Details, Does.Not.Contain("для полной проверки."));
+        });
+    }
+
+    private sealed class StubDialogService : IDialogService
+    {
+        public bool ConfirmResult { get; set; }
+        public int ConfirmCalls { get; private set; }
+        public Task<bool> ShowAsync(IDialogViewModel viewModel) => Task.FromResult(false);
+        public Task<bool> ReplaceAsync(IDialogViewModel viewModel) => Task.FromResult(false);
+        public bool Confirm(string title, string message, bool defaultYes = false)
+        {
+            ConfirmCalls++;
+            return ConfirmResult;
+        }
+        public bool ConfirmWarning(string title, string message, bool defaultYes = false) =>
+            Confirm(title, message, defaultYes);
+        public void Info(string title, string message) { }
+        public void Warning(string title, string message) { }
+        public void Error(string title, string message) { }
+    }
+
+    private sealed class StubClipboardService : IClipboardService
+    {
+        public string? LastText { get; private set; }
+        public bool TrySetText(string? text)
+        {
+            LastText = text;
+            return true;
+        }
+    }
+
     private sealed class CapturingLogger<T> : ILogger<T>
     {
         public List<(LogLevel Level, Exception? Exception, string Message)> Warnings { get; } = [];
@@ -1011,6 +1261,7 @@ public sealed class Stage3MultiChannelWpfTests
         public List<(StreamingPlatform Platform, ChannelKey Channel, bool PreservePreselectedNext)> Switched { get; } = [];
         public List<(StreamingPlatform Platform, ChannelKey Channel)> Confirmed { get; } = [];
         public List<StreamingPlatform> DismissedPlatforms { get; } = [];
+        public List<StreamingPlatform> ClearedPlatforms { get; } = [];
 
         public AutoDiscoverPrompt? GetActivePrompt(StreamingPlatform platform) => null;
         public IReadOnlyList<AutoDiscoverPrompt> GetActivePrompts() => [];
@@ -1063,6 +1314,21 @@ public sealed class Stage3MultiChannelWpfTests
 
         public Task EvaluateStartupPendingAsync(StreamingPlatform platform, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
+
+        public Task ClearActiveChannelAsync(StreamingPlatform platform, CancellationToken cancellationToken = default)
+        {
+            ClearedPlatforms.Add(platform);
+            catalog?.Mutate(settings =>
+            {
+                var ps = settings.Platforms.FirstOrDefault(routing => routing.Platform == platform);
+                if (ps is not null)
+                {
+                    ps.ActiveChannelId = null;
+                    ps.PreselectedNextChannelId = null;
+                }
+            });
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class StubPlatformRegistry(params IChatPlatform[] platforms) : IChatPlatformRegistry

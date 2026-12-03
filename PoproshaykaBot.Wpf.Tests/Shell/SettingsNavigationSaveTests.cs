@@ -18,12 +18,14 @@ using PoproshaykaBot.Core.Settings.Onboarding;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Streaming;
+using PoproshaykaBot.Core.Twitch.Auth;
 using KeepShell.Updates;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.Tests.Support;
 using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
+using PoproshaykaBot.Wpf.ViewModels.Settings.Contributors;
 using PoproshaykaBot.Wpf.ViewModels.Tiles;
 using System.IO;
 using System.Reflection;
@@ -264,6 +266,92 @@ public sealed class SettingsNavigationSaveTests
         });
     }
 
+    [Test]
+    public async Task Multistream_valid_pending_edits_flush_silently_on_leave_and_close()
+    {
+        await using var harness = new Harness(includeMultistreamContributors: true);
+        var (shell, multistream, manager, ytStore) = (harness.Shell, harness.Multistream, harness.Manager, harness.YouTubeSettingsStore);
+        var multistreamTab = shell.FindSectionByKey(SectionKeys.Multistream)!;
+        var logsTab = shell.FindSectionByKey(SectionKeys.Logs)!;
+
+        shell.Selected = multistreamTab;
+        harness.OAuth!.ClientId = "new-twitch-client";
+        Assert.That(multistream.HasUnsavedChanges, Is.True);
+
+        shell.Selected = logsTab;
+        await Task.Yield();
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+            System.Windows.Threading.DispatcherPriority.Background,
+            static () => { });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(harness.Prompt.AskCount, Is.Zero, "Валидные отложенные правки должны молча сохраняться без вопроса при уходе со страницы");
+            Assert.That(shell.Selected, Is.SameAs(logsTab));
+            Assert.That(multistream.HasUnsavedChanges, Is.False);
+            Assert.That(harness.Settings.HasChanges, Is.False);
+            Assert.That(manager.Current.Twitch.ClientId, Is.EqualTo("new-twitch-client"));
+        });
+
+        shell.Selected = multistreamTab;
+        harness.YouTube!.Enabled = true;
+        harness.YouTube.ClientId = "yt-client-on-close";
+        Assert.That(multistream.HasUnsavedChanges, Is.True);
+
+        var canClose = await shell.RequestCloseAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(canClose, Is.True);
+            Assert.That(harness.Prompt.AskCount, Is.Zero, "Валидные отложенные правки должны молча сохраняться без вопроса при закрытии окна");
+            Assert.That(multistream.HasUnsavedChanges, Is.False);
+            Assert.That(ytStore.Load().ClientId, Is.EqualTo("yt-client-on-close"));
+        });
+    }
+
+    [Test]
+    public async Task Multistream_invalid_drafts_remain_protected_by_unsaved_changes_gate()
+    {
+        await using var harness = new Harness(includeMultistreamContributors: true);
+        var (shell, multistream, manager) = (harness.Shell, harness.Multistream, harness.Manager);
+        var multistreamTab = shell.FindSectionByKey(SectionKeys.Multistream)!;
+        var logsTab = shell.FindSectionByKey(SectionKeys.Logs)!;
+
+        shell.Selected = multistreamTab;
+        var initialRedirectUri = manager.Current.Twitch.RedirectUri;
+        harness.OAuth!.RedirectUri = "not-a-valid-uri";
+
+        harness.Prompt.Answer = UnsavedChangesDecision.Stay;
+        shell.Selected = logsTab;
+        await Task.Yield();
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+            System.Windows.Threading.DispatcherPriority.Background,
+            static () => { });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(harness.Prompt.AskCount, Is.EqualTo(1));
+            Assert.That(shell.Selected, Is.SameAs(multistreamTab));
+            Assert.That(multistream.HasUnsavedChanges, Is.True);
+            Assert.That(harness.OAuth.RedirectUri, Is.EqualTo("not-a-valid-uri"));
+            Assert.That(manager.Current.Twitch.RedirectUri, Is.EqualTo(initialRedirectUri));
+        });
+
+        harness.Prompt.Answer = UnsavedChangesDecision.Discard;
+        shell.Selected = logsTab;
+        await Task.Yield();
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+            System.Windows.Threading.DispatcherPriority.Background,
+            static () => { });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(harness.Prompt.AskCount, Is.EqualTo(2));
+            Assert.That(shell.Selected, Is.SameAs(logsTab));
+            Assert.That(multistream.HasUnsavedChanges, Is.False);
+            Assert.That(harness.OAuth.RedirectUri, Is.EqualTo(initialRedirectUri));
+        });
+    }
+
     private sealed class Harness : IAsyncDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("poproshayka-settings-navigation-");
@@ -275,11 +363,12 @@ public sealed class SettingsNavigationSaveTests
         private readonly UpdateBannerViewModel _update;
         private readonly OnboardingBannerViewModel _onboarding;
 
-        public Harness()
+        public Harness(bool includeMultistreamContributors = false)
         {
             Bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
             var bus = Bus;
             var manager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root.FullName, "settings.json"));
+            Manager = manager;
             var server = new KestrelHttpServer(null!, manager, [], NullLogger<KestrelHttpServer>.Instance, NullLoggerFactory.Instance);
             var store = new MemorySettings();
             var windows = DispatchProxy.Create<IMainWindowController, InertProxy>();
@@ -290,7 +379,26 @@ public sealed class SettingsNavigationSaveTests
             var accounts = new AccountsStore(filePath: Path.Combine(_root.FullName, "accounts.json"));
             var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root.FullName, "channels.json"));
             var youtube = new YouTubeSettingsStore(filePath: Path.Combine(_root.FullName, "youtube.json"));
-            Settings = new([Contributor], manager, server, bus, NullLogger<SettingsPageViewModel>.Instance, dialogs, store);
+            YouTubeSettingsStore = youtube;
+            var youtubeAccounts = new YouTubeAccountsStore(filePath: Path.Combine(_root.FullName, "youtube-accounts.json"));
+
+            List<ISettingsSectionContributor> contributors = [Contributor];
+            if (includeMultistreamContributors)
+            {
+                OAuth = new OAuthSettingsViewModel(
+                    DispatchProxy.Create<ITwitchOAuthService, InertProxy>(),
+                    accounts, dialogs, DispatchProxy.Create<IShellLauncher, InertProxy>(),
+                    DispatchProxy.Create<IEmbeddedTwitchAuthDialog, InertProxy>(),
+                    dispatcher, TimeProvider.System, NullLoggerFactory.Instance);
+                YouTube = new YouTubeSettingsSectionViewModel(
+                    DispatchProxy.Create<PoproshaykaBot.Core.YouTube.Auth.IYouTubeOAuthService, InertProxy>(),
+                    DispatchProxy.Create<IShellLauncher, InertProxy>(),
+                    dialogs, dispatcher, TimeProvider.System, NullLoggerFactory.Instance);
+                contributors.Add(new TwitchConnectionSettingsContributor(OAuth, accounts, manager, NullLogger<TwitchConnectionSettingsContributor>.Instance));
+                contributors.Add(new YouTubeConnectionSettingsContributor(YouTube, youtube, youtubeAccounts));
+            }
+
+            Settings = new(contributors, manager, server, bus, NullLogger<SettingsPageViewModel>.Instance, dialogs, store);
 
             var youtubePlatform = new StubPlatform(StreamingPlatform.YouTube, "YouTube", isEnabled: false);
             var twitchPlatform = new StubPlatform(StreamingPlatform.Twitch, "Twitch", isEnabled: true);
@@ -310,7 +418,17 @@ public sealed class SettingsNavigationSaveTests
                 youtube,
                 dispatcher,
                 store);
-            Multistream = new(Settings, _tile, []);
+            Multistream = new(
+                Settings,
+                _tile,
+                [],
+                youtubeSettingsStore: youtube,
+                catalogStore: catalog,
+                accountsStore: accounts,
+                youtubeAccountsStore: youtubeAccounts,
+                uiDispatcher: dispatcher,
+                autosaveDebounceDelay: TimeSpan.FromSeconds(5),
+                isHeadlessProvider: static () => true);
             var layout = new DashboardLayoutStore(filePath: Path.Combine(_root.FullName, "layout.json"));
             _overview = new([_tile, _chatTile], new DashboardLayoutCoordinator(layout), TimeProvider.System);
             var history = new BroadcastHistoryStore(null, Path.Combine(_root.FullName, "broadcasts.json"), Path.Combine(_root.FullName, "sessions.json"));
@@ -336,6 +454,10 @@ public sealed class SettingsNavigationSaveTests
         public InMemoryEventBus Bus { get; }
         public ManualUiDispatcher Dispatcher { get; }
         public ManualTimeProvider Time { get; }
+        public SettingsManager Manager { get; }
+        public YouTubeSettingsStore YouTubeSettingsStore { get; }
+        public OAuthSettingsViewModel? OAuth { get; }
+        public YouTubeSettingsSectionViewModel? YouTube { get; }
         public RecordingBotConnectionController Connection { get; }
         public PendingContributor Contributor { get; } = new();
         public FakeUnsavedChangesPrompt Prompt { get; } = new();
@@ -346,6 +468,7 @@ public sealed class SettingsNavigationSaveTests
 
         public async ValueTask DisposeAsync()
         {
+            Multistream.Dispose();
             Shell.Dispose();
             _onboarding.Dispose();
             _update.Dispose();
@@ -446,6 +569,11 @@ public sealed class SettingsNavigationSaveTests
     {
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
+            if (targetMethod?.ReturnType == typeof(Task))
+            {
+                return Task.CompletedTask;
+            }
+
             return targetMethod is not null
                 && targetMethod.ReturnType != typeof(void)
                 && targetMethod.ReturnType.IsValueType

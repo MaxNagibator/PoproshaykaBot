@@ -43,6 +43,10 @@
         <TextBlock Text="В теме «Обтекаемый (Flow)» силуэт сообщения, отступы, скругление и вид анимаций задаются обтекаемым макетом и рангом зрителя – цвета, шрифт, аватары, рамки ролей и длительность анимаций продолжают действовать."
                    Style="{StaticResource Setting.BlockHint}" />
 
+        <TextBlock Text="{Binding CacheRefreshHint}"
+                   Style="{StaticResource Setting.BlockHint}"
+                   Visibility="{Binding HasCacheRefreshHint, Converter={StaticResource BoolToVisibility}}" />
+
         <TextBlock Text="Цвета"
                    Style="{StaticResource Setting.GroupHeading}"
                    Margin="0,6,0,10" />

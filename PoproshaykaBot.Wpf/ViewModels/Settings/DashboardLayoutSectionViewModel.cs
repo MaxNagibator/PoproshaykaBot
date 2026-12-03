@@ -89,6 +89,10 @@ public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
 
     public bool TreeEdited => _draft.Version > 0;
 
+    public bool KeepDraftCollapsed => _draft.OwnsCollapsedState;
+
+    public void AcceptSaved() => _draft.AcceptSaved();
+
     public double Scale
     {
         get => _scale;
@@ -131,6 +135,8 @@ public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
     public bool IsCompactPreset => ActivePreset == DashboardLayoutPreset.Compact;
 
     public bool IsWidePreset => ActivePreset == DashboardLayoutPreset.Wide;
+
+    public bool IsRailAndChatsPreset => ActivePreset == DashboardLayoutPreset.RailAndChats;
 
     public TileMeta? Meta(string typeId)
     {
@@ -626,6 +632,7 @@ public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
         OnPropertyChanged(nameof(ActivePreset));
         OnPropertyChanged(nameof(IsCompactPreset));
         OnPropertyChanged(nameof(IsWidePreset));
+        OnPropertyChanged(nameof(IsRailAndChatsPreset));
 
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }

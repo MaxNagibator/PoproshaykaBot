@@ -9,6 +9,44 @@ public sealed class EventSubChatMessageMapperTests
     private const string BotId = "bot-42";
     private const string ViewerId = "viewer-7";
 
+    [TestCase("sub", "Подписка")]
+    [TestCase("sub_gift", "Подписка в подарок")]
+    [TestCase("announcement", "Объявление")]
+    public void Notice_MapsScopedActivityWithoutRequiringUserText(string kind, string label)
+    {
+        using var document = JsonDocument.Parse($$$"""
+            {"event":{"notice_type":"{{{kind}}}","message_id":"notice-1","broadcaster_user_id":"123",
+              "broadcaster_user_login":"channel","system_message":"Уведомление", "message":null}}
+            """);
+        var root = document.RootElement;
+        var notice = EventSubChatMessageMapper.MapNotice(root, root.GetProperty("event"));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(notice!.ActivityLabel, Is.EqualTo(label));
+            Assert.That(notice.ChannelId, Is.EqualTo("123"));
+            Assert.That(notice.Message, Is.EqualTo("Уведомление"));
+            Assert.That(notice.IsStandaloneActivity, Is.True);
+        }
+    }
+
+    [TestCase("{\"title\":\"Выбрать игру\",\"cost\":50}", "Выбрать игру — Привет")]
+    [TestCase("{\"type\":\"random_sub_emote_unlock\",\"channel_points\":50,\"emote\":{\"name\":\"Kappa\"}}",
+        "Открыт эмот Kappa — Привет")]
+    [TestCase("{\"type\":\"send_highlighted_message\",\"channel_points\":50}", null)]
+    public void Redemption_UsesRewardDetailsAndLeavesHighlightsInChat(string reward, string? text)
+    {
+        using var document = JsonDocument.Parse($$"""
+            {"broadcaster_user_id":"123","id":"redemption","reward":{{reward}},"user_input":"Привет"}
+            """);
+        var message = EventSubChatMessageMapper.MapRedemption(document.RootElement);
+        Assert.That(message?.Message, Is.EqualTo(text));
+        if (text is not null)
+        {
+            Assert.That(message!.ActivityLabel, Is.EqualTo("Баллы канала · 50"));
+        }
+    }
+
     private static JsonElement Payload(string chatterUserId, string? color = null)
     {
         var colorField = color is null ? string.Empty : $", \"color\": \"{color}\"";

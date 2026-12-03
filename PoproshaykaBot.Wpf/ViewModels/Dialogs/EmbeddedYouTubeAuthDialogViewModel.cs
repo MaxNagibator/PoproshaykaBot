@@ -21,6 +21,9 @@ public sealed partial class EmbeddedYouTubeAuthDialogViewModel : ObservableObjec
 
     private EmbeddedYouTubeAuthRequest? _request;
     private CancellationTokenSource? _flowCts;
+    private TaskCompletionSource? _profileChoice;
+    private string? _expectedAccountId;
+    private bool _reuseBrowserProfile;
     private bool _statusSubscribed;
     private bool _finished;
     private bool _disposed;
@@ -52,6 +55,9 @@ public sealed partial class EmbeddedYouTubeAuthDialogViewModel : ObservableObjec
     [ObservableProperty]
     private string _closeButtonText = "Отмена";
 
+    [ObservableProperty]
+    private BrowserProfileChoice? _selectedBrowserProfile;
+
     public EmbeddedYouTubeAuthDialogViewModel(
         IYouTubeOAuthService oauthService,
         IShellLauncher shellLauncher,
@@ -77,14 +83,25 @@ public sealed partial class EmbeddedYouTubeAuthDialogViewModel : ObservableObjec
 
     public string BrowserProfileName { get; private set; } = string.Empty;
 
-    public bool ShouldKeepBrowserProfile => Result.Outcome == EmbeddedYouTubeAuthOutcome.Completed;
+    public bool ShouldKeepBrowserProfile => _reuseBrowserProfile || Result.Outcome == EmbeddedYouTubeAuthOutcome.Completed;
 
-    public void Configure(EmbeddedYouTubeAuthRequest request)
+    public IReadOnlyList<BrowserProfileChoice> BrowserProfiles { get; private set; } = [];
+
+    public void Configure(EmbeddedYouTubeAuthRequest request, IReadOnlyList<BrowserProfileChoice>? availableProfiles = null)
     {
         ArgumentNullException.ThrowIfNull(request);
 
         _request = request;
-        BrowserProfileName = Guid.NewGuid().ToString("N");
+        _expectedAccountId = request.AccountId;
+        _reuseBrowserProfile = Guid.TryParseExact(request.BrowserProfileName, "N", out var profileId);
+        BrowserProfileName = _reuseBrowserProfile ? profileId.ToString("N") : Guid.NewGuid().ToString("N");
+        if (!_reuseBrowserProfile && availableProfiles is { Count: > 0 })
+        {
+            BrowserProfiles = [new(null, "Новый профиль"), .. availableProfiles];
+            SelectedBrowserProfile = BrowserProfiles[0];
+            _profileChoice = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            StatusMessage = string.Empty;
+        }
 
         Title = request.IsCombined
             ? "Авторизация в YouTube"
@@ -92,6 +109,31 @@ public sealed partial class EmbeddedYouTubeAuthDialogViewModel : ObservableObjec
                 ? "Авторизация стримера в YouTube"
                 : "Авторизация бота в YouTube";
     }
+
+    internal Task WaitForBrowserProfileAsync(CancellationToken ct) =>
+        _profileChoice?.Task.WaitAsync(ct) ?? Task.CompletedTask;
+
+    [RelayCommand]
+    private void ContinueWithBrowserProfile()
+    {
+        if (_profileChoice is not { Task.IsCompleted: false } choice
+            || SelectedBrowserProfile is not { } selected || !BrowserProfiles.Contains(selected))
+        {
+            return;
+        }
+
+        if (Guid.TryParseExact(selected.Name, "N", out var profileId))
+        {
+            BrowserProfileName = profileId.ToString("N");
+            _reuseBrowserProfile = true;
+            _expectedAccountId ??= selected.AccountId;
+        }
+
+        StatusMessage = "Открываем встроенный браузер...";
+        choice.SetResult();
+    }
+
+    public sealed record BrowserProfileChoice(string? Name, string Label, string? AccountId = null);
 
     public async Task RunFlowAsync()
     {
@@ -115,6 +157,16 @@ public sealed partial class EmbeddedYouTubeAuthDialogViewModel : ObservableObjec
                 request.Scopes,
                 RaiseNavigate,
                 cts.Token);
+
+            if (!string.IsNullOrWhiteSpace(_expectedAccountId)
+                && !string.Equals(flow.ChannelId, _expectedAccountId, StringComparison.Ordinal))
+            {
+                var message = "Выбран другой канал YouTube. Повторите вход с нужным аккаунтом.";
+                _logger.LogWarning("Встроенная авторизация YouTube вернула другой канал для роли {Role}", request.Role);
+                Result = EmbeddedYouTubeAuthResult.Failed(message);
+                ShowError("Выбран другой канал", message, offerRuntimeDownload: false, offerSwitchToBrowser: false);
+                return;
+            }
 
             Finish(EmbeddedYouTubeAuthResult.Completed(flow with { BrowserProfileName = BrowserProfileName }));
         }

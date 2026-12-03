@@ -237,12 +237,21 @@ public sealed class YouTubeAccountAuthAdapter : IPlatformAccountAuthAdapter, IEm
 
         var clientId = _getClientId().Trim();
         var clientSecret = _getClientSecret().Trim();
-        var request = new EmbeddedYouTubeAuthRequest(_role, clientId, clientSecret, _draft.Scopes);
+        var profileName = Guid.TryParseExact(_draft.BrowserProfileName, "N", out var profileId) ? profileId.ToString("N") : null;
+        var request = new EmbeddedYouTubeAuthRequest(_role, clientId, clientSecret, _draft.Scopes,
+            BrowserProfileName: profileName, AccountId: profileName is null ? null : _draft.ChannelId);
         var result = await _embeddedAuth.AuthorizeAsync(request, ct);
 
         if (result is { Outcome: EmbeddedYouTubeAuthOutcome.Completed, Flow: { } flow }
             && !string.IsNullOrEmpty(flow.AccessToken))
         {
+            if (profileName is not null
+                && !string.IsNullOrWhiteSpace(_draft.ChannelId)
+                && !string.Equals(flow.ChannelId, _draft.ChannelId, StringComparison.Ordinal))
+            {
+                return new(false, true, "Выбран другой канал YouTube. Повторите вход с прежним аккаунтом.");
+            }
+
             flow.ApplyTo(_draft, now);
             var statusMessage = string.IsNullOrWhiteSpace(flow.RefreshToken)
                 ? "Вход выполнен без refresh-токена (Google не выдал его повторно). Сохраните настройки."

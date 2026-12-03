@@ -99,12 +99,15 @@ public sealed partial class MultistreamTileViewModel : DashboardTileViewModel, I
             bus.SubscribeOnUi<PlatformConnectionChanged>(_ => RefreshVisible()),
             bus.SubscribeOnUi<ChatIngestionStarted>(_ => RefreshVisible()),
             bus.SubscribeOnUi<ChatIngestionStopped>(_ => RefreshVisible()),
+            bus.SubscribeOnUi<PlatformChatStatusChanged>(_ => RefreshVisible()),
             bus.SubscribeOnUi<PlatformChatAvailabilityChanged>(_ => RefreshVisible()),
-            bus.SubscribeOnUi<ChannelMonitoringStateChanged>(_ => RefreshVisible()),
-            bus.SubscribeOnUi<ActiveChannelChanged>(_ => RefreshVisible()),
-            bus.SubscribeOnUi<StreamWentOnline>(_ => RefreshVisible()),
-            bus.SubscribeOnUi<StreamWentOffline>(_ => RefreshVisible()),
-            bus.SubscribeOnUi<StreamMetadataResolved>(_ => RefreshVisible()),
+            bus.SubscribeOnUi<ChannelMonitoringStateChanged>(_ => RefreshOnStreamChange()),
+            bus.SubscribeOnUi<ActiveChannelChanged>(_ => RefreshOnStreamChange()),
+            bus.SubscribeOnUi<StreamWentOnline>(_ => RefreshOnStreamChange()),
+            bus.SubscribeOnUi<StreamWentOffline>(_ => RefreshOnStreamChange()),
+            bus.SubscribeOnUi<StreamMetadataResolved>(_ => RefreshOnStreamChange()),
+            bus.SubscribeOnUi<ViewerSampleObserved>(_ => RefreshOnStreamChange()),
+            bus.SubscribeOnUi<YouTubeActiveBroadcastChanged>(_ => RefreshOnStreamChange()),
             bus.SubscribeOnUi<PlatformAuthorizationRefreshed>(_ => RefreshVisible()),
         ];
         _catalog.Changed += OnCatalogChanged;
@@ -196,9 +199,9 @@ public sealed partial class MultistreamTileViewModel : DashboardTileViewModel, I
         }
     }
 
-    private void OnCatalogChanged(object? sender, EventArgs e) => _dispatcher.Invoke(RefreshVisible);
+    private void OnCatalogChanged(object? sender, EventArgs e) => _dispatcher.Invoke(RefreshOnStreamChange);
 
-    private void OnEnablementSourceChanged() => _dispatcher.Invoke(RefreshVisible);
+    private void OnEnablementSourceChanged() => _dispatcher.Invoke(RefreshOnStreamChange);
 
     private void OnChannelSelectionRequested(StreamingPlatform platform, MultistreamChannelOption target)
     {
@@ -380,6 +383,29 @@ public sealed partial class MultistreamTileViewModel : DashboardTileViewModel, I
         }
     }
 
+    private void RefreshOnStreamChange()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (AnySurfaceVisible)
+        {
+            Refresh();
+            return;
+        }
+
+        var summary = LiveStreamSummaryCalculator.Compute(
+            new ArrayPlatformRegistry(Rows.Select(static r => r.Source).ToArray()),
+            _monitors,
+            _catalog);
+        ApplyHeaderStatus(
+            summary.OnlineCount,
+            summary.TotalViewers,
+            summary.LivePlatforms.Select(static p => (p.DisplayName, p.ViewerCount)).ToArray());
+    }
+
     private void Refresh()
     {
         var isDebugSession = _targetChannelProvider?.Current.IsDebugSession == true;
@@ -423,7 +449,7 @@ public sealed partial class MultistreamTileViewModel : DashboardTileViewModel, I
 
             var isOnline = enabled && !blockedByDebug && status == StreamStatus.Online;
             var liveInfo = isOnline
-                ? ResolveLiveStreamInfo(platform.StreamStatus.CurrentStream, monitoring?.Stream)
+                ? LiveStreamSummaryCalculator.ResolveLiveStreamInfo(platform.StreamStatus.CurrentStream, monitoring?.Stream)
                 : null;
             row.ApplyLiveStreamInfo(isOnline, liveInfo);
 
@@ -481,6 +507,7 @@ public sealed partial class MultistreamTileViewModel : DashboardTileViewModel, I
         var totalViewers = 0;
         var enabledCount = 0;
         var connectedCount = 0;
+        List<(string DisplayName, int ViewerCount)>? livePlatforms = null;
 
         foreach (var row in Rows)
         {
@@ -488,6 +515,8 @@ public sealed partial class MultistreamTileViewModel : DashboardTileViewModel, I
             {
                 onlineCount++;
                 totalViewers += row.ViewerCount;
+                livePlatforms ??= [];
+                livePlatforms.Add((row.DisplayName, row.ViewerCount));
             }
 
             if (row.IsPlatformEnabled)
@@ -519,6 +548,8 @@ public sealed partial class MultistreamTileViewModel : DashboardTileViewModel, I
             SummaryText = "Нет подключённых площадок";
             SummarySeverity = StatusSeverity.None;
         }
+
+        ApplyHeaderStatus(onlineCount, totalViewers, (IReadOnlyList<(string DisplayName, int ViewerCount)>?)livePlatforms ?? []);
 
         var readyRows = Rows.Where(static r => r.ShowConnectionAction).ToArray();
         ShowBulkConnectionAction = readyRows.Length >= 2;
@@ -565,14 +596,43 @@ public sealed partial class MultistreamTileViewModel : DashboardTileViewModel, I
             : "Запланирован переход на следующий канал";
     }
 
-    private static StreamInfo? ResolveLiveStreamInfo(StreamInfo? platformStream, StreamInfo? monitoredStream)
+    private void ApplyHeaderStatus(
+        int onlineCount,
+        int totalViewers,
+        IReadOnlyList<(string DisplayName, int ViewerCount)> livePlatforms)
     {
-        if (platformStream is { IsBare: false })
+        if (onlineCount <= 0)
         {
-            return platformStream;
+            HeaderStatus = null;
+            return;
         }
 
-        return monitoredStream is { IsBare: false } ? monitoredStream : null;
+        var text = totalViewers > 0
+            ? $"{onlineCount} · {totalViewers.ToString("N0", UiCulture.Russian)} зр."
+            : $"{onlineCount} в эфире";
+        var description = LiveStreamSummaryCalculator.FormatBreakdownTooltip(onlineCount, totalViewers, livePlatforms);
+        var stripText = LiveStreamSummaryCalculator.FormatCompactViewerCount(totalViewers);
+        HeaderStatus = new(text, description, StatusSeverity.Success, stripText);
+    }
+
+    private sealed class ArrayPlatformRegistry(IReadOnlyList<IChatPlatform> all) : IChatPlatformRegistry
+    {
+        public IReadOnlyList<IChatPlatform> All => all;
+
+        public bool TryGet(StreamingPlatform platform, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IChatPlatform? chatPlatform)
+        {
+            chatPlatform = Find(platform);
+            return chatPlatform is not null;
+        }
+
+        public IChatPlatform? Find(StreamingPlatform platform) => all.FirstOrDefault(p => p.Id == platform);
+
+        public IChatPlatform GetRequired(StreamingPlatform platform) =>
+            Find(platform) ?? throw new KeyNotFoundException($"Площадка {platform} не зарегистрирована.");
+
+        public IReadOnlyList<IChatPlatform> GetEnabled() => all.Where(static p => p.IsEnabled).ToArray();
+
+        public IReadOnlyList<IChatPlatform> GetConnected() => all.Where(static p => p.IsConnected).ToArray();
     }
 
     private static IReadOnlyList<ChannelMonitoringSnapshot> CollectPlatformSnapshots(

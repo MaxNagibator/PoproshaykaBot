@@ -52,8 +52,79 @@ public static class SectionKeys
     public const string OverviewCompactTrial = Overview + CompactTrialSuffix;
     public const string OverviewWide = Overview + WideSuffix;
     public const string MultistreamReady = Multistream + ReadySuffix;
+    public const string MultistreamTwitchStep1 = Multistream + ":twitch-step1";
+    public const string MultistreamTwitchStep2 = Multistream + ":twitch-step2";
+    public const string MultistreamTwitchStep3 = Multistream + ":twitch-step3";
+    public const string MultistreamYouTubeStep1 = Multistream + ":youtube-step1";
+    public const string MultistreamYouTubeStep2 = Multistream + ":youtube-step2";
+    public const string MultistreamYouTubeStep3Multi = Multistream + ":youtube-step3-multi";
+    public const string MultistreamYouTubeError = Multistream + ":youtube-error";
+    public const string MultistreamAutomationProfiles = Multistream + ":automation-profiles";
+    public const string MultistreamAutomationRules = Multistream + ":automation-rules";
+    public const string MultistreamAutomationGroups = Multistream + ":automation-groups";
+
+    public const string OverviewRailChats = Overview + ":rail-chats";
+
+    public const string SettingsBasic = Settings + ":basic";
+    public const string SettingsChat = Settings + ":chat";
+    public const string SettingsObs = Settings + ":obs";
+    public const string SettingsStream = Settings + ":stream";
+    public const string SettingsRanks = Settings + ":ranks";
+    public const string SettingsDashboard = Settings + ":dashboard";
+    public const string SettingsUpdate = Settings + ":update";
+    public const string SettingsDebug = Settings + ":debug";
+    public const string SettingsMcp = Settings + ":mcp";
+    public const string SettingsAppearance = Settings + ":appearance";
+    public const string SettingsMisc = Settings + ":misc";
+
+    public const string FullPreset = "full";
 
     public static IReadOnlyList<string> All { get; } = [Overview, Multistream, Users, Streams, Bot, Logs, Diagnostics, Settings];
+
+    public static IReadOnlyList<string> SettingsSectionKeys { get; } =
+    [
+        "basic",
+        "chat",
+        "obs",
+        "stream",
+        "ranks",
+        "dashboard",
+        "update",
+        "debug",
+        "mcp",
+        "appearance",
+        "misc",
+    ];
+
+    public static IReadOnlyList<string> SettingsSections { get; } =
+    [
+        SettingsBasic,
+        SettingsChat,
+        SettingsObs,
+        SettingsStream,
+        SettingsRanks,
+        SettingsDashboard,
+        SettingsUpdate,
+        SettingsDebug,
+        SettingsMcp,
+        SettingsAppearance,
+        SettingsMisc,
+    ];
+
+    public static IReadOnlyList<string> MultistreamCases { get; } =
+    [
+        MultistreamTwitchStep1,
+        MultistreamTwitchStep2,
+        MultistreamTwitchStep3,
+        MultistreamReady,
+        MultistreamYouTubeStep1,
+        MultistreamYouTubeStep2,
+        MultistreamYouTubeStep3Multi,
+        MultistreamYouTubeError,
+        MultistreamAutomationProfiles,
+        MultistreamAutomationRules,
+        MultistreamAutomationGroups,
+    ];
 
     public static IReadOnlyList<string> Selected { get; } = [UsersSelected, StreamsSelected, CommandsSelected];
 
@@ -80,6 +151,28 @@ public static class SectionKeys
     ];
 
     public static IReadOnlyList<string> Edit { get; } = [OverviewEdit];
+
+    public static IReadOnlyList<string> Full { get; } =
+    [
+        .. All,
+        .. Obs,
+        .. Chat,
+        OverviewYouTubeEmpty,
+        .. Edit,
+        OverviewCompact,
+        OverviewCompactTrial,
+        OverviewWide,
+        OverviewRailChats,
+        .. MultistreamCases,
+        .. Selected,
+        .. Cards,
+        .. Hidden,
+        Commands,
+        .. Params,
+        BotMessages,
+        .. SettingsSections,
+        .. GalleryDialogs.All.Select(static dialog => dialog.Key),
+    ];
 
     public static IReadOnlyDictionary<string, string> LegacyTitles { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -142,6 +235,35 @@ public static class SectionKeys
         return Edit.Contains(key, StringComparer.OrdinalIgnoreCase);
     }
 
+    public static bool IsMultistreamCase(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+
+        return MultistreamCases.Contains(key, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static bool IsSettingsSectionCase(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+
+        return SettingsSections.Contains(key, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static bool TryGetSettingsSection(string key, out string sectionKey)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+
+        var match = SettingsSections.FirstOrDefault(known => string.Equals(known, key, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            sectionKey = match[(Settings.Length + 1)..];
+            return true;
+        }
+
+        sectionKey = string.Empty;
+        return false;
+    }
+
     public static string PageOf(string key)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -152,14 +274,25 @@ public static class SectionKeys
             || string.Equals(key, OverviewYouTubeEmpty, StringComparison.OrdinalIgnoreCase)
             || string.Equals(key, OverviewCompact, StringComparison.OrdinalIgnoreCase)
             || string.Equals(key, OverviewCompactTrial, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(key, OverviewWide, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(key, OverviewWide, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(key, OverviewRailChats, StringComparison.OrdinalIgnoreCase))
         {
             return Overview;
         }
 
-        if (string.Equals(key, MultistreamReady, StringComparison.OrdinalIgnoreCase))
+        if (IsMultistreamCase(key))
         {
             return Multistream;
+        }
+
+        if (IsSettingsSectionCase(key))
+        {
+            return Settings;
+        }
+
+        if (string.Equals(key, BotMessages, StringComparison.OrdinalIgnoreCase))
+        {
+            return Bot;
         }
 
         if (IsSelectedCase(key))

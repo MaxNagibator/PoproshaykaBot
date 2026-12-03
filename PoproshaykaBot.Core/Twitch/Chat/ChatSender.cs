@@ -20,7 +20,9 @@ public sealed class ChatSender(
     ITargetChannelProvider targetChannelProvider,
     CommandResponseTracker commandResponseTracker,
     ILogger<ChatSender> logger,
-    PlatformChannelRegistry? channelRegistry = null)
+    PlatformChannelRegistry? channelRegistry = null,
+    TwitchChannelAuthorization? authorization = null,
+    [FromKeyedServices(TwitchEndpoints.HelixBroadcasterClient)] ITwitchHelixClient? broadcasterHelix = null)
     : IHostedComponent
 {
     private const int MaxMessageLength = 500;
@@ -151,6 +153,37 @@ public sealed class ChatSender(
         return new(result, result == ChatEnqueueResult.Queued ? AggregateDeliveryAsync(parts) : null);
     }
 
+    public bool CanSendAs(ChatSenderAccount account)
+    {
+        return (account.Role == PlatformAuthRole.Bot || account.Role == PlatformAuthRole.Broadcaster && broadcasterHelix is not null)
+            && authorization is not null
+            && authorization.TryGetAccount(account.Role, out var contextId, out var settings)
+            && string.Equals(contextId, account.ContextId, StringComparison.Ordinal)
+            && string.Equals(settings.UserId, account.AccountId, StringComparison.Ordinal)
+            && TwitchScopes.HasUsableAuthorization(account.Role, settings)
+            && TwitchScopes.IsGranted(settings, TwitchScopes.UserWriteChat);
+    }
+
+    public async Task<ChatAccountSendResult> SendToAsync(
+        ChatSenderAccount account, ChannelKey channel, string text, string? replyToMessageId)
+    {
+        if (channelRegistry?.GetBinding(StreamingPlatform.Twitch) is not { } binding || binding.Key != channel)
+        {
+            return new(ChatEnqueueResult.NotConnected, ChatDeliveryStatus.ChatUnavailable);
+        }
+
+        if (!CanSendAs(account))
+        {
+            return new(ChatEnqueueResult.AuthorizationRequired, ChatDeliveryStatus.AuthorizationRequired);
+        }
+
+        var parts = new List<Task<ChatDeliveryStatus>>();
+        var result = Enqueue(text, replyToMessageId, null, null, null, parts, new(binding, account));
+        return result == ChatEnqueueResult.Queued
+            ? await AggregateDeliveryAsync(parts).ConfigureAwait(false)
+            : new(result);
+    }
+
     private static async Task<ChatAccountSendResult> AggregateDeliveryAsync(List<Task<ChatDeliveryStatus>> parts)
     {
         var outcomes = await Task.WhenAll(parts).ConfigureAwait(false);
@@ -189,7 +222,8 @@ public sealed class ChatSender(
         CommandResponseMark? commandResponse,
         WhisperRoute? whisper,
         ChatOrigin? origin,
-        List<Task<ChatDeliveryStatus>>? parts = null)
+        List<Task<ChatDeliveryStatus>>? parts = null,
+        AddressedSend? addressed = null)
     {
         if (string.IsNullOrWhiteSpace(message))
         {
@@ -225,7 +259,7 @@ public sealed class ChatSender(
                 parts!.Add(completion.Task);
             }
 
-            var item = new ChatSendItem(chunk, replyParentMessageId, target.Login, commandResponse, whisper, origin, completion);
+            var item = new ChatSendItem(chunk, replyParentMessageId, target.Login, commandResponse, whisper, origin, completion, addressed);
 
             if (channel.Writer.TryWrite(item))
             {
@@ -396,10 +430,17 @@ public sealed class ChatSender(
                 return unavailable;
             }
 
-            var botContextId = channelRegistry?.GetBinding(StreamingPlatform.Twitch)?.BotContextId;
-            using var _ = PlatformAuthRequestOptions.UseContext(botContextId);
+            var addressed = item.Addressed;
+            if (addressed is not null && !CanSendAs(addressed.Account))
+            {
+                Interlocked.Increment(ref _failedCount);
+                return ChatDeliveryStatus.AuthorizationRequired;
+            }
 
-            var broadcasterId = item.Origin?.Channel.ChannelId ?? await broadcasterIdProvider.GetAsync(ct);
+            var contextId = addressed?.Account.ContextId ?? channelRegistry?.GetBinding(StreamingPlatform.Twitch)?.BotContextId;
+            using var _ = PlatformAuthRequestOptions.UseContext(contextId, addressed?.Account.AccountId);
+
+            var broadcasterId = addressed?.Binding.Key.ChannelId ?? item.Origin?.Channel.ChannelId ?? await broadcasterIdProvider.GetAsync(ct);
 
             if (string.IsNullOrEmpty(broadcasterId))
             {
@@ -408,7 +449,7 @@ public sealed class ChatSender(
                 return ChatDeliveryStatus.ChatUnavailable;
             }
 
-            var senderId = await botUserIdProvider.GetAsync(ct);
+            var senderId = addressed?.Account.AccountId ?? await botUserIdProvider.GetAsync(ct);
 
             if (string.IsNullOrEmpty(senderId))
             {
@@ -433,7 +474,8 @@ public sealed class ChatSender(
                 return unavailableBeforeSend;
             }
 
-            var messageId = await helix.SendChatMessageAsync(broadcasterId, senderId, item.Message, item.ReplyParentMessageId, ct);
+            var client = addressed?.Account.Role == PlatformAuthRole.Broadcaster ? broadcasterHelix! : helix;
+            var messageId = await client.SendChatMessageAsync(broadcasterId, senderId, item.Message, item.ReplyParentMessageId, ct);
 
             Interlocked.Increment(ref _sentCount);
             Interlocked.Exchange(ref _lastSentAtUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
@@ -562,7 +604,8 @@ public sealed class ChatSender(
     {
         var target = targetChannelProvider.Current;
         if (target.IsSendingAllowed
-            && (item.Origin?.IsCurrent ?? string.Equals(target.Login, item.TargetLogin, StringComparison.OrdinalIgnoreCase)))
+            && (item.Origin?.IsCurrent ?? string.Equals(target.Login, item.TargetLogin, StringComparison.OrdinalIgnoreCase))
+            && (item.Addressed is null || item.Addressed.Binding == channelRegistry?.GetBinding(StreamingPlatform.Twitch)))
         {
             return null;
         }
@@ -579,7 +622,10 @@ public sealed class ChatSender(
         CommandResponseMark? CommandResponse,
         WhisperRoute? Whisper,
         ChatOrigin? Origin,
-        TaskCompletionSource<ChatDeliveryStatus>? Completion);
+        TaskCompletionSource<ChatDeliveryStatus>? Completion,
+        AddressedSend? Addressed);
+
+    private sealed record AddressedSend(ActiveChannelBinding Binding, ChatSenderAccount Account);
 
     private sealed class WhisperRoute(string toUserId)
     {

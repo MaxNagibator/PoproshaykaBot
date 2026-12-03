@@ -1110,6 +1110,9 @@ public sealed class MultistreamTileTests
 
         public Task EvaluateStartupPendingAsync(StreamingPlatform platform, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+
+        public Task ClearActiveChannelAsync(StreamingPlatform platform, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 
     private static void EnsureWpfResources()

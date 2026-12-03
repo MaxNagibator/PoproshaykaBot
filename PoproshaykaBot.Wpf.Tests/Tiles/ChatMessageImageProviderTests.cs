@@ -12,6 +12,35 @@ namespace PoproshaykaBot.Wpf.Tests.Tiles;
 public sealed class ChatMessageImageProviderTests
 {
     [Test]
+    public async Task PlatformAsset_DecodesGifFramesOnlyWhenAnimationIsEnabled()
+    {
+        var encoder = new GifBitmapEncoder();
+        foreach (var color in new byte[] { 0, byte.MaxValue })
+        {
+            var source = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgr24, null, new[] { color, color, color }, 3);
+            encoder.Frames.Add(BitmapFrame.Create(source));
+        }
+
+        using var buffer = new MemoryStream();
+        encoder.Save(buffer);
+        var bytes = buffer.ToArray();
+        using var provider = new ChatMessageImageProvider(
+            (_, _, _) => Task.FromResult<MessageImageContent?>(null), NullLogger<ChatMessageImageProvider>.Instance,
+            fetchPlatformAssetAsync: (_, _) => Task.FromResult<MessageImageContent?>(new(bytes, "image/gif")));
+
+        var uri = new Uri("https://static-cdn.jtvnw.net/emoticons/v2/test/default/light/1.0");
+        var animated = provider.RequestPlatformAsset(uri, 28, animate: true);
+        var still = provider.RequestPlatformAsset(uri, 28);
+        await provider.WaitForPendingAsync();
+
+        Assert.That(animated.HasImage, Is.True);
+        Assert.That(animated.Animation, Has.Count.EqualTo(2));
+        Assert.That(animated.Animation.All(frame => frame.Image.IsFrozen), Is.True);
+        Assert.That(still.HasImage, Is.True);
+        Assert.That(still.Animation, Is.Empty);
+    }
+
+    [Test]
     public async Task Request_DeduplicatesConcurrentRequests_AndCachesFrozenBitmap()
     {
         var fetchCalls = 0;

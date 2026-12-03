@@ -1299,4 +1299,115 @@ public sealed class PlatformAccountsSectionTests
         public bool TryClearAccessToken(PlatformAuthRole role, string expectedToken) => true;
         public void ClearAccount(PlatformAuthRole role, bool publishAuthorizationRefreshed = false) { }
     }
+
+    [Test]
+    public async Task YouTube_card_stays_visible_and_requires_login_when_credentials_are_rejected()
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "channels.json"));
+        var accounts = new YouTubeAccountsStore(filePath: Path.Combine(_dir.FullName, "youtube-accounts.json"));
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        accounts.Mutate(PlatformAuthRole.Bot, account =>
+        {
+            account.ChannelId = "UC_BOT";
+            account.ChannelTitle = "Saved bot";
+            account.RefreshToken = "old-refresh";
+        });
+
+        using var vm = new PlatformAccountsSectionViewModel(catalog, youtubeAccountsStore: accounts, eventBus: bus)
+        {
+            SelectedPlatform = StreamingPlatform.YouTube,
+        };
+        Assert.That(vm.Accounts.Single().BotBadgeSeverity, Is.EqualTo(StatusSeverity.Info));
+
+        accounts.Mutate(PlatformAuthRole.Bot, account => account.RefreshToken = string.Empty);
+        await bus.PublishAsync(new PlatformAuthorizationRefreshed(StreamingPlatform.YouTube, PlatformAuthRole.Bot, AuthContextIds.Default));
+
+        var card = vm.Accounts.Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(card.DisplayName, Is.EqualTo("Saved bot"));
+            Assert.That(card.Grants.Single().TokenStatusText, Is.EqualTo("Нужно войти заново"));
+            Assert.That(card.BotBadgeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(vm.HasPendingManualEdits, Is.False);
+        }
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public void YouTube_card_shows_testing_oauth_warning_only_when_refresh_token_expiry_is_present()
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "yt-testing-channels.json"));
+        var ytAccounts = new YouTubeAccountsStore(filePath: Path.Combine(_dir.FullName, "yt-testing-accounts.json"));
+        var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.Zero);
+
+        ytAccounts.UpsertContext(PlatformAuthRole.Bot, AuthContextIds.Default, "TestingBot", new YouTubeAccountSettings
+        {
+            ChannelId = "UC_TEST",
+            ChannelTitle = "TestingBot",
+            AccessToken = "at-test",
+            RefreshToken = "rt-test",
+            RefreshTokenExpiresAtUtc = now.AddSeconds(604799),
+        });
+        ytAccounts.UpsertContext(PlatformAuthRole.Bot, "yt-bot-prod", "ProdBot", new YouTubeAccountSettings
+        {
+            ChannelId = "UC_PROD",
+            ChannelTitle = "ProdBot",
+            AccessToken = "at-prod",
+            RefreshToken = "rt-prod",
+            RefreshTokenExpiresAtUtc = null,
+        });
+
+        var vm = new PlatformAccountsSectionViewModel(
+            catalog,
+            youtubeAccountsStore: ytAccounts,
+            youtubeOAuth: new FakeYouTubeOAuthService(),
+            youtubeSettingsStore: new YouTubeSettingsStore(filePath: Path.Combine(_dir.FullName, "yt-testing-settings.json")),
+            shellLauncher: DispatchProxy.Create<IShellLauncher, TrueProxy>(),
+            timeProvider: new FixedTimeProvider(now))
+        {
+            SelectedPlatform = StreamingPlatform.YouTube,
+        };
+
+        var testingCard = vm.Accounts.Single(card => card.AccountId == "UC_TEST");
+        var productionCard = vm.Accounts.Single(card => card.AccountId == "UC_PROD");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(testingCard.HasTestingOAuthWarning, Is.True);
+            Assert.That(testingCard.TestingOAuthNotice, Does.Contain("Testing").And.Contain("In production").And.Contain("6 дн."));
+            Assert.That(productionCard.HasTestingOAuthWarning, Is.False);
+            Assert.That(productionCard.TestingOAuthNotice, Is.Null);
+        });
+
+        var view = new PlatformAccountsSectionView { DataContext = vm };
+        view.Measure(new Size(760, 1200));
+        view.Arrange(new Rect(0, 0, 760, 1200));
+        view.UpdateLayout();
+
+        var textBlocks = FindVisualChildren<TextBlock>(view).Select(static tb => tb.Text).ToArray();
+        Assert.That(textBlocks, Has.Some.Contains("Войти (бот + стример)"));
+        Assert.That(textBlocks, Has.Some.Contains("разделяйте роли"));
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T typed)
+            {
+                yield return typed;
+            }
+
+            foreach (var nested in FindVisualChildren<T>(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
+    }
 }

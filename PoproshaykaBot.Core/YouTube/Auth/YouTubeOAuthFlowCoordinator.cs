@@ -157,7 +157,10 @@ public sealed class YouTubeOAuthFlowCoordinator(
                 grantedScopes,
                 channel.ChannelId,
                 channel.ChannelTitle,
-                tokenResponse.ExpiresInSeconds);
+                tokenResponse.ExpiresInSeconds)
+            {
+                RefreshTokenExpiresInSeconds = tokenResponse.RefreshTokenExpiresInSeconds,
+            };
         }
         finally
         {

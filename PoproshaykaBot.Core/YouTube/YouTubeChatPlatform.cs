@@ -63,7 +63,9 @@ public sealed class YouTubeChatPlatform : IChatPlatform
         _sessionContext.Current is not null
         && !string.IsNullOrWhiteSpace(_activeBroadcastSource.CurrentBroadcast?.LiveChatId);
 
-    public bool UsesSingleMonitoringRole => true;
+    public bool UsesSingleMonitoringRole => false;
+
+    public bool UsesChatStatusForBotIndicator => true;
 
     public IStreamStatus StreamStatus => _streamStatus;
 

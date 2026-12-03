@@ -323,6 +323,11 @@ public sealed class ChannelCatalogStore
                     existing.BotVerifiedSubjectId = entry.BotVerifiedSubjectId.Trim();
                 }
 
+                if (!string.IsNullOrWhiteSpace(entry.ObsOutputName))
+                {
+                    existing.ObsOutputName = entry.ObsOutputName.Trim();
+                }
+
                 foreach (var param in entry.Parameters)
                 {
                     if (!string.IsNullOrWhiteSpace(param.Key))
@@ -366,6 +371,7 @@ public sealed class ChannelCatalogStore
                     BotContextId = NormalizeOptional(entry.BotContextId),
                     BotAccountId = NormalizeOptional(entry.BotAccountId),
                     BotVerifiedSubjectId = NormalizeOptional(entry.BotVerifiedSubjectId),
+                    ObsOutputName = NormalizeOptional(entry.ObsOutputName),
                     Parameters = parameters,
                 };
             }

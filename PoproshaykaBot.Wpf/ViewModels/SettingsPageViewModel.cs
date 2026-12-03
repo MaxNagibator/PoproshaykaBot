@@ -27,11 +27,16 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
     private readonly ChannelCatalogSettingsSectionViewModel? _channelCatalog;
     private readonly OAuthSettingsViewModel? _twitchCredentials;
     private readonly YouTubeSettingsSectionViewModel? _youtubeCredentials;
+    private readonly RateLimitingSettingsViewModel? _rateLimiting;
 
     private readonly List<IDisposable> _dirtySubscriptions = [];
+    private readonly HashSet<string> _dirtyContributorKeys = new(StringComparer.Ordinal);
     private SettingsSessionState _session = new() { Settings = new() };
     private string _rememberedSection = string.Empty;
     private bool _suppressDirty;
+    private bool _settingDirtyFromContributor;
+    private bool _manualDirtyOverride;
+    private bool _isReloadingDraft;
     private bool _disposed;
 
     [ObservableProperty]
@@ -79,6 +84,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
         _channelCatalog = contents.OfType<ChannelCatalogSettingsSectionViewModel>().FirstOrDefault();
         _twitchCredentials = contents.OfType<OAuthSettingsViewModel>().FirstOrDefault();
         _youtubeCredentials = contents.OfType<YouTubeSettingsSectionViewModel>().FirstOrDefault();
+        _rateLimiting = contents.OfType<RateLimitingSettingsViewModel>().FirstOrDefault();
         _channelCatalog?.SetCredentialDrafts(_twitchCredentials, _youtubeCredentials);
         var extracted = PlatformSettingsPages.Create(presentations, broadcastProfiles, platformRegistry);
         SectionPresentations = extracted.SettingsPresentations;
@@ -94,6 +100,8 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
 
     public event EventHandler? SettingsSaved;
 
+    internal event EventHandler? DraftReloaded;
+
     public string PageTitle => "Настройки";
 
     public string? PageDescription => "Параметры бота, чата OBS, авторизации и обновлений.";
@@ -103,6 +111,16 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
     public IReadOnlyList<SettingsSectionPresentation> SectionPresentations { get; }
 
     internal IReadOnlyList<SettingsSectionPresentation> PlatformPresentations { get; }
+
+    internal ISettingsSectionContributor? LastValidationFailureContributor { get; private set; }
+
+    internal SettingsManager SettingsManager => _settingsManager;
+
+    internal KestrelHttpServer KestrelHttpServer => _kestrelHttpServer;
+
+    internal IEventBus EventBus => _eventBus;
+
+    internal bool IsReloadingDraft => _isReloadingDraft;
 
     public bool HasChanges => Dirty || _contributors.Any(c => c.HasExternalChanges);
 
@@ -181,6 +199,7 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
         }
 
         _suppressDirty = true;
+        _isReloadingDraft = true;
 
         try
         {
@@ -189,21 +208,97 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
                 Settings = JsonStoreClone.DeepClone(_settingsManager.Current),
             };
 
+            _dirtyContributorKeys.Clear();
             DisposeDirtySubscriptions();
 
             foreach (var contributor in _contributors)
             {
                 contributor.Load(_session);
-                _dirtySubscriptions.Add(contributor.SubscribeDirty(_session, MarkDirty, NotifyChangesState));
+                _dirtySubscriptions.Add(contributor.SubscribeDirty(
+                    _session,
+                    () => MarkContributorDirty(contributor),
+                    NotifyChangesState));
             }
         }
         finally
         {
+            _isReloadingDraft = false;
             _suppressDirty = false;
         }
 
         ResetDirty();
+        DraftReloaded?.Invoke(this, EventArgs.Empty);
     }
+
+    internal void SyncSavedSliceBaseline(MultistreamAutosaveSlice slice, bool notifySaved = true)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var currentTwitch = _settingsManager.Current.Twitch;
+        switch (slice)
+        {
+            case MultistreamAutosaveSlice.TwitchAccess:
+                _session.Settings.Twitch.ClientId = currentTwitch.ClientId;
+                _session.Settings.Twitch.ClientSecret = currentTwitch.ClientSecret;
+                _session.Settings.Twitch.RedirectUri = currentTwitch.RedirectUri;
+                _session.Settings.Twitch.HttpServerPort = currentTwitch.HttpServerPort;
+                _dirtyContributorKeys.Remove("oauth");
+                break;
+
+            case MultistreamAutosaveSlice.TwitchChat:
+                _session.Settings.Twitch.ChatDisplayAccount = currentTwitch.ChatDisplayAccount;
+                _session.Settings.Twitch.FetchRecentMessages = currentTwitch.FetchRecentMessages;
+                if (!HasRateLimitingEdits())
+                {
+                    _dirtyContributorKeys.Remove("basic");
+                }
+
+                break;
+
+            case MultistreamAutosaveSlice.YouTubeAccess:
+                _dirtyContributorKeys.Remove("youtube");
+                break;
+
+            case MultistreamAutosaveSlice.PlatformLifecycle:
+                _session.Settings.Twitch.BotLifecycleAutomation.AutoConnectOnStreamOnline =
+                    currentTwitch.BotLifecycleAutomation.AutoConnectOnStreamOnline;
+                _session.Settings.Twitch.BotLifecycleAutomation.AutoDisconnectOnStreamOffline =
+                    currentTwitch.BotLifecycleAutomation.AutoDisconnectOnStreamOffline;
+                _dirtyContributorKeys.Remove("stream");
+                break;
+
+            case MultistreamAutosaveSlice.ChannelGroups:
+                _dirtyContributorKeys.Remove("channels");
+                break;
+        }
+
+        if (!_manualDirtyOverride && _dirtyContributorKeys.Count == 0 && Dirty)
+        {
+            _settingDirtyFromContributor = true;
+            try
+            {
+                Dirty = false;
+            }
+            finally
+            {
+                _settingDirtyFromContributor = false;
+            }
+        }
+
+        NotifyChangesState();
+        if (notifySaved)
+        {
+            SettingsSaved?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private bool HasRateLimitingEdits() =>
+        _rateLimiting is not null
+        && (_rateLimiting.MessagesAllowedInPeriod != _session.Settings.Twitch.MessagesAllowedInPeriod
+            || _rateLimiting.ThrottlingPeriodSeconds != _session.Settings.Twitch.ThrottlingPeriodSeconds);
 
     public void Dispose()
     {
@@ -227,11 +322,30 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
         _dirtySubscriptions.Clear();
     }
 
-    private void MarkDirty()
+    private void MarkContributorDirty(ISettingsSectionContributor contributor)
     {
-        if (!_suppressDirty)
+        if (_suppressDirty)
+        {
+            return;
+        }
+
+        _dirtyContributorKeys.Add(contributor.SectionKey);
+        _settingDirtyFromContributor = true;
+        try
         {
             Dirty = true;
+        }
+        finally
+        {
+            _settingDirtyFromContributor = false;
+        }
+    }
+
+    partial void OnDirtyChanged(bool value)
+    {
+        if (!_settingDirtyFromContributor)
+        {
+            _manualDirtyOverride = value;
         }
     }
 
@@ -245,7 +359,18 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
 
     private void ResetDirty()
     {
-        Dirty = false;
+        _dirtyContributorKeys.Clear();
+        _manualDirtyOverride = false;
+        _settingDirtyFromContributor = true;
+        try
+        {
+            Dirty = false;
+        }
+        finally
+        {
+            _settingDirtyFromContributor = false;
+        }
+
         NotifyChangesState();
     }
 
@@ -309,10 +434,12 @@ public sealed partial class SettingsPageViewModel : ObservableObject, IPageHeade
 
     private async Task SaveDraftAsync()
     {
+        LastValidationFailureContributor = null;
         foreach (var contributor in _contributors)
         {
             if (contributor.ValidateBeforeSave() is { } validationError)
             {
+                LastValidationFailureContributor = contributor;
                 _dialogService.Warning("Настройки", validationError);
                 return;
             }

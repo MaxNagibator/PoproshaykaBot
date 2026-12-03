@@ -353,6 +353,59 @@ public sealed class SharedTokenAndAccountRemovalTests
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task YouTubeOAuthService_ValidateAsync_respects_resolveChannelIdentity(bool resolveChannelIdentity)
+    {
+        var options = new YouTubeOAuthOptions();
+        var tokenInfoCalls = 0;
+        using var handler = new DelegateHttpHandler((_, _) =>
+        {
+            tokenInfoCalls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"scope":"https://www.googleapis.com/auth/youtube.readonly","expires_in":"1800"}""", Encoding.UTF8, "application/json"),
+            });
+        });
+
+        var httpFactory = Substitute.For<IHttpClientFactory>();
+        httpFactory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(handler, disposeHandler: false));
+        var eventBus = Substitute.For<IEventBus>();
+        var clock = new TestTimeProvider { UtcNow = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero) };
+        var ytAccounts = new YouTubeAccountsStore(filePath: Path.Combine(_dir.FullName, $"yt-id-{resolveChannelIdentity}.json"));
+        var ytSettings = new YouTubeSettingsStore(filePath: Path.Combine(_dir.FullName, $"yt-id-set-{resolveChannelIdentity}.json"));
+        var reporter = new YouTubeOAuthStatusReporter(NullLogger<YouTubeOAuthStatusReporter>.Instance);
+        var tokenClient = new YouTubeOAuthTokenClient(httpFactory, options, NullLogger<YouTubeOAuthTokenClient>.Instance);
+        var identityClient = Substitute.For<IYouTubeChannelIdentityClient>();
+        identityClient.GetOwnChannelAsync("good-token", Arg.Any<CancellationToken>())
+            .Returns(new YouTubeChannelIdentity("UC_OWN", "Own Channel"));
+        var writer = new YouTubeOAuthAccountWriter(ytAccounts, eventBus, reporter, clock, NullLogger<YouTubeOAuthAccountWriter>.Instance);
+        using var flow = new YouTubeOAuthFlowCoordinator(tokenClient, identityClient, writer, reporter, ytAccounts, ytSettings, options, NullLogger<YouTubeOAuthFlowCoordinator>.Instance);
+        using var refresher = new YouTubeOAuthTokenRefresher(tokenClient, writer, reporter, ytAccounts, ytSettings, options, eventBus, clock, NullLogger<YouTubeOAuthTokenRefresher>.Instance);
+        using var service = new YouTubeOAuthService(flow, refresher, writer, reporter, tokenClient, identityClient);
+
+        var result = await service.ValidateAsync("good-token", resolveChannelIdentity);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tokenInfoCalls, Is.EqualTo(1));
+            Assert.That(result, Is.Not.Null);
+            Assert.That(result!.ExpiresInSeconds, Is.EqualTo(1800));
+            Assert.That(result.Scopes, Is.EqualTo(new[] { "https://www.googleapis.com/auth/youtube.readonly" }));
+            Assert.That(result.ChannelId, Is.EqualTo(resolveChannelIdentity ? "UC_OWN" : null));
+            Assert.That(result.ChannelTitle, Is.EqualTo(resolveChannelIdentity ? "Own Channel" : null));
+        });
+
+        if (resolveChannelIdentity)
+        {
+            await identityClient.Received(1).GetOwnChannelAsync("good-token", Arg.Any<CancellationToken>());
+        }
+        else
+        {
+            await identityClient.DidNotReceive().GetOwnChannelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        }
+    }
+
     private sealed class DelegateHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handle) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

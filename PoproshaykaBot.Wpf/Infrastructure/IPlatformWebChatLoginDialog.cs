@@ -59,7 +59,8 @@ public static class PlatformWebChatDescriptors
 public sealed record PlatformWebChatLoginRequest(
     PlatformWebChatLoginDescriptor Descriptor,
     string AccountId,
-    string AccountLabel);
+    string AccountLabel,
+    string? BrowserProfileName = null);
 
 public sealed record PlatformWebChatLoginResult(
     PlatformWebChatLoginOutcome Outcome,

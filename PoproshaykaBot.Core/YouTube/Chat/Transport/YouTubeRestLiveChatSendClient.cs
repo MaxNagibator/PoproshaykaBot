@@ -21,16 +21,21 @@ internal sealed class YouTubeRestLiveChatSendClient(
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public async Task<YouTubeInsertMessageResult> InsertMessageAsync(
+    public Task<YouTubeInsertMessageResult> InsertMessageAsync(
         string liveChatId,
         string messageText,
         YouTubeQuotaPriority priority,
+        CancellationToken cancellationToken) =>
+        InsertMessageAsAsync(liveChatId, messageText, priority, PlatformAuthRole.Bot, cancellationToken);
+
+    public async Task<YouTubeInsertMessageResult> InsertMessageAsAsync(
+        string liveChatId, string messageText, YouTubeQuotaPriority priority, PlatformAuthRole role,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(liveChatId);
         ArgumentException.ThrowIfNullOrWhiteSpace(messageText);
 
-        if (!quotaGovernor.TryReserve(PlatformAuthRole.Bot, priority, InsertQuotaCost, out var lease, YouTubeQuotaCategory.ChatSend))
+        if (!quotaGovernor.TryReserve(role, priority, InsertQuotaCost, out var lease, YouTubeQuotaCategory.ChatSend))
         {
             throw new YouTubeApiException(
                 YouTubeApiErrorKind.LocalQuotaBudgetReached,
@@ -39,7 +44,8 @@ internal sealed class YouTubeRestLiveChatSendClient(
         }
 
         using (lease)
-        using (var client = httpClientFactory.CreateClient(YouTubeEndpoints.BotApiHttpClient))
+        using (var client = httpClientFactory.CreateClient(role == PlatformAuthRole.Broadcaster
+            ? YouTubeEndpoints.BroadcasterApiHttpClient : YouTubeEndpoints.BotApiHttpClient))
         {
             var payload = new LiveChatMessageInsertRequestDto(
                 new(liveChatId, TextMessageEventType, new(messageText)));
@@ -88,7 +94,7 @@ internal sealed class YouTubeRestLiveChatSendClient(
 
                     if (apiException.Kind == YouTubeApiErrorKind.QuotaExceeded)
                     {
-                        quotaGovernor.MarkExhaustedFromServer(PlatformAuthRole.Bot);
+                        quotaGovernor.MarkExhaustedFromServer(role);
                     }
                     else if (response.StatusCode != HttpStatusCode.Unauthorized)
                     {

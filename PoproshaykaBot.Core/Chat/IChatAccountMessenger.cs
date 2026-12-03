@@ -1,5 +1,6 @@
 ﻿using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Twitch.Chat;
+using PoproshaykaBot.Core.Platforms;
 
 namespace PoproshaykaBot.Core.Chat;
 
@@ -26,4 +27,8 @@ public interface IChatAccountMessenger
     bool CanSendAs(ChatSenderAccount account);
 
     Task<ChatAccountSendResult> SendAsAsync(ChatSenderAccount account, string streamId, string text);
+
+    Task<ChatAccountSendResult> SendToAsync(
+        ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null) =>
+        Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.NotConnected, ChatDeliveryStatus.ChatUnavailable));
 }

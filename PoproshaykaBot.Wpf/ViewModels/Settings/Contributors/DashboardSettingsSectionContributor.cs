@@ -84,8 +84,9 @@ public sealed class DashboardSettingsSectionContributor : ISettingsSectionContri
         {
             var layout = _dashboardLayout.BuildLayout();
             _revision = _coordinator
-                .Commit(layout, _revision, _dashboardLayout.TreeEdited)
+                .Commit(layout, _revision, _dashboardLayout.TreeEdited, _dashboardLayout.KeepDraftCollapsed)
                 .Snapshot.Revision;
+            _dashboardLayout.AcceptSaved();
             _edited = false;
         }
 

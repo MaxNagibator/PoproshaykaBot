@@ -55,6 +55,12 @@ public interface IYouTubeOAuthService
     Task<YouTubeTokenValidationInfo?> ValidateAsync(string accessToken, CancellationToken ct = default) =>
         Task.FromResult<YouTubeTokenValidationInfo?>(null);
 
+    Task<YouTubeTokenValidationInfo?> ValidateAsync(
+        string accessToken,
+        bool resolveChannelIdentity,
+        CancellationToken ct = default) =>
+        ValidateAsync(accessToken, ct);
+
     void ResetRetryState(PlatformAuthRole role, string? contextId) { }
 
     Task<string?> GetAccessTokenAsync(PlatformAuthRole role, CancellationToken ct = default);

@@ -5,6 +5,7 @@ using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Users;
 using PoproshaykaBot.Wpf.Infrastructure;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Windows.Media;
 
 namespace PoproshaykaBot.Wpf.ViewModels.Tiles.Chat;
@@ -17,13 +18,20 @@ public readonly record struct ChatFeedMessageKey(
 public abstract class ChatFeedItemViewModel : ObservableObject
 {
     public virtual StreamingPlatform? PlatformFilterKey => null;
+    public abstract string AutomationName { get; }
+    public virtual bool IsMessage => false;
 }
 
 public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
 {
+    private static readonly Regex WebLinks = new(@"https?://[^\s<>""\p{Cc}]+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     private readonly Action<PlatformUserKey>? _openUser;
+    private IReadOnlyList<Uri>? _links;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AutomationName), nameof(Links), nameof(HasLinks))]
     private string _messageText;
 
     [ObservableProperty]
@@ -31,6 +39,21 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
 
     [ObservableProperty]
     private int _imageMaxHeight;
+
+    [ObservableProperty]
+    private ChatFeedArtwork? _artwork;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasReplyContext), nameof(ReplyContextText), nameof(AutomationName))]
+    private ChatReply? _replyContext;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActivity), nameof(AutomationName))]
+    private string? _activityLabel;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveYouTubePoll))]
+    private string? _activePollId;
 
     public ChatFeedMessageItemViewModel(
         ChatFeedMessageKey key,
@@ -119,6 +142,35 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
 
     public string? RoleBadgeText { get; }
 
+    public override bool IsMessage => true;
+    public bool CanReplyInThread => Platform == StreamingPlatform.Twitch && MessageType != ChatMessageType.ChannelActivity;
+    public bool IsYouTubeMessage => Platform == StreamingPlatform.YouTube;
+    public bool HasActivity => !string.IsNullOrWhiteSpace(ActivityLabel);
+    public bool HasActiveYouTubePoll => IsYouTubeMessage && !string.IsNullOrWhiteSpace(ActivePollId);
+
+    public bool HasReplyContext => ReplyContext is not null;
+
+    public string ReplyContextText => ReplyContext is { } reply ? $"Ответ на сообщение {reply.ParentName}: {reply.ParentText}" : string.Empty;
+
+    public override string AutomationName => $"{PlatformDisplayName}, {TimestampText}, {DisplayName}. "
+        + (IsHistorical ? "Из истории. " : string.Empty)
+        + (HasActivity ? $"{ActivityLabel}. " : string.Empty)
+        + (HasReplyContext ? $"{ReplyContextText}. " : string.Empty)
+        + MessageText;
+
+    public IReadOnlyList<Uri> Links => _links ??= WebLinks.Matches(MessageText)
+        .Select(match => Uri.TryCreate(match.Value.TrimEnd('.', ',', ';', '!', ')', ']', '»'), UriKind.Absolute, out var link)
+            ? link
+            : null)
+        .Where(MultiplatformChatTileViewModel.IsWebLink)
+        .Cast<Uri>()
+        .DistinctBy(static link => link.AbsoluteUri, StringComparer.Ordinal)
+        .ToArray();
+
+    public bool HasLinks => Links.Count > 0;
+
+    partial void OnMessageTextChanged(string value) => _links = null;
+
     public bool HasRoleBadge => !string.IsNullOrEmpty(RoleBadgeText);
 
     public bool HasUserLink => !string.IsNullOrWhiteSpace(UserId);
@@ -199,9 +251,18 @@ public sealed partial class ChatFeedMessageItemViewModel : ChatFeedItemViewModel
     }
 }
 
+public sealed record ChatFeedBadge(string Label, string? ImageUrl);
+
+public sealed record ChatFeedArtwork(
+    IReadOnlyList<EmoteInfo> Emotes,
+    IReadOnlyList<ChatFeedBadge> Badges,
+    string? AvatarUrl,
+    ChatMessageImageProvider? ImageProvider);
+
 public sealed class ChatFeedHistoryBoundaryItemViewModel : ChatFeedItemViewModel
 {
     public string Label => "Загружена предыдущая история";
+    public override string AutomationName => Label;
 }
 
 public sealed class ChatFeedStreamDividerItemViewModel(string key, string label, bool isStreamBoundary) : ChatFeedItemViewModel
@@ -209,6 +270,7 @@ public sealed class ChatFeedStreamDividerItemViewModel(string key, string label,
     public string Key { get; } = key;
 
     public string Label { get; } = label;
+    public override string AutomationName => Label;
 
     public bool IsStreamBoundary { get; } = isStreamBoundary;
 }
@@ -220,11 +282,13 @@ public sealed class ChatFeedGapItemViewModel : ChatFeedItemViewModel
         string channel,
         string liveChatId,
         DateTimeOffset detectedAtUtc,
-        string platformDisplayName)
+        string platformDisplayName,
+        string? channelId = null)
     {
         Platform = platform;
         PlatformDisplayName = platformDisplayName;
         Channel = channel;
+        ChannelId = channelId;
         LiveChatId = liveChatId;
         DetectedAtUtc = detectedAtUtc;
         TimestampText = detectedAtUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -240,9 +304,12 @@ public sealed class ChatFeedGapItemViewModel : ChatFeedItemViewModel
 
     public string LiveChatId { get; }
 
+    public string? ChannelId { get; }
+
     public DateTimeOffset DetectedAtUtc { get; }
 
     public string TimestampText { get; }
 
-    public string Text => "Пробел чтения чата – часть сообщений пропущена при переподключении";
+    public string Text => "Разрыв связи · часть сообщений могла быть пропущена";
+    public override string AutomationName => $"{PlatformDisplayName}, {TimestampText}. {Text}";
 }

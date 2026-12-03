@@ -80,7 +80,7 @@ public sealed class YouTubeAccountLogin(
         var secret = accountsStore.LoadClientSecret();
         if (string.IsNullOrWhiteSpace(settings.ClientId) || string.IsNullOrWhiteSpace(secret))
         {
-            return new("Сначала заполните и сохраните Шаг 1 («Доступ площадки») выше.", StatusSeverity.Warning, []);
+            return new("Сначала заполните и сохраните вкладку «1. Доступ».", StatusSeverity.Warning, []);
         }
 
         var roles = request.Roles.Count > 0 ? request.Roles : [PlatformAuthRole.Bot];
@@ -96,8 +96,9 @@ public sealed class YouTubeAccountLogin(
         YouTubeOAuthFlowResult? flow = null;
         if (!request.UseSystemBrowser && embeddedYouTubeAuth is not null)
         {
+            var profileName = combined ? null : FindBrowserProfileName(accountsStore.ListAccounts(), request.AccountId);
             var embedded = await embeddedYouTubeAuth.AuthorizeAsync(
-                new(primaryRole, settings.ClientId, secret, scopes, combined),
+                new(primaryRole, settings.ClientId, secret, scopes, combined, profileName, request.AccountId),
                 cancellationToken);
             if (embedded.Outcome != EmbeddedYouTubeAuthOutcome.SwitchToBrowser)
             {
@@ -145,11 +146,7 @@ public sealed class YouTubeAccountLogin(
         var now = timeProvider.GetUtcNow();
         var grantedScopes = flow.Scopes ?? [];
         var existingAccounts = accountsStore.ListAccounts();
-        var existingBrowserProfileName = existingAccounts
-            .FirstOrDefault(a => string.Equals(a.Key.AccountId, id, StringComparison.Ordinal))
-            ?.Authorizations
-            .Select(static g => g.ChatBrowserProfile?.ProfileName)
-            .FirstOrDefault(static profile => !string.IsNullOrWhiteSpace(profile));
+        var existingBrowserProfileName = FindBrowserProfileName(existingAccounts, id);
         List<(PlatformAuthRole Role, string ContextId, string Label, YouTubeAccountSettings Account)> entriesToSave = [];
         List<PlatformAuthRole> missingRoles = [];
 
@@ -233,9 +230,16 @@ public sealed class YouTubeAccountLogin(
         return new($"Аккаунт «{name}» подключён ({roleText}). Запись проверена.", StatusSeverity.Success, changed, ownChannel);
     }
 
+    public Task<PlatformTokenValidationResult> ValidateTokenAsync(
+        PlatformAuthRole role,
+        string accessToken,
+        CancellationToken ct = default) =>
+        ValidateTokenAsync(role, accessToken, resolveIdentity: true, ct);
+
     public async Task<PlatformTokenValidationResult> ValidateTokenAsync(
         PlatformAuthRole role,
         string accessToken,
+        bool resolveIdentity,
         CancellationToken ct = default)
     {
         if (youtubeOAuth is null)
@@ -251,7 +255,7 @@ public sealed class YouTubeAccountLogin(
 
         try
         {
-            var info = await youtubeOAuth.ValidateAsync(token, ct);
+            var info = await youtubeOAuth.ValidateAsync(token, resolveIdentity, ct);
             if (info is null)
             {
                 return new("Токен недействителен или просрочен.", StatusSeverity.Error, false);
@@ -265,7 +269,18 @@ public sealed class YouTubeAccountLogin(
             var expires = info.ExpiresInSeconds > 0
                 ? $" (истекает через {TimeSpan.FromSeconds(info.ExpiresInSeconds):h\\ч\\ m\\м})"
                 : string.Empty;
-            return new($"Токен действителен{subject}{expires}.", StatusSeverity.Success, true);
+            return new(
+                $"Токен действителен{subject}{expires}.",
+                StatusSeverity.Success,
+                true,
+                info.Scopes,
+                info.ExpiresInSeconds,
+                info.ChannelId,
+                info.ChannelTitle);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception)
         {
@@ -332,6 +347,7 @@ public sealed class YouTubeAccountLogin(
             if (edits.RefreshTokenEdited)
             {
                 account.RefreshToken = edits.RefreshToken.Trim();
+                account.RefreshTokenExpiresAtUtc = null;
             }
 
             return edits.AccessTokenEdited || edits.RefreshTokenEdited;
@@ -366,7 +382,8 @@ public sealed class YouTubeAccountLogin(
             return new(PlatformWebChatLoginOutcome.Unavailable, null, false, "Встроенный вход в веб-чат недоступен.", StatusSeverity.Warning);
         }
 
-        var result = await webChatLoginDialog.SignInAsync(new(PlatformWebChatDescriptors.YouTube, accountId, accountLabel));
+        var browserProfileName = FindBrowserProfileName(accountsStore.ListAccounts(), accountId);
+        var result = await webChatLoginDialog.SignInAsync(new(PlatformWebChatDescriptors.YouTube, accountId, accountLabel, browserProfileName));
         if (result.Outcome != PlatformWebChatLoginOutcome.Completed || string.IsNullOrWhiteSpace(result.BrowserProfileName))
         {
             return new(result.Outcome, null, false, result.Message,
@@ -397,6 +414,11 @@ public sealed class YouTubeAccountLogin(
 
     public void ResetRetryState(PlatformAuthRole role, string contextId) =>
         youtubeOAuth?.ResetRetryState(role, contextId);
+
+    private static string? FindBrowserProfileName(IReadOnlyList<PlatformAccount> accounts, string? accountId) =>
+        accounts.FirstOrDefault(account => string.Equals(account.Key.AccountId, accountId, StringComparison.Ordinal))
+            ?.Authorizations.Select(static grant => grant.ChatBrowserProfile?.ProfileName)
+            .FirstOrDefault(static name => name is not null);
 
     private static string ResolveContextForSave(
         IReadOnlyList<PlatformAccount> accounts,

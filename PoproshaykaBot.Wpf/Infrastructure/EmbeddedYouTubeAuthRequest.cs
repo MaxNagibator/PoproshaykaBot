@@ -7,4 +7,6 @@ public sealed record EmbeddedYouTubeAuthRequest(
     string ClientId,
     string ClientSecret,
     string[] Scopes,
-    bool IsCombined = false);
+    bool IsCombined = false,
+    string? BrowserProfileName = null,
+    string? AccountId = null);

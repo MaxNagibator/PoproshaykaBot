@@ -4,7 +4,12 @@ public interface IChatDecorations
 {
     List<EmoteInfo> ExtractEmotes(ChatMessage chatMessage, int emoteSizePixels);
 
+    IEnumerable<string> GetEmoteNames(string channelId) => [];
+
     Dictionary<string, string> ExtractBadgeUrls(IReadOnlyList<(string SetId, string BadgeId)> badges, int badgeSizePixels);
+
+    Dictionary<string, string> ExtractBadgeUrls(IReadOnlyList<(string SetId, string BadgeId)> badges, int badgeSizePixels, string? channelId) =>
+        ExtractBadgeUrls(badges, badgeSizePixels);
 }
 
 public sealed class NullChatDecorations : IChatDecorations

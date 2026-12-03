@@ -48,7 +48,7 @@
                     <Setter Property="Visibility"
                             Value="Collapsed" />
                     <Setter Property="Description"
-                            Value="Превью оверлея вернётся, когда закончится настройка дашборда." />
+                            Value="Превью оверлея скрыто на время настройки панели. Нажмите «Готово» вверху, чтобы вернуть его." />
                     <Style.Triggers>
                         <MultiDataTrigger>
                             <MultiDataTrigger.Conditions>

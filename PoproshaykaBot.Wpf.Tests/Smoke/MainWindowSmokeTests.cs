@@ -88,8 +88,16 @@ public class MainWindowSmokeTests
         setup!.AsButton().Invoke();
 
         var enable = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEnableYouTube"));
-        Assert.That(enable, Is.Not.Null, "Выключенный YouTube должен раскрывать Шаг 1 («Доступ площадки») с галкой «Включить YouTube».");
+        var stepTabs = WaitForDescendant(cf => cf.ByAutomationId("MultistreamPlatformStepTabs"));
+        var channelsTab = WaitForDescendant(cf => cf.ByAutomationId("MultistreamStepTabChannels"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(enable, Is.Not.Null, "Выключенный YouTube должен открывать вкладку «1. Доступ» с галкой «Включить YouTube».");
+            Assert.That(stepTabs, Is.Not.Null, "Полоса вкладок шагов площадки должна отображаться.");
+            Assert.That(channelsTab, Is.Not.Null, "Вкладка «3. Каналы» должна присутствовать в полосе шагов.");
+        });
 
+        channelsTab!.AsListBoxItem().Select();
         var platform = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEditorPlatform"));
         var connectButton = WaitForDescendant(cf => cf.ByAutomationId("TitleBarConnectButton"));
         Assert.That(connectButton, Is.Not.Null, "В шапке должна быть кнопка подключения.");
@@ -103,9 +111,9 @@ public class MainWindowSmokeTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(platform, Is.Not.Null, "Шаг 3 («Каналы») для YouTube должен быть виден на том же экране без переключения вкладок.");
+            Assert.That(platform, Is.Not.Null, "После выбора вкладки «3. Каналы» редактор каналов YouTube должен отображаться.");
             Assert.That(platform?.Name, Is.EqualTo("Каналы YouTube"),
-                "Шаг 3 («Каналы») должен открываться именно для YouTube.");
+                "Вкладка «3. Каналы» должна открываться именно для YouTube.");
             Assert.That(titleBarButtons, Is.EqualTo(new[]
             {
                 "TitleBarConnectButton",
@@ -129,8 +137,17 @@ public class MainWindowSmokeTests
 
         InvokeButtonByAutomationId("NavItem_multistream");
 
+        var stepTabs = WaitForDescendant(cf => cf.ByAutomationId("MultistreamPlatformStepTabs"));
+        var channelsTab = WaitForDescendant(cf => cf.ByAutomationId("MultistreamStepTabChannels"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(stepTabs, Is.Not.Null, "Раздел «Каналы и профили» должен открываться из левого меню с вкладками шагов.");
+            Assert.That(channelsTab, Is.Not.Null, "Вкладка «3. Каналы» должна быть доступна.");
+        });
+
+        channelsTab!.AsListBoxItem().Select();
         var editor = WaitForDescendant(cf => cf.ByAutomationId("MultistreamEditorPlatform"));
-        Assert.That(editor, Is.Not.Null, "Раздел «Каналы и профили» должен открываться из левого меню.");
+        Assert.That(editor, Is.Not.Null, "Выбор вкладки «3. Каналы» должен открывать редактор каналов.");
 
         var automation = WaitForDescendant(cf => cf.ByAutomationId("MultistreamOpenAutomation"));
         Assert.That(automation, Is.Not.Null, "Пункт «Профили и автоматика» должен быть доступен в боковом списке.");

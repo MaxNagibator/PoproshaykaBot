@@ -155,6 +155,7 @@ internal sealed class ChatDisplayAccountPickerTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(firstResult.Severity, Is.EqualTo(StatusSeverity.Success));
+            Assert.That(embedded.LastRequest?.BrowserProfileName, Is.Null);
             Assert.That(afterEmbedded, Has.Count.EqualTo(1));
             Assert.That(afterEmbedded[0].Authorizations[0].ChatBrowserProfile?.ProfileName, Is.EqualTo(embeddedProfile));
         }
@@ -179,6 +180,7 @@ internal sealed class ChatDisplayAccountPickerTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(cancelResult.ChangedAuthorizations, Is.Empty);
+            Assert.That(embedded.LastRequest?.BrowserProfileName, Is.EqualTo(embeddedProfile));
             Assert.That(systemResult.Severity, Is.EqualTo(StatusSeverity.Success));
             Assert.That(reloaded.Load(PlatformAuthRole.Bot).AccessToken, Is.EqualTo("yt-acc-2"));
             Assert.That(reloaded.Load(PlatformAuthRole.Bot).BrowserProfileName, Is.EqualTo(embeddedProfile));
@@ -566,8 +568,13 @@ internal sealed class ChatDisplayAccountPickerTests
     {
         public EmbeddedYouTubeAuthResult NextResult { get; set; } = EmbeddedYouTubeAuthResult.Canceled("Отменено");
 
-        public Task<EmbeddedYouTubeAuthResult> AuthorizeAsync(EmbeddedYouTubeAuthRequest request, CancellationToken cancellationToken = default) =>
-            Task.FromResult(NextResult);
+        public EmbeddedYouTubeAuthRequest? LastRequest { get; private set; }
+
+        public Task<EmbeddedYouTubeAuthResult> AuthorizeAsync(EmbeddedYouTubeAuthRequest request, CancellationToken cancellationToken = default)
+        {
+            LastRequest = request;
+            return Task.FromResult(NextResult);
+        }
     }
 
     private sealed class StubTwitchOAuthService : ITwitchOAuthService

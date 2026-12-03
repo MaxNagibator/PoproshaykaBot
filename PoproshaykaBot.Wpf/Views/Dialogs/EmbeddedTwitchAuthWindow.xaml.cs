@@ -38,7 +38,7 @@ public partial class EmbeddedTwitchAuthWindow : Window
         Closing += OnClosing;
         Closed += OnClosed;
         Dispatcher.ShutdownStarted += OnShutdownStarted;
-        _themeBackground = WebViewThemeBackground.Attach(WebView);
+        _themeBackground = WebViewThemeBackground.Attach(WebView, syncPreferredColorScheme: true);
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -117,6 +117,29 @@ public partial class EmbeddedTwitchAuthWindow : Window
 
         _initialized = true;
 
+        if (_viewModel is EmbeddedYouTubeAuthDialogViewModel { BrowserProfiles.Count: > 0 } youtube)
+        {
+            WebView.SetCurrentValue(VisibilityProperty, Visibility.Collapsed);
+            YouTubeProfilePicker.Content = youtube;
+            YouTubeProfilePicker.Visibility = Visibility.Visible;
+            try
+            {
+                await youtube.WaitForBrowserProfileAsync(_lifetime.Token);
+            }
+            catch (OperationCanceledException) when (_tornDown)
+            {
+                return;
+            }
+
+            if (_tornDown)
+            {
+                return;
+            }
+
+            YouTubeProfilePicker.Visibility = Visibility.Collapsed;
+            WebView.SetCurrentValue(VisibilityProperty, Visibility.Visible);
+        }
+
         if (!await TryInitializeWebViewAsync())
         {
             return;
@@ -148,12 +171,7 @@ public partial class EmbeddedTwitchAuthWindow : Window
                 return false;
             }
 
-            WebView.CoreWebView2.Profile.PreferredColorScheme = ThemeManager.Current?.IsDark switch
-            {
-                true => CoreWebView2PreferredColorScheme.Dark,
-                false => CoreWebView2PreferredColorScheme.Light,
-                null => CoreWebView2PreferredColorScheme.Auto,
-            };
+            _themeBackground.ApplyPreferredColorScheme();
             WebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
 
             return true;

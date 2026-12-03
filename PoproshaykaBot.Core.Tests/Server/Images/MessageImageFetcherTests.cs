@@ -42,6 +42,19 @@ public sealed class MessageImageFetcherTests
         AssertRefusedQuietly();
     }
 
+    [TestCase("https://fonts.gstatic.com/s/e/notoemoji/latest/1f923/128.png", true)]
+    [TestCase("https://fonts.gstatic.com/s/roboto/font.woff2", false)]
+    public async Task FetchPlatformAssetAsync_AllowsOnlyNotoEmojiPathsOnFontsHost(string url, bool accepted)
+    {
+        _upstream.Respond(Png);
+        var fetcher = new MessageImageFetcher(_httpClientFactory, _logger);
+
+        var result = await fetcher.FetchPlatformAssetAsync(new Uri(url), CancellationToken.None);
+
+        Assert.That(result is not null, Is.EqualTo(accepted));
+        Assert.That(_upstream.Requests, Has.Count.EqualTo(accepted ? 1 : 0));
+    }
+
     [Test]
     public async Task FetchAsync_DisallowedHost_ReturnsNullWithoutNetwork()
     {

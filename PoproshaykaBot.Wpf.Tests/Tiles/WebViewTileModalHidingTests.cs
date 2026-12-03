@@ -441,7 +441,7 @@ public sealed class WebViewTileModalHidingTests
         var viewModel = (ChatDisplayTileViewModel)CreateViewModel(Tile.Chat, registry);
         var view = CreateView(Tile.Chat, viewModel);
         var youtubeBrowser = (WebView2)view.FindName("PlatformWebView");
-        var resetZoomAction = viewModel.HeaderActions.Single(action => ReferenceEquals(action.Command, viewModel.ResetZoomCommand));
+        var resetZoomAction = viewModel.OverflowActions.Single(action => ReferenceEquals(action.Command, viewModel.ResetZoomCommand));
 
         SelectMode(viewModel, StreamingPlatform.YouTube);
         Layout(view);
@@ -698,6 +698,127 @@ public sealed class WebViewTileModalHidingTests
             string.IsNullOrWhiteSpace(targetChannelLogin)
                 ? null
                 : $"https://www.twitch.tv/popout/{Uri.EscapeDataString(targetChannelLogin.Trim())}/chat?popout=";
+    }
+
+    [Test]
+    public void Скрытый_в_режиме_правки_чат_подсказывает_нажать_Готово_вверху_и_управляет_масштабом()
+    {
+        var viewModel = (ChatDisplayTileViewModel)CreateViewModel(Tile.Chat);
+        var view = CreateView(Tile.Chat, viewModel);
+        var hiddenChat = (EmptyState)view.FindName("HiddenChat");
+        var zoomPanel = (Border)view.FindName("ZoomPanel");
+        var zoomAction = viewModel.HeaderActions.FirstOrDefault(action => ReferenceEquals(action.Command, viewModel.ToggleZoomPanelCommand));
+
+        viewModel.IsLayoutEditing = true;
+        Layout(view);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(hiddenChat.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(hiddenChat.Description, Does.Contain("Нажмите «Готово» вверху"));
+            Assert.That(zoomAction, Is.Null, "В HeaderActions не должно быть дубля кнопки масштаба.");
+            Assert.That(viewModel.IsZoomControlVisible, Is.True);
+            Assert.That(viewModel.IsZoomControlEnabled, Is.True);
+            Assert.That(viewModel.ToggleZoomPanelCommand.CanExecute(null), Is.True);
+            Assert.That(viewModel.ZoomPercentText, Is.EqualTo("75 %"));
+            Assert.That(zoomPanel.Visibility, Is.EqualTo(Visibility.Collapsed));
+        }
+
+        viewModel.ToggleZoomPanelCommand.Execute(null);
+        viewModel.ZoomInCommand.Execute(null);
+        Layout(view);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsZoomPanelOpen, Is.True);
+            Assert.That(zoomPanel.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(viewModel.ZoomFactor, Is.EqualTo(0.85).Within(0.001));
+            Assert.That(viewModel.ZoomPercentText, Is.EqualTo("85 %"));
+        }
+
+        viewModel.ZoomOutCommand.Execute(null);
+        Assert.That(viewModel.ZoomFactor, Is.EqualTo(0.75).Within(0.001));
+
+        viewModel.PrimaryChat.ShowRuntimeMissingFallback();
+        viewModel.UpdateWebViewActions();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsZoomControlEnabled, Is.False);
+            Assert.That(viewModel.ToggleZoomPanelCommand.CanExecute(null), Is.False);
+        }
+    }
+
+    [Test]
+    public void Шапка_чата_переносит_редкие_действия_в_OverflowActions_снимает_MaxWidth_и_убирает_Opacity55()
+    {
+        var registry = new ChatPlatformRegistry([
+            new FakeChatPlatform(StreamingPlatform.Twitch, "Twitch", new FakeStreamStatus(), requiresOnlineStream: false),
+            new FakeChatPlatform(StreamingPlatform.YouTube, "YouTube", new FakeStreamStatus()),
+        ]);
+        var twitch = new AccountsStore(filePath: Path.Combine(_directory.FullName, "overflow-accounts.json"));
+        twitch.UpsertContext(PlatformAuthRole.Bot, "sample", "ОченьДлинныйНикКаналаКоторыйНеДолженРезатьсяДо220", new TwitchAccountSettings
+        {
+            Login = "very_long_channel_login_that_exceeds_220_dip",
+            UserId = "tw-long",
+            AccessToken = "fixture",
+        });
+
+        var tile = (ChatDisplayTileViewModel)CreateViewModel(Tile.Chat, registry, accountDirectories: [twitch]);
+        var view = CreateView(Tile.Chat, tile);
+        Layout(view);
+
+        var accountPickers = FindChildren<ComboBox>(view)
+            .Where(cb => Equals(System.Windows.Automation.AutomationProperties.GetName(cb), "Аккаунт чата"))
+            .ToArray();
+        var dashboard = new DashboardView();
+        var chromeTemplate = (DataTemplate)dashboard.Resources["DashboardTileChrome"];
+        var chromeRoot = (FrameworkElement)chromeTemplate.LoadContent();
+        var named = FindChildren<FrameworkElement>(chromeRoot).Where(static e => !string.IsNullOrEmpty(e.Name)).ToDictionary(static e => e.Name);
+        var tileToolbar = named["TileToolbar"];
+        var tileCollapse = named["TileCollapse"];
+        var tileStripExpand = named["TileStripExpand"];
+        var overflowTemplate = (DataTemplate)dashboard.Resources["ChatTileOverflowMenuTemplate"];
+        var overflowButton = (Button)overflowTemplate.LoadContent();
+
+        var profilesStore = new BroadcastProfilesStore(filePath: Path.Combine(_directory.FullName, "profiles.json"));
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var profilesManager = new PoproshaykaBot.Core.Broadcast.Profiles.BroadcastProfilesManager(
+            profilesStore,
+            null,
+            bus,
+            TimeProvider.System,
+            NullLogger<PoproshaykaBot.Core.Broadcast.Profiles.BroadcastProfilesManager>.Instance);
+        var profilesTile = new BroadcastProfilesTileViewModel(
+            profilesManager,
+            profilesStore,
+            new FakeStreamStatus(),
+            null!,
+            null!,
+            null!,
+            new FakeDialogService(),
+            null!,
+            bus,
+            registry);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(tile.HeaderActions.Select(static a => a.Command), Is.EquivalentTo(new[] { tile.ReloadCommand }));
+            Assert.That(tile.OverflowActions.Select(static a => a.Command), Is.EquivalentTo(new System.Windows.Input.ICommand[]
+            {
+                tile.ResetZoomCommand,
+                tile.OpenInBrowserCommand,
+                tile.ResetSessionCommand,
+                tile.EditBlockersCommand,
+            }));
+            Assert.That(accountPickers, Is.Not.Empty);
+            Assert.That(accountPickers.Select(static cb => double.IsPositiveInfinity(cb.MaxWidth)), Is.All.True);
+            Assert.That(tileToolbar.Opacity, Is.EqualTo(1.0).Within(0.001));
+            Assert.That(tileCollapse.Opacity, Is.EqualTo(1.0).Within(0.001));
+            Assert.That(tileStripExpand.Opacity, Is.EqualTo(1.0).Within(0.001));
+            Assert.That(overflowButton.ContextMenu, Is.Not.Null);
+            Assert.That(profilesTile.CompactTitle, Is.EqualTo("Профили"));
+            Assert.That(tile.CompactTitle, Is.EqualTo(tile.Title));
+        }
     }
 
     private sealed class StubWebChatLogin(PoproshaykaBot.Wpf.Infrastructure.PlatformWebChatLoginResult result)

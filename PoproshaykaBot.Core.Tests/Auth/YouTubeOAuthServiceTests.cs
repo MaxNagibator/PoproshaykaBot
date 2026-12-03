@@ -368,7 +368,7 @@ public sealed class YouTubeOAuthServiceTests
     }
 
     [Test]
-    public async Task GetAccessTokenAsync_WhenGoogleReturnsInvalidGrant_ClearsAccountTokensAndRespectsCooldown()
+    public async Task GetAccessTokenAsync_WhenGoogleReturnsInvalidGrant_KeepsAccountAndClearsSharedTokens()
     {
         _accountsStore.Mutate(PlatformAuthRole.Bot, account =>
         {
@@ -377,6 +377,14 @@ public sealed class YouTubeOAuthServiceTests
             account.ChannelId = "UCbot";
             account.ChannelTitle = "BotChan";
             account.AccessTokenExpiresAt = _clock.UtcNow.AddMinutes(-10);
+            account.BrowserProfileName = "browser-profile";
+        });
+        _accountsStore.Mutate(PlatformAuthRole.Broadcaster, account =>
+        {
+            account.AccessToken = "sibling-access";
+            account.RefreshToken = "revoked-refresh";
+            account.ChannelId = "UCbot";
+            account.ChannelTitle = "BotChan";
         });
 
         _handler.Responder = (_, _) => MakeJson(HttpStatusCode.BadRequest, """
@@ -389,6 +397,7 @@ public sealed class YouTubeOAuthServiceTests
         var first = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
         var second = await _service.GetAccessTokenAsync(PlatformAuthRole.Bot);
         var account = _accountsStore.LoadBot();
+        var retained = _accountsStore.ListAccounts().Single();
 
         using (Assert.EnterMultipleScope())
         {
@@ -396,9 +405,38 @@ public sealed class YouTubeOAuthServiceTests
             Assert.That(second, Is.Null);
             Assert.That(account.AccessToken, Is.Empty);
             Assert.That(account.RefreshToken, Is.Empty);
-            Assert.That(account.ChannelId, Is.Empty);
+            Assert.That(account.ChannelId, Is.EqualTo("UCbot"));
+            Assert.That(account.BrowserProfileName, Is.EqualTo("browser-profile"));
+            Assert.That(retained.DisplayName, Is.EqualTo("BotChan"));
+            Assert.That(retained.Authorizations, Has.Count.EqualTo(2));
+            Assert.That(retained.Authorizations.All(static grant => !grant.HasToken), Is.True);
             Assert.That(_handler.Requests, Has.Count.EqualTo(1));
         }
+    }
+
+    [Test]
+    public async Task GetAccessTokenAsync_WhenInvalidGrantArrivesAfterNewLogin_KeepsNewAuthorization()
+    {
+        _accountsStore.Mutate(PlatformAuthRole.Bot, account =>
+        {
+            account.ChannelId = "UCbot";
+            account.RefreshToken = "revoked-refresh";
+        });
+        _handler.Responder = (_, _) =>
+        {
+            _accountsStore.Mutate(PlatformAuthRole.Bot, account =>
+            {
+                account.AccessToken = "new-access";
+                account.RefreshToken = "new-refresh";
+                account.AccessTokenExpiresAt = _clock.UtcNow.AddHours(1);
+            });
+            return MakeJson(HttpStatusCode.BadRequest, """{"error":"invalid_grant"}""");
+        };
+
+        Assert.That(await _service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.Null);
+        Assert.That(await _service.GetAccessTokenAsync(PlatformAuthRole.Bot), Is.EqualTo("new-access"));
+        Assert.That(_accountsStore.LoadBot().RefreshToken, Is.EqualTo("new-refresh"));
+        Assert.That(_handler.Requests, Has.Count.EqualTo(1));
     }
 
     [Test]
@@ -827,6 +865,50 @@ public sealed class YouTubeOAuthServiceTests
             Assert.That(PoproshaykaBot.Core.YouTube.YouTubeChannelInput.MatchesChannel("https://youtube.com/@Streamer/live", "UC1234567890123456789012", "streamer"), Is.True);
             Assert.That(PoproshaykaBot.Core.YouTube.YouTubeChannelInput.MatchesChannel("@other", "UC1234567890123456789012", "@streamer"), Is.False);
             Assert.That(PoproshaykaBot.Core.YouTube.YouTubeChannelInput.MatchesChannel(string.Empty, "UC1234567890123456789012", "@streamer"), Is.False);
+        }
+    }
+
+    [Test]
+    public async Task TokenClient_ParsesOptionalRefreshTokenExpiresIn_AndAddsTestingHintOnInvalidGrant()
+    {
+        var tokenClient = new YouTubeOAuthTokenClient(_httpFactory, _options, NullLogger<YouTubeOAuthTokenClient>.Instance);
+
+        _handler.Responder = (_, _) => MakeJson(HttpStatusCode.OK,
+            """{ "access_token": "at-test", "refresh_token": "rt-test", "expires_in": 3600, "refresh_token_expires_in": 604799, "scope": "https://www.googleapis.com/auth/youtube.force-ssl" }""");
+        var testing = await tokenClient.ExchangeCodeAsync("cid", "csec", "code", "verifier", "http://127.0.0.1:1/cb");
+
+        _handler.Responder = (_, _) => MakeJson(HttpStatusCode.OK,
+            """{ "access_token": "at-prod", "refresh_token": "rt-prod", "expires_in": 3600, "scope": "https://www.googleapis.com/auth/youtube.force-ssl" }""");
+        var production = await tokenClient.ExchangeCodeAsync("cid", "csec", "code", "verifier", "http://127.0.0.1:1/cb");
+
+        _handler.Responder = (_, _) => MakeJson(HttpStatusCode.BadRequest,
+            """{ "error": "invalid_grant", "error_description": "Token has been expired or revoked." }""");
+        var invalidGrant = Assert.ThrowsAsync<YouTubeOAuthException>(
+            () => tokenClient.RefreshAsync("cid", "csec", "rt-test"));
+
+        var now = new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+        var account = new YouTubeAccountSettings();
+        new YouTubeOAuthFlowResult(testing.AccessToken, testing.RefreshToken!, testing.Scopes, "UC1", "Chan", testing.ExpiresInSeconds)
+        {
+            RefreshTokenExpiresInSeconds = testing.RefreshTokenExpiresInSeconds,
+        }.ApplyTo(account, now);
+        _accountsStore.UpsertContext(PlatformAuthRole.Bot, AuthContextIds.Default, "Chan", account);
+        var persistedTesting = _accountsStore.LoadBot().RefreshTokenExpiresAtUtc;
+
+        new YouTubeOAuthFlowResult(production.AccessToken, production.RefreshToken!, production.Scopes, "UC1", "Chan", production.ExpiresInSeconds)
+        {
+            RefreshTokenExpiresInSeconds = production.RefreshTokenExpiresInSeconds,
+        }.ApplyTo(account, now);
+        _accountsStore.UpsertContext(PlatformAuthRole.Bot, AuthContextIds.Default, "Chan", account);
+        var persistedProduction = _accountsStore.LoadBot().RefreshTokenExpiresAtUtc;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(testing.RefreshTokenExpiresInSeconds, Is.EqualTo(604799));
+            Assert.That(production.RefreshTokenExpiresInSeconds, Is.Null);
+            Assert.That(invalidGrant!.Message, Does.Contain("Testing").And.Contain("In production"));
+            Assert.That(persistedTesting, Is.EqualTo(now.AddSeconds(604799)));
+            Assert.That(persistedProduction, Is.Null);
         }
     }
 

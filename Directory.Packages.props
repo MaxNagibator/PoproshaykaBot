@@ -8,12 +8,12 @@
     <PackageVersion Include="Google.Protobuf" Version="3.36.2" />
     <PackageVersion Include="Grpc.Net.Client" Version="2.85.0" />
     <PackageVersion Include="Grpc.Tools" Version="2.85.0" />
-    <PackageVersion Include="KeepShell" Version="0.1.343" />
-    <PackageVersion Include="KeepShell.Automation" Version="0.1.343" />
-    <PackageVersion Include="KeepShell.Mcp" Version="0.1.343" />
-    <PackageVersion Include="KeepShell.Testing" Version="0.1.343" />
-    <PackageVersion Include="KeepShell.Updates" Version="0.1.343" />
-    <PackageVersion Include="KeepShell.Updates.Wpf" Version="0.1.343" />
+    <PackageVersion Include="KeepShell" Version="0.1.351" />
+    <PackageVersion Include="KeepShell.Automation" Version="0.1.351" />
+    <PackageVersion Include="KeepShell.Mcp" Version="0.1.351" />
+    <PackageVersion Include="KeepShell.Testing" Version="0.1.351" />
+    <PackageVersion Include="KeepShell.Updates" Version="0.1.351" />
+    <PackageVersion Include="KeepShell.Updates.Wpf" Version="0.1.351" />
     <PackageVersion Include="MahApps.Metro.IconPacks.Lucide" Version="6.2.1" />
     <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.3650.58" />
     <PackageVersion Include="Serilog" Version="4.4.0" />

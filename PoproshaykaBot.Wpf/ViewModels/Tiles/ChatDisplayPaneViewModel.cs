@@ -17,22 +17,41 @@ public enum ChatFallbackTone
     Waiting = 2,
     Ended = 3,
     Error = 4,
+    Disconnected = 5,
 }
+
+public sealed record ChatSwitchChannelOption(string ChannelId, string DisplayName, string Label, bool IsOnline);
 
 public sealed partial class ChatDisplayPaneViewModel(
     IShellLauncher shellLauncher, IChatPlatformRegistry? platformRegistry, ISettingsStore? uiSettings = null) : ObservableObject
 {
     private Func<string, string, Task>? _signInBrowserAsync;
     private Action<string, string>? _resetBrowserSession;
+    private Func<ChatSwitchChannelOption, Task>? _switchChannelAsync;
     private ICommand? _setupCommand;
     private string? _setupActionText;
     private bool _supportsWebChatLogin;
+    private bool _supportsDefaultBrowserSignIn;
     private bool _updatingAccounts;
     private StreamingPlatform? _accountsPlatform;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAccountChoices), nameof(HasBrowserSessionControls))]
     private IReadOnlyList<ChatDisplayAccountOption> _accountChoices = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSwitchChannelChoices), nameof(HasMultipleSwitchChannelChoices), nameof(FallbackActionCommand), nameof(FallbackActionText))]
+    private IReadOnlyList<ChatSwitchChannelOption> _switchChannelChoices = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FallbackActionText))]
+    [NotifyCanExecuteChangedFor(nameof(SwitchChannelCommand))]
+    private ChatSwitchChannelOption? _selectedSwitchChannel;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FallbackActionText))]
+    [NotifyCanExecuteChangedFor(nameof(SwitchChannelCommand))]
+    private bool _isSwitchingChannel;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSignInBrowser), nameof(CanResetBrowserSession), nameof(HasBrowserSessionControls))]
@@ -49,7 +68,8 @@ public sealed partial class ChatDisplayPaneViewModel(
     private bool _hasFallback;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FallbackActionCommand), nameof(FallbackActionText))]
+    [NotifyPropertyChangedFor(nameof(FallbackActionCommand), nameof(FallbackActionText), nameof(HasSwitchChannelChoices), nameof(HasMultipleSwitchChannelChoices))]
+    [NotifyCanExecuteChangedFor(nameof(SwitchChannelCommand))]
     private bool _runtimeMissing;
 
     [ObservableProperty]
@@ -63,7 +83,7 @@ public sealed partial class ChatDisplayPaneViewModel(
     private string _fallbackDescription = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsEndedFallback), nameof(IsWaitingFallback), nameof(IsErrorFallback))]
+    [NotifyPropertyChangedFor(nameof(IsEndedFallback), nameof(IsWaitingFallback), nameof(IsErrorFallback), nameof(IsDisconnectedFallback), nameof(FallbackActionCommand), nameof(FallbackActionText))]
     private ChatFallbackTone _fallbackTone = ChatFallbackTone.Neutral;
 
     [ObservableProperty]
@@ -84,6 +104,9 @@ public sealed partial class ChatDisplayPaneViewModel(
     public bool IsEndedFallback => FallbackTone == ChatFallbackTone.Ended;
     public bool IsWaitingFallback => FallbackTone == ChatFallbackTone.Waiting;
     public bool IsErrorFallback => FallbackTone == ChatFallbackTone.Error;
+    public bool IsDisconnectedFallback => FallbackTone == ChatFallbackTone.Disconnected;
+    public bool HasSwitchChannelChoices => SwitchChannelChoices.Count > 0 && !RuntimeMissing;
+    public bool HasMultipleSwitchChannelChoices => SwitchChannelChoices.Count > 1 && !RuntimeMissing;
     public bool HasBrowserSessionControls => HasAccountChoices || CanSignInBrowser || CanResetBrowserSession;
     public Uri? ChannelUri { get; private set; }
     public bool SupportsClutterBlocking { get; private set; }
@@ -91,9 +114,8 @@ public sealed partial class ChatDisplayPaneViewModel(
 
     public bool HasAccountChoices => AccountChoices.Count > 1;
 
-    public bool CanSignInBrowser => _supportsWebChatLogin
-        && !string.IsNullOrWhiteSpace(SelectedAccount?.Id)
-        && SelectedAccount.BrowserProfile is null
+    public bool CanSignInBrowser => SelectedAccount is { BrowserProfile: null } account
+        && (account.Id.Length == 0 ? _supportsDefaultBrowserSignIn : _supportsWebChatLogin)
         && _signInBrowserAsync is not null;
 
     public bool CanResetBrowserSession => _supportsWebChatLogin
@@ -105,10 +127,12 @@ public sealed partial class ChatDisplayPaneViewModel(
 
     internal void SetBrowserSessionHandlers(
         bool supportsWebChatLogin,
+        bool supportsDefaultBrowserSignIn,
         Func<string, string, Task>? signInBrowserAsync,
         Action<string, string>? resetBrowserSession)
     {
         _supportsWebChatLogin = supportsWebChatLogin;
+        _supportsDefaultBrowserSignIn = supportsDefaultBrowserSignIn;
         _signInBrowserAsync = signInBrowserAsync;
         _resetBrowserSession = resetBrowserSession;
         OnPropertyChanged(nameof(CanSignInBrowser));
@@ -145,7 +169,7 @@ public sealed partial class ChatDisplayPaneViewModel(
         var options = new List<ChatDisplayAccountOption> { new(string.Empty, defaultLabel, null) };
         foreach (var account in directory?.ListAccounts() ?? [])
         {
-            var authorizations = account.Authorizations.Where(static grant => grant.HasToken).ToArray();
+            var authorizations = account.Authorizations.Where(static grant => grant.HasToken || grant.ChatBrowserProfile is not null).ToArray();
             if (authorizations.Length == 0)
             {
                 continue;
@@ -206,10 +230,88 @@ public sealed partial class ChatDisplayPaneViewModel(
     }
 
     public ICommand? FallbackActionCommand => RuntimeMissing ? OpenRuntimeDownloadCommand
-        : _setupCommand ?? (ExternalUri is not null ? OpenInBrowserCommand : null);
+        : _setupCommand ?? (HasSwitchChannelChoices && !IsDisconnectedFallback && _switchChannelAsync is not null
+            ? SwitchChannelCommand
+            : ExternalUri is not null ? OpenInBrowserCommand : null);
 
     public string? FallbackActionText => RuntimeMissing ? "Скачать WebView2 Runtime"
-        : _setupActionText ?? (ExternalUri is not null ? "Открыть в браузере" : null);
+        : _setupActionText ?? (HasSwitchChannelChoices && !IsDisconnectedFallback && _switchChannelAsync is not null
+            ? ResolveSwitchActionText()
+            : ExternalUri is not null ? "Открыть в браузере" : null);
+
+    internal void SetSwitchChannelChoices(
+        IReadOnlyList<ChatSwitchChannelOption> choices,
+        Func<ChatSwitchChannelOption, Task>? switchChannelAsync)
+    {
+        _switchChannelAsync = switchChannelAsync;
+
+        var sameSet = HasSameSwitchChannelIdentity(SwitchChannelChoices, choices);
+        if (!sameSet)
+        {
+            var previousId = SelectedSwitchChannel?.ChannelId;
+            SwitchChannelChoices = choices;
+            SelectedSwitchChannel = choices.FirstOrDefault(c => string.Equals(c.ChannelId, previousId, StringComparison.Ordinal))
+                ?? choices.FirstOrDefault(static c => c.IsOnline)
+                ?? (choices.Count > 0 ? choices[0] : null);
+        }
+
+        SwitchChannelCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(FallbackActionCommand));
+        OnPropertyChanged(nameof(FallbackActionText));
+    }
+
+    private static bool HasSameSwitchChannelIdentity(
+        IReadOnlyList<ChatSwitchChannelOption> current,
+        IReadOnlyList<ChatSwitchChannelOption> next)
+    {
+        if (current.Count != next.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < current.Count; i++)
+        {
+            if (!string.Equals(current[i].ChannelId, next[i].ChannelId, StringComparison.Ordinal)
+                || !string.Equals(current[i].DisplayName, next[i].DisplayName, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private string ResolveSwitchActionText()
+    {
+        if (IsSwitchingChannel)
+        {
+            return "Переключение…";
+        }
+
+        if (SwitchChannelChoices.Count == 1)
+        {
+            return $"Переключить на «{SwitchChannelChoices[0].DisplayName}»";
+        }
+
+        return "Переключить канал";
+    }
+
+    private bool CanSwitchChannel() =>
+        !IsSwitchingChannel
+        && !RuntimeMissing
+        && SelectedSwitchChannel is not null
+        && _switchChannelAsync is not null;
+
+    [RelayCommand(CanExecute = nameof(CanSwitchChannel))]
+    private async Task SwitchChannelAsync()
+    {
+        if (!CanSwitchChannel() || SelectedSwitchChannel is not { } target || _switchChannelAsync is null)
+        {
+            return;
+        }
+
+        await _switchChannelAsync(target);
+    }
 
     internal bool SetTarget(
         StreamingPlatform platform,
