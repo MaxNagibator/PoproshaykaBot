@@ -35,6 +35,7 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
     private readonly string _cacheDirectory;
     private readonly ILogger<ChatHistoryCacheStore>? _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly Action? _onMessageEvicted;
     private readonly SemaphoreSlim _ioGate = new(1, 1);
     private readonly SemaphoreSlim _dirtySignal = new(0, int.MaxValue);
     private readonly Lock _stateLock = new();
@@ -48,12 +49,22 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
         ILogger<ChatHistoryCacheStore>? logger = null,
         string? cacheDirectory = null,
         TimeProvider? timeProvider = null)
+        : this(logger, cacheDirectory, timeProvider, null)
+    {
+    }
+
+    internal ChatHistoryCacheStore(
+        ILogger<ChatHistoryCacheStore>? logger,
+        string? cacheDirectory,
+        TimeProvider? timeProvider,
+        Action? onMessageEvicted)
     {
         _logger = logger;
         _cacheDirectory = string.IsNullOrWhiteSpace(cacheDirectory)
             ? AppPaths.Combine(CacheFolderName)
             : cacheDirectory;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _onMessageEvicted = onMessageEvicted;
     }
 
     public string CacheDirectory => _cacheDirectory;
@@ -228,14 +239,11 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
                 {
                     _fileStates[fileName] = FileReadState.Loaded;
                     _committedVersions[target.Scope] = writeVersion;
-                    if (afterVersion == writeVersion)
-                    {
-                        _dirtyScopes.Remove(target.Scope);
-                    }
-                    else
-                    {
-                        _dirtyScopes.Add(target.Scope);
-                    }
+                }
+
+                if (afterVersion != writeVersion)
+                {
+                    MarkDirty(target.Scope);
                 }
             }
 
@@ -427,7 +435,6 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
         try
         {
             FlushUnderIoGate(manager, drained, remainingScopes, cancellationToken);
-            remainingScopes.Clear();
         }
         catch
         {
@@ -546,8 +553,7 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
         var directorySizes = CaptureDirectorySizes();
         var pendingByFile = snapshots.Values.ToDictionary(static v => v.FileName, static v => (long)v.Bytes.Length, StringComparer.OrdinalIgnoreCase);
 
-        EvictToBudgetUnderIoGate(manager, directorySizes, pendingByFile, snapshots, cancellationToken);
-        WriteSnapshotsUnderIoGate(manager, snapshots, remainingScopes);
+        EvictAndWriteSnapshotsUnderIoGate(manager, directorySizes, pendingByFile, snapshots, remainingScopes, cancellationToken);
     }
 
     private void EnforceSizeBudgetUnderIoGate(ChatHistoryManager manager, CancellationToken cancellationToken)
@@ -561,11 +567,27 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
         }
 
         var snapshots = new Dictionary<ChatHistoryScope, (string FileName, ChatHistoryPersistenceSnapshot Snapshot, byte[] Bytes)>();
-        EvictToBudgetUnderIoGate(manager, directorySizes, pendingByFile, snapshots, cancellationToken);
+        EvictAndWriteSnapshotsUnderIoGate(manager, directorySizes, pendingByFile, snapshots, null, cancellationToken);
+    }
 
-        if (snapshots.Count > 0)
+    private void EvictAndWriteSnapshotsUnderIoGate(
+        ChatHistoryManager manager,
+        Dictionary<string, long> directorySizes,
+        Dictionary<string, long> pendingByFile,
+        Dictionary<ChatHistoryScope, (string FileName, ChatHistoryPersistenceSnapshot Snapshot, byte[] Bytes)> snapshots,
+        HashSet<ChatHistoryScope>? remainingScopes,
+        CancellationToken cancellationToken)
+    {
+        var scopesToRetry = remainingScopes ?? [];
+        try
         {
-            WriteSnapshotsUnderIoGate(manager, snapshots, null);
+            EvictToBudgetUnderIoGate(manager, directorySizes, pendingByFile, snapshots, scopesToRetry, cancellationToken);
+            WriteSnapshotsUnderIoGate(manager, snapshots, scopesToRetry);
+        }
+        catch when (remainingScopes is null)
+        {
+            RequeueScopes(scopesToRetry);
+            throw;
         }
     }
 
@@ -574,6 +596,7 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
         Dictionary<string, long> directorySizes,
         Dictionary<string, long> pendingByFile,
         Dictionary<ChatHistoryScope, (string FileName, ChatHistoryPersistenceSnapshot Snapshot, byte[] Bytes)> snapshots,
+        HashSet<ChatHistoryScope> remainingScopes,
         CancellationToken cancellationToken)
     {
         var excludedFiles = GetAbandonedFileNames();
@@ -601,7 +624,9 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
                     break;
                 }
 
+                remainingScopes.Add(evictedScope);
                 batchTouched.Add(evictedScope);
+                _onMessageEvicted?.Invoke();
                 remainingEstimatedExcess -= Math.Max(256L, estimatedBytes);
             }
 
@@ -628,13 +653,13 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
     private void WriteSnapshotsUnderIoGate(
         ChatHistoryManager manager,
         Dictionary<ChatHistoryScope, (string FileName, ChatHistoryPersistenceSnapshot Snapshot, byte[] Bytes)> snapshots,
-        HashSet<ChatHistoryScope>? remainingScopes)
+        HashSet<ChatHistoryScope> remainingScopes)
     {
         foreach (var (scope, entry) in snapshots)
         {
             if (!manager.IsClearGenerationCurrent(scope, entry.Snapshot.ClearGeneration))
             {
-                remainingScopes?.Remove(scope);
+                remainingScopes.Remove(scope);
                 continue;
             }
 
@@ -649,7 +674,7 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
                         _committedVersions[scope] = entry.Snapshot.MutationVersion;
                     }
 
-                    remainingScopes?.Remove(scope);
+                    remainingScopes.Remove(scope);
                 }
                 else
                 {
@@ -667,7 +692,7 @@ public sealed class ChatHistoryCacheStore : IChatHistoryPersistenceSink, IDispos
                     _committedVersions[scope] = entry.Snapshot.MutationVersion;
                 }
 
-                remainingScopes?.Remove(scope);
+                remainingScopes.Remove(scope);
             }
             else
             {
