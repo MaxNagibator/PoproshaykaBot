@@ -13,10 +13,15 @@ internal sealed class ChannelCatalogObsOutputs(
     ObsIntegrationStore? obsIntegrationStore,
     ILogger<ChannelCatalogSettingsSectionViewModel>? logger)
 {
+    private int _refreshGeneration;
+
     public ObservableCollection<string> AvailableObsOutputs { get; } = [ObsOutputNames.PrimaryStreamDisplayName];
+
+    public void InvalidateRefresh() => _refreshGeneration++;
 
     public void Load()
     {
+        InvalidateRefresh();
         RefreshAvailableObsOutputs([]);
         if (obsIntegration is { IsConnected: true })
         {
@@ -33,11 +38,15 @@ internal sealed class ChannelCatalogObsOutputs(
 
         try
         {
+            var refresh = ++_refreshGeneration;
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var outputs = await obsIntegration
                 .ListSecondaryOutputNamesAsync(obsIntegrationStore.Load(), connectIfNeeded: false, cts.Token)
                 .ConfigureAwait(true);
-            RefreshAvailableObsOutputs(outputs);
+            if (refresh == _refreshGeneration)
+            {
+                RefreshAvailableObsOutputs(outputs);
+            }
         }
         catch (OperationCanceledException)
         {

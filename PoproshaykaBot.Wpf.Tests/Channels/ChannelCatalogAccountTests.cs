@@ -25,6 +25,7 @@ using PoproshaykaBot.Core.Streaming.Switching;
 using PoproshaykaBot.Core.Twitch.Auth;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Wpf.Infrastructure;
+using PoproshaykaBot.Wpf.Infrastructure.Platforms;
 using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
 using PoproshaykaBot.Wpf.ViewModels.Settings.Contributors;
@@ -431,6 +432,52 @@ public sealed class ChannelCatalogAccountTests : ChannelCatalogProfileTests
             Assert.That(state.Details, Is.Not.Null);
             Assert.That(state.Details, Does.Not.Contain("для полной проверки."));
         });
+    }
+
+    [TestCase("current")]
+    [TestCase("switch")]
+    [TestCase("switch-back")]
+    [TestCase("reload")]
+    public async Task Own_channel_sign_in_reports_only_to_its_original_view(string transition)
+    {
+        const string message = "Вход прерван.";
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(Root, "channels.json"));
+        var login = new DelayedAccountLogin();
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, accountLogins: [login]);
+        editor.Load();
+
+        var authorization = editor.AuthorizeOwnChannelCommand.ExecuteAsync(null);
+        if (transition is "switch" or "switch-back")
+        {
+            editor.SelectedPlatform = StreamingPlatform.YouTube;
+        }
+
+        if (transition == "switch-back")
+        {
+            editor.SelectedPlatform = StreamingPlatform.Twitch;
+        }
+
+        if (transition == "reload")
+        {
+            editor.Load();
+        }
+
+        login.Result.SetResult(new(message, StatusSeverity.Warning, []));
+        await authorization;
+
+        Assert.That(editor.StatusNotice, Is.EqualTo(transition == "current" ? message : null));
+    }
+
+    private sealed class DelayedAccountLogin : IPlatformAccountLogin
+    {
+        public StreamingPlatform Platform => StreamingPlatform.Twitch;
+        public bool CanAuthorize => true;
+        public bool SupportsEmbeddedBrowser => false;
+        public TaskCompletionSource<PlatformAccountLoginResult> Result { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<PlatformAccountLoginResult> AuthorizeAsync(PlatformAccountLoginRequest request,
+            CancellationToken cancellationToken = default) => Result.Task;
     }
 
     private sealed class TestEmbeddedAuth : IEmbeddedTwitchAuthDialog

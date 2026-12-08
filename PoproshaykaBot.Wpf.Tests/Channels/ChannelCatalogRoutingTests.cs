@@ -375,6 +375,39 @@ public sealed class ChannelCatalogRoutingTests : ChannelCatalogProfileTests
         });
     }
 
+    [Test]
+    public async Task Active_removal_after_reload_removes_the_current_card()
+    {
+        const StreamingPlatform platform = StreamingPlatform.VkLive;
+        var catalog = CreateSwitchCatalog(platform, hasReplacement: true);
+        var probe = new TaskCompletionSource<ChannelLiveProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var adapter = new NullResolveAdapter(platform, probe: _ => probe.Task);
+        using var coordinator = CreateCatalogCoordinator(catalog, new(), new RecordingBroadcastLifecycle(), adapter);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter],
+            switchCoordinator: coordinator, uiDispatcher: new ManualUiDispatcher()) { SelectedPlatform = platform };
+        editor.Load();
+        var oldCard = editor.SelectedChannel!;
+
+        var removal = oldCard.RemoveCommand.ExecuteAsync(null);
+        editor.Load();
+        Assert.That(editor.SelectedChannel, Is.Not.SameAs(oldCard));
+        Assert.That(editor.VisibleChannels.Select(channel => channel.ChannelId), Is.EqualTo(new[] { "a", "b" }));
+        var replacement = editor.VisibleChannels.Single(channel => channel.ChannelId == "b");
+        replacement.DisplayName = "Новое имя в черновике";
+        probe.SetResult(new(false, true, null));
+        await removal;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(catalog.FindEntry(new(platform, "a")), Is.Null);
+            Assert.That(editor.VisibleChannels, Is.EqualTo(new[] { replacement }));
+            Assert.That(editor.SelectedChannel, Is.SameAs(replacement));
+            Assert.That(replacement.IsActive, Is.True);
+            Assert.That(replacement.DisplayName, Is.EqualTo("Новое имя в черновике"));
+            Assert.That(editor.HasPendingEdits, Is.True);
+        });
+    }
+
     private ChannelCatalogStore CreateSwitchCatalog(StreamingPlatform platform, bool hasReplacement)
     {
         var catalog = new ChannelCatalogStore(filePath: Path.Combine(Root, "switch-catalog.json"));

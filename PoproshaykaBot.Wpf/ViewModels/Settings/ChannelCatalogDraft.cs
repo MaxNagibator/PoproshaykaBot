@@ -91,16 +91,30 @@ internal sealed class ChannelCatalogDraft
         }
     }
 
-    public void AcceptRoutingAfterRemoval(StreamingPlatform platform, PlatformChannelRoutingSettings routing)
+    public void AcceptRemoval(ChannelKey key, PlatformChannelRoutingSettings? routing)
     {
-        _initialActiveChannels[platform] = routing.ActiveChannelId;
-        _initialPreselectedNext[platform] = _draftPreselectedNext[platform] = routing.PreselectedNextChannelId;
+        var platform = key.Platform;
+        _allChannels.RemoveAll(item => item.Platform == platform && item.ChannelId == key.ChannelId);
+        _removedChannels.Remove(key);
+
+        _initialActiveChannels[platform] = _draftActiveChannels[platform] = routing?.ActiveChannelId;
+        var next = GetPreselectedNextId(platform);
+        if (next == key.ChannelId || next == _initialPreselectedNext.GetValueOrDefault(platform))
+        {
+            _draftPreselectedNext[platform] = routing?.PreselectedNextChannelId;
+        }
+
+        _initialPreselectedNext[platform] = routing?.PreselectedNextChannelId;
+        foreach (var item in _allChannels.Where(item => item.Platform == platform))
+        {
+            item.IsActive = item.ChannelId == routing?.ActiveChannelId;
+        }
     }
 
-    public void Remove(ChannelCatalogItemViewModel item, bool alreadySaved, bool wasActive, ChannelCatalogItemViewModel? replacement)
+    public void Remove(ChannelCatalogItemViewModel item, bool wasActive, ChannelCatalogItemViewModel? replacement)
     {
         _allChannels.Remove(item);
-        if (!item.IsNew && !alreadySaved)
+        if (!item.IsNew)
         {
             _removedChannels.Add(new(item.Platform, item.ChannelId));
         }

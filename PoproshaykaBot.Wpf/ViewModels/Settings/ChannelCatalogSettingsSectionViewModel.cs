@@ -48,6 +48,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private bool _suppressUpdates;
     private bool _disposed;
     private int _draftGeneration;
+    private int _viewGeneration;
     private string? _lastValidationWarning;
 
     [ObservableProperty]
@@ -198,6 +199,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         _disposed = true;
+        _obsOutputs.InvalidateRefresh();
         _autosave.StopTextDebounce();
         _roleVerification.CancelPending();
         _clipboardFeedback.CancelAll();
@@ -328,6 +330,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     public void Load()
     {
         _draftGeneration++;
+        _viewGeneration++;
         _autosave.StopTextDebounce();
         _roleVerification.CancelPending();
         _clipboardFeedback.CancelAll();
@@ -398,6 +401,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     partial void OnSelectedPlatformChanged(StreamingPlatform value)
     {
+        _viewGeneration++;
+        _obsOutputs.InvalidateRefresh();
         FlushPendingEdits();
         StatusNotice = null;
         _lastValidationWarning = null;
@@ -413,26 +418,20 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private async Task AuthorizeDefaultBotAsync()
     {
         var platform = SelectedPlatform;
-        var draft = _draftGeneration;
-        void Report(string message, StatusSeverity severity)
-        {
-            if (draft == _draftGeneration && SelectedPlatform == platform)
-            {
-                SetNotice(message, severity);
-            }
-        }
-
-        await _accounts.AuthorizeAccountAsync(platform, PlatformAuthRole.Bot, Report, useDefaultContext: true);
+        var view = _viewGeneration;
+        await _accounts.AuthorizeAccountAsync(platform, PlatformAuthRole.Bot,
+            (message, severity) => ReportAuthorizationNotice(view, message, severity), useDefaultContext: true);
     }
 
     [RelayCommand(CanExecute = nameof(CanAuthorizeOwnChannel))]
     private async Task AuthorizeOwnChannelAsync()
     {
         var platform = SelectedPlatform;
-        var draft = _draftGeneration;
+        var view = _viewGeneration;
         StatusNotice = null;
-        var account = await _accounts.AuthorizeAccountAsync(platform, PlatformAuthRole.Broadcaster, SetNotice);
-        if (account is null || draft != _draftGeneration)
+        var account = await _accounts.AuthorizeAccountAsync(platform, PlatformAuthRole.Broadcaster,
+            (message, severity) => ReportAuthorizationNotice(view, message, severity));
+        if (account is null || !IsCurrentView(view))
         {
             return;
         }
@@ -442,6 +441,16 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         role.Assign(account.OwnChannel.Channel.ChannelId, account.ContextId);
         _roleVerification.TrackAssignments(item);
         await _roleVerification.VerifyAccessAsync(item, role, CancellationToken.None);
+    }
+
+    private bool IsCurrentView(int view) => !_disposed && view == _viewGeneration;
+
+    private void ReportAuthorizationNotice(int view, string message, StatusSeverity severity)
+    {
+        if (IsCurrentView(view))
+        {
+            SetNotice(message, severity);
+        }
     }
 
     private async Task AuthorizeRoleAsync(ChannelCatalogItemViewModel item, ChannelAccountRoleViewModel role)
@@ -610,26 +619,41 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         var next = wasActive
             ? _draft.Channels.FirstOrDefault(c => c.Platform == item.Platform && !ReferenceEquals(c, item))
             : null;
-        var removedViaCoordinator = wasActive && _switchCoordinator is not null;
+        var key = new ChannelKey(item.Platform, item.ChannelId);
         if (wasActive && _switchCoordinator is { } coordinator)
         {
             var replacement = next?.ToEntry(includePendingRoles: false);
-            var result = await coordinator.RemoveActiveCatalogChannelAsync(new(item.Platform, item.ChannelId), replacement, CancellationToken.None);
+            var result = await coordinator.RemoveActiveCatalogChannelAsync(key, replacement, CancellationToken.None);
+            if (_disposed)
+            {
+                return;
+            }
+
             if (!result.Succeeded)
             {
                 SetNotice(result.ErrorMessage ?? "Не удалось удалить активный канал.", StatusSeverity.Warning);
                 return;
             }
 
-            _draft.AcceptRoutingAfterRemoval(item.Platform, _catalogStore.GetPlatformSettings(item.Platform));
+            var saved = _catalogStore.Load();
+            if (saved.Channels.Any(channel => channel.Key == key && channel.IsConfigured))
+            {
+                return;
+            }
+
+            var routing = saved.Platforms.FirstOrDefault(routing => routing.Platform == key.Platform);
+            _draft.AcceptRemoval(key, routing);
+        }
+        else
+        {
+            _draft.Remove(item, wasActive, next);
         }
 
-        _roleVerification.RemoveChannel(item.Platform, item.ChannelId);
-        _clipboardFeedback.Cancel(new(item.Platform, item.ChannelId));
-        _draft.Remove(item, removedViaCoordinator, wasActive, next);
+        _roleVerification.RemoveChannel(key.Platform, key.ChannelId);
+        _clipboardFeedback.Cancel(key);
 
         RefreshPlatformView();
-        if (removedViaCoordinator)
+        if (wasActive && _switchCoordinator is not null)
         {
             RefreshValidationNotice();
             NotifyCatalogChanged(item.Platform);
