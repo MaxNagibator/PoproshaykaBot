@@ -52,7 +52,6 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     private Func<bool>? _hasUnsavedStep1Changes;
     private CancellationTokenSource? _authorizationCts;
     private CancellationTokenSource? _manualEditDelayCts;
-    private bool _suppressGrantTracking;
     private bool _disposed;
 
     [ObservableProperty]
@@ -499,8 +498,8 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                         grant.IsAccessTokenEdited ? grant.AccessTokenValue : null,
                         grant.IsRefreshTokenEdited ? grant.RefreshTokenValue : null,
                         grant.IsScopesEdited ? grant.ScopesText : null,
-                        grant.InitialAccessToken,
-                        grant.InitialRefreshToken);
+                        grant.AccessTokenEditBase,
+                        grant.RefreshTokenEditBase);
                 }
                 else
                 {
@@ -840,6 +839,11 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         catch (Exception exception)
         {
             _logger?.LogWarning(exception, "Ошибка сброса веб-профиля чата для {Platform} {AccountId}", card.Platform, card.AccountId);
+            written = false;
+        }
+
+        if (!written)
+        {
             SetNotice("Не удалось сбросить веб-сессию: ошибка записи файла аккаунтов.", StatusSeverity.Error);
             return Task.CompletedTask;
         }
@@ -852,10 +856,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         PublishAccountRefreshed(card);
         RefreshIfPlatform(card.Platform);
         RaiseAccountsChanged(card.Platform);
-        SetNotice(written
-            ? $"Веб-сессия для «{card.DisplayName}» сброшена."
-            : "Веб-сессия сброшена в памяти до перезапуска – записать в файл не удалось.",
-            written ? StatusSeverity.Info : StatusSeverity.Warning);
+        SetNotice($"Веб-сессия для «{card.DisplayName}» сброшена.", StatusSeverity.Info);
         return Task.CompletedTask;
     }
 
@@ -1061,10 +1062,10 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         var result = TryWriteManualEdits(login, grant.Role, grant.ContextId, new(
             grant.IsAccessTokenEdited,
             grant.AccessTokenValue,
-            grant.InitialAccessToken,
+            grant.AccessTokenEditBase,
             grant.IsRefreshTokenEdited,
             grant.RefreshTokenValue,
-            grant.InitialRefreshToken,
+            grant.RefreshTokenEditBase,
             grant.IsScopesEdited,
             grant.ScopesText));
 
@@ -1239,15 +1240,8 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
         if (_unsavedDrafts.TryGetValue(new(platform, role, AuthContextIds.Normalize(contextId)), out var draft))
         {
-            _suppressGrantTracking = true;
-            try
-            {
-                vm.ApplyDraft(draft.AccessToken, draft.RefreshToken, draft.ScopesText);
-            }
-            finally
-            {
-                _suppressGrantTracking = false;
-            }
+            vm.ApplyDraft(draft.AccessToken, draft.RefreshToken, draft.ScopesText,
+                draft.InitialAccessToken, draft.InitialRefreshToken);
         }
 
         vm.PropertyChanged += OnGrantPropertyChanged;
@@ -1405,7 +1399,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
     private void OnGrantPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_suppressGrantTracking || _disposed || sender is not PlatformAccountGrantViewModel grant)
+        if (_disposed || sender is not PlatformAccountGrantViewModel grant)
         {
             return;
         }
@@ -2113,6 +2107,8 @@ public sealed partial class PlatformAccountGrantViewModel : ObservableObject
     private readonly string _initialAccessToken;
     private readonly string _initialRefreshToken;
     private readonly string _initialScopesText;
+    private string? _accessTokenDraftBase;
+    private string? _refreshTokenDraftBase;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasManualEdits))]
@@ -2257,6 +2253,10 @@ public sealed partial class PlatformAccountGrantViewModel : ObservableObject
 
     internal string InitialRefreshToken => _initialRefreshToken;
 
+    internal string AccessTokenEditBase => _accessTokenDraftBase ?? _initialAccessToken;
+
+    internal string RefreshTokenEditBase => _refreshTokenDraftBase ?? _initialRefreshToken;
+
     internal bool IsAccessTokenEdited => !string.Equals(AccessTokenValue, _initialAccessToken, StringComparison.Ordinal);
 
     internal bool IsRefreshTokenEdited => !string.Equals(RefreshTokenValue, _initialRefreshToken, StringComparison.Ordinal);
@@ -2265,16 +2265,35 @@ public sealed partial class PlatformAccountGrantViewModel : ObservableObject
 
     public bool HasManualEdits => IsAccessTokenEdited || IsRefreshTokenEdited || IsScopesEdited;
 
-    internal void ApplyDraft(string? accessToken, string? refreshToken, string? scopesText)
+    partial void OnAccessTokenValueChanged(string value)
+    {
+        if (!IsAccessTokenEdited)
+        {
+            _accessTokenDraftBase = null;
+        }
+    }
+
+    partial void OnRefreshTokenValueChanged(string value)
+    {
+        if (!IsRefreshTokenEdited)
+        {
+            _refreshTokenDraftBase = null;
+        }
+    }
+
+    internal void ApplyDraft(string? accessToken, string? refreshToken, string? scopesText,
+        string initialAccessToken, string initialRefreshToken)
     {
         if (accessToken is not null)
         {
             AccessTokenValue = accessToken;
+            _accessTokenDraftBase = IsAccessTokenEdited ? initialAccessToken : null;
         }
 
         if (refreshToken is not null)
         {
             RefreshTokenValue = refreshToken;
+            _refreshTokenDraftBase = IsRefreshTokenEdited ? initialRefreshToken : null;
         }
 
         if (scopesText is not null && SupportsEditableScopes)

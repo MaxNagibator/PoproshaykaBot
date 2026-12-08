@@ -391,6 +391,64 @@ public sealed class PlatformAccountsSectionTests
         });
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Reauthorization_preserves_the_comparison_base_of_an_edited_token(bool editAccessToken)
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "channels.json"));
+        var accountsPath = Path.Combine(_dir.FullName, "accounts.json");
+        var store = new AccountsStore(filePath: accountsPath);
+        store.SaveAll(new TwitchAccountSettings
+        {
+            UserId = "100",
+            Login = "alpha",
+            AccessToken = "access-before",
+            RefreshToken = "refresh-before",
+            Scopes = [.. TwitchScopes.BotRequired],
+        }, new TwitchAccountSettings());
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_dir.FullName, "settings.json"));
+        settings.Mutate(s =>
+        {
+            s.Twitch.ClientId = "cid";
+            s.Twitch.ClientSecret = "csec";
+        });
+        var embedded = new FakeEmbeddedTwitchAuth(_ => EmbeddedTwitchAuthResult.Completed(
+            new OAuthFlowResult("access-new", "refresh-new", [.. TwitchScopes.BotRequired], "alpha", "100", 3600)));
+        using var vm = new PlatformAccountsSectionViewModel(catalog, twitchAccountsStore: store,
+            twitchOAuth: new FakeTwitchOAuthService(), settingsManager: settings, embeddedTwitchAuth: embedded,
+            shellLauncher: DispatchProxy.Create<IShellLauncher, TrueProxy>(), uiDispatcher: new ManualUiDispatcher());
+        vm.Load();
+        var grant = vm.Accounts.Single().Grants.Single();
+        if (editAccessToken)
+        {
+            grant.AccessTokenValue = "manual";
+        }
+        else
+        {
+            grant.RefreshTokenValue = "manual";
+        }
+
+        Assert.That(grant.ReauthorizeCommand.CanExecute(null), Is.True);
+        await grant.ReauthorizeCommand.ExecuteAsync(null);
+        vm.Load();
+        var rebuilt = vm.Accounts.Single().Grants.Single();
+        Assert.That(rebuilt, Is.Not.SameAs(grant));
+        Assert.That(rebuilt.HasManualEdits, Is.True);
+        Assert.That(rebuilt.AccessTokenValue, Is.EqualTo(editAccessToken ? "manual" : "access-new"));
+        Assert.That(rebuilt.RefreshTokenValue, Is.EqualTo(editAccessToken ? "refresh-new" : "manual"));
+
+        await vm.FlushManualEditsAsync();
+
+        var persisted = new AccountsStore(filePath: accountsPath).LoadBot();
+        Assert.Multiple(() =>
+        {
+            Assert.That(persisted.AccessToken, Is.EqualTo("access-new"));
+            Assert.That(persisted.RefreshToken, Is.EqualTo("refresh-new"));
+            Assert.That(vm.StatusNotice, Does.Contain("Токен успел обновиться"));
+            Assert.That(vm.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+        });
+    }
+
     [Test]
     public async Task Card_add_role_rejects_mismatched_account_and_combined_login_checks_role_scopes()
     {
@@ -589,6 +647,49 @@ public sealed class PlatformAccountsSectionTests
             Assert.That(afterReset.CanSignInWebChat, Is.True);
             Assert.That(afterReset.CanResetWebChat, Is.False);
             Assert.That(refreshedCount, Is.GreaterThan(countBeforeReset));
+        });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Reset_web_chat_deletes_profile_only_after_persisting_unlink(bool allowWrite)
+    {
+        var accountsPath = Path.Combine(_dir.FullName, "accounts.json");
+        var store = new AccountsStore(filePath: accountsPath);
+        var profile = new PlatformChatBrowserProfile(_dir.FullName, Guid.NewGuid().ToString("N"));
+        store.SaveAll(new TwitchAccountSettings
+        {
+            UserId = "100", Login = "alpha", AccessToken = "access", BrowserProfileName = profile.ProfileName,
+        }, new TwitchAccountSettings());
+        var profilePath = Directory.CreateDirectory(Path.Combine(profile.UserDataFolder, "EBWebView", profile.ProfileName)).FullName;
+        var profileFile = Path.Combine(profilePath, "Preferences");
+        await File.WriteAllTextAsync(profileFile, "profile data");
+        var directory = new WebChatAccountDirectory(store, profile, allowWrite);
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "channels.json"));
+        var browser = new FakeWebChatLoginDialog(PlatformWebChatLoginResult.Completed(profile.ProfileName));
+        using var vm = new PlatformAccountsSectionViewModel(catalog, twitchAccountsStore: store,
+            dialogService: DispatchProxy.Create<IDialogService, TrueProxy>(), accountDirectories: [directory], webChatLoginDialog: browser);
+        vm.Load();
+        var card = vm.Accounts.Single();
+        Assert.That(card.ResetWebChatCommand.CanExecute(null), Is.True);
+        var changes = 0;
+        vm.AccountsChanged += (_, _) => changes++;
+
+        await card.ResetWebChatCommand.ExecuteAsync(null);
+
+        var persisted = new AccountsStore(filePath: accountsPath).LoadBot();
+        Assert.Multiple(() =>
+        {
+            Assert.That(persisted.BrowserProfileName, Is.EqualTo(allowWrite ? null : profile.ProfileName));
+            Assert.That(Directory.Exists(profilePath), Is.EqualTo(!allowWrite));
+            Assert.That(File.Exists(profileFile), Is.EqualTo(!allowWrite));
+            Assert.That(vm.Accounts.Single().HasWebChatSession, Is.EqualTo(!allowWrite));
+            Assert.That(changes, Is.EqualTo(allowWrite ? 1 : 0));
+            if (!allowWrite)
+            {
+                Assert.That(vm.StatusNotice, Does.Contain("Не удалось сбросить веб-сессию"));
+                Assert.That(vm.StatusNotice, Does.Not.Contain("сброшена в памяти"));
+            }
         });
     }
 
@@ -934,6 +1035,27 @@ public sealed class PlatformAccountsSectionTests
                 yield return nested;
             }
         }
+    }
+
+    private sealed class WebChatAccountDirectory(IPlatformAccountDirectory store, PlatformChatBrowserProfile profile, bool allowWrite) : IPlatformAccountDirectory
+    {
+        public StreamingPlatform Platform => StreamingPlatform.Twitch;
+        public bool SupportsChatBrowserProfile => true;
+
+        public IReadOnlyList<PlatformAccount> ListAccounts() => store.ListAccounts()
+            .Select(account => account with
+            {
+                Authorizations = account.Authorizations.Select(auth => auth.ChatBrowserProfile is null
+                    ? auth : auth with { ChatBrowserProfile = profile }).ToArray(),
+            }).ToArray();
+
+        public IRoleAccountSettings? LoadAuthorization(PlatformAuthRole role, string contextId) => store.LoadAuthorization(role, contextId);
+        public IReadOnlyList<PlatformAccountOperation> GetPermissions(PlatformAuthRole role) => store.GetPermissions(role);
+        public bool VerifyPersistedAuthorization(PlatformAuthRole role, string contextId, string accountId) =>
+            store.VerifyPersistedAuthorization(role, contextId, accountId);
+
+        public bool SetChatBrowserProfile(string accountId, string? profileName) =>
+            allowWrite && store.SetChatBrowserProfile(accountId, profileName);
     }
 
     private sealed class FakeWebChatLoginDialog(Func<PlatformWebChatLoginRequest, Task<PlatformWebChatLoginResult>> asyncHandler) : IPlatformWebChatLoginDialog
