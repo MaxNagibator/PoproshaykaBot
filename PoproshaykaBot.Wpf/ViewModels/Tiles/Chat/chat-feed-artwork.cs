@@ -50,7 +50,7 @@ public sealed partial class MultiplatformChatTileViewModel
             AddBadge("vip", "1");
         }
 
-        if (entry.Status.HasFlag(UserStatus.Subscriber) && !displayed.Contains("founder"))
+        if (entry.Status.HasFlag(UserStatus.Subscriber) && !entry.Badges.Exists(badge => badge.Key == "founder"))
         {
             AddBadge("subscriber", "1");
         }

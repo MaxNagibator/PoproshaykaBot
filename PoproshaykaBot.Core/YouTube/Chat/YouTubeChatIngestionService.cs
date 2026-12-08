@@ -730,7 +730,7 @@ internal sealed class YouTubeChatIngestionService(
         var transitionCommitted = false;
         var origin = GetOrigin(broadcast, cursor.LiveChatId);
 
-        await foreach (var batch in batches.ConfigureAwait(false))
+        await foreach (var batch in batches.WithCancellation(streamCt).ConfigureAwait(false))
         {
             if (!origin.IsCurrent || !IsBroadcastCurrent(broadcast))
             {
