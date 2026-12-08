@@ -451,6 +451,27 @@ public sealed class UserStatisticsRepository(
 
     public PointsTransferResult ExecuteTransfer(PointsTransferRequest request)
     {
+        return ExecuteTransfer(request, confirmedPreview: null, out _)!;
+    }
+
+    public PointsTransferResult? TryExecuteTransfer(
+        PointsTransferPreview confirmedPreview,
+        out PointsTransferPreview? updatedPreview)
+    {
+        ArgumentNullException.ThrowIfNull(confirmedPreview);
+        var request = new PointsTransferRequest(
+            confirmedPreview.Source,
+            confirmedPreview.Target,
+            confirmedPreview.Mode,
+            confirmedPreview.Users.Select(static user => user.SourceUserKey).ToArray());
+        return ExecuteTransfer(request, confirmedPreview, out updatedPreview);
+    }
+
+    private PointsTransferResult? ExecuteTransfer(
+        PointsTransferRequest request,
+        PointsTransferPreview? confirmedPreview,
+        out PointsTransferPreview? updatedPreview)
+    {
         ValidateTransferRequest(request);
 
         var now = _timeProvider.GetUtcNow().UtcDateTime;
@@ -458,7 +479,14 @@ public sealed class UserStatisticsRepository(
         lock (_lock)
         {
             var plan = BuildTransferPlanLocked(request);
+            if (confirmedPreview is not null
+                && !plan.Entries.Select(static entry => entry.Preview).SequenceEqual(confirmedPreview.Users))
+            {
+                updatedPreview = plan.ToPreview();
+                return null;
+            }
 
+            updatedPreview = null;
             foreach (var entry in plan.Entries)
             {
                 if (!entry.Preview.WillTransfer || entry.Preview.TargetUserKey is not { } targetUserKey)
@@ -1183,19 +1211,14 @@ public sealed class UserStatisticsRepository(
             var transferredMessages = requestedMessages;
             var transferredBonus = snapshot.BonusPoints;
             var transferredPenalty = snapshot.PenaltyPoints;
+            (ulong Messages, ulong Bonus, ulong Penalty) currentTarget = default;
 
             if (skipReason == PointsTransferSkipReason.None && targetUserKey is { } resolvedTargetKey)
             {
-                if (!pendingTargetTotals.TryGetValue(resolvedTargetKey, out var currentTarget))
+                if (!pendingTargetTotals.TryGetValue(resolvedTargetKey, out currentTarget)
+                    && _channelCounters.TryGetValue(new ChannelUserKey(request.Target, resolvedTargetKey), out var existingTarget))
                 {
-                    if (_channelCounters.TryGetValue(new ChannelUserKey(request.Target, resolvedTargetKey), out var existingTarget))
-                    {
-                        currentTarget = (existingTarget.MessageCount, existingTarget.BonusPoints, existingTarget.PenaltyPoints);
-                    }
-                    else
-                    {
-                        currentTarget = (0UL, 0UL, 0UL);
-                    }
+                    currentTarget = (existingTarget.MessageCount, existingTarget.BonusPoints, existingTarget.PenaltyPoints);
                 }
 
                 transferredMessages = Math.Min(requestedMessages, ulong.MaxValue - currentTarget.Messages);
@@ -1204,7 +1227,9 @@ public sealed class UserStatisticsRepository(
 
                 if (transferredMessages == 0 && transferredBonus == 0 && transferredPenalty == 0)
                 {
-                    skipReason = PointsTransferSkipReason.NothingToTransfer;
+                    skipReason = requestedMessages > 0 || snapshot.BonusPoints > 0 || snapshot.PenaltyPoints > 0
+                        ? PointsTransferSkipReason.TargetCountersFull
+                        : PointsTransferSkipReason.NothingToTransfer;
                 }
                 else
                 {
@@ -1225,7 +1250,11 @@ public sealed class UserStatisticsRepository(
                 transferredMessages,
                 transferredBonus,
                 transferredPenalty,
-                skipReason);
+                skipReason)
+            {
+                SourceCounters = (snapshot.MessageCount, snapshot.BonusPoints, snapshot.PenaltyPoints),
+                TargetCounters = currentTarget,
+            };
 
             entries.Add(new(snapshot.UserKey, preview));
 
@@ -1473,7 +1502,7 @@ public sealed class UserStatisticsRepository(
                 Source,
                 Target,
                 Mode,
-                Entries.Select(static e => e.Preview).ToList(),
+                Array.AsReadOnly(Entries.Select(static e => e.Preview).ToArray()),
                 TransferredCount,
                 SkippedCount,
                 TotalMessages,

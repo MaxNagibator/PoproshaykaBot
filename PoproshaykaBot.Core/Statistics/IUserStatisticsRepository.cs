@@ -50,4 +50,8 @@ public interface IUserStatisticsRepository
     PointsTransferPreview PreviewTransfer(PointsTransferRequest request);
 
     PointsTransferResult ExecuteTransfer(PointsTransferRequest request);
+
+    PointsTransferResult? TryExecuteTransfer(
+        PointsTransferPreview confirmedPreview,
+        out PointsTransferPreview? updatedPreview);
 }

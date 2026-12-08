@@ -94,6 +94,7 @@ public enum PointsTransferSkipReason
     MissingTargetAccountLink = 1,
     AmbiguousTargetAccountLink = 2,
     NothingToTransfer = 3,
+    TargetCountersFull = 4,
 }
 
 public sealed record PointsTransferRequest(
@@ -112,6 +113,11 @@ public sealed record PointsTransferUserPreview(
     ulong PenaltyPoints,
     PointsTransferSkipReason SkipReason)
 {
+    // At saturation the same transfer amounts can leave a different source balance.
+    internal (ulong Messages, ulong Bonus, ulong Penalty) SourceCounters { get; init; }
+
+    internal (ulong Messages, ulong Bonus, ulong Penalty) TargetCounters { get; init; }
+
     public bool WillTransfer => SkipReason == PointsTransferSkipReason.None;
 
     public long Points => PointsTransferMath.ComputeSignedPoints(MessageCount, BonusPoints, PenaltyPoints);
