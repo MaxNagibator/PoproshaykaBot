@@ -501,12 +501,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             }
             else if (item.IsNew)
             {
-                var entry = item.ToEntry();
-                foreach (var role in item.Roles.Where(static r => r.IsPendingVerification))
-                {
-                    ClearRoleFields(entry, role.Role);
-                }
-
+                var entry = item.ToEntry(includePendingRoles: false);
                 entry.KnownAliases = [.. entry.KnownAliases.Union(current?.KnownAliases ?? [], StringComparer.OrdinalIgnoreCase)];
                 channels[key] = entry;
             }
@@ -577,22 +572,6 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         target.Platforms = [.. existingPlatforms.Values];
     }
 
-    private static void ClearRoleFields(ChannelCatalogEntry entry, PlatformAuthRole role)
-    {
-        if (role == PlatformAuthRole.Bot)
-        {
-            entry.BotAccountId = null;
-            entry.BotContextId = AuthContextIds.Default;
-            entry.BotVerifiedSubjectId = null;
-        }
-        else
-        {
-            entry.BroadcasterAccountId = null;
-            entry.BroadcasterContextId = AuthContextIds.Default;
-            entry.BroadcasterVerifiedSubjectId = null;
-        }
-    }
-
     internal IReadOnlyList<ChannelCatalogEntry> GetPendingActiveChanges(ChannelsSettings target)
     {
         var editedPlatforms = _draftActiveChannels
@@ -620,12 +599,6 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         var activeId = settings.Platforms.FirstOrDefault(routing => routing.Platform == platform)?.ActiveChannelId;
         var entries = settings.Channels.Where(entry => entry.Platform == platform && entry.IsConfigured);
         return entries.FirstOrDefault(entry => entry.ChannelId == activeId) ?? entries.FirstOrDefault();
-    }
-
-    internal void AcceptActiveSwitch(ChannelKey active)
-    {
-        _initialActiveChannels[active.Platform] = active.ChannelId;
-        _allChannels.FirstOrDefault(item => item.Platform == active.Platform && item.ChannelId == active.ChannelId)?.AcceptEdits();
     }
 
     internal void AcceptSavedCatalog(ChannelsSettings saved)
@@ -1044,14 +1017,14 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         FlushPendingEdits();
         if (_switchCoordinator is not null)
         {
-            var result = await _switchCoordinator.SwitchCatalogChannelAsync(item.ToEntry(), CancellationToken.None);
+            var result = await _switchCoordinator.SwitchCatalogChannelAsync(item.ToEntry(includePendingRoles: false));
             if (!result.Succeeded)
             {
                 SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
                 return;
             }
 
-            AcceptActiveSwitch(new(item.Platform, item.ChannelId));
+            _initialActiveChannels[item.Platform] = item.ChannelId;
         }
 
         _draftActiveChannels[item.Platform] = item.ChannelId;
@@ -1084,40 +1057,33 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         FlushPendingEdits();
-        CancelChannelVerifications(item.Platform, item.ChannelId);
-        CancelCopyFeedback(new(item.Platform, item.ChannelId));
         var wasActive = string.Equals(_draftActiveChannels.GetValueOrDefault(item.Platform), item.ChannelId, StringComparison.Ordinal);
         var next = wasActive
             ? _allChannels.FirstOrDefault(c => c.Platform == item.Platform && !ReferenceEquals(c, item))
             : null;
-        var switchedViaCoordinator = false;
-        if (wasActive && _switchCoordinator is not null)
+        var removedViaCoordinator = wasActive && _switchCoordinator is not null;
+        if (wasActive && _switchCoordinator is { } coordinator)
         {
-            if (next is not null)
+            var replacement = next?.ToEntry(includePendingRoles: false);
+            var result = await coordinator.RemoveActiveCatalogChannelAsync(new(item.Platform, item.ChannelId), replacement);
+            if (!result.Succeeded)
             {
-                var result = await _switchCoordinator.SwitchCatalogChannelAsync(next.ToEntry(), CancellationToken.None);
-                if (!result.Succeeded)
-                {
-                    SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
-                    return;
-                }
+                SetNotice(result.ErrorMessage ?? "Не удалось удалить активный канал.", StatusSeverity.Warning);
+                return;
+            }
 
-                switchedViaCoordinator = true;
-                AcceptActiveSwitch(new(next.Platform, next.ChannelId));
-            }
-            else
-            {
-                await _switchCoordinator.ClearActiveChannelAsync(item.Platform, CancellationToken.None);
-                switchedViaCoordinator = true;
-                _initialActiveChannels[item.Platform] = null;
-                _initialPreselectedNext[item.Platform] = null;
-            }
+            var routing = _catalogStore.GetPlatformSettings(item.Platform);
+            _initialActiveChannels[item.Platform] = routing.ActiveChannelId;
+            _initialPreselectedNext[item.Platform] = routing.PreselectedNextChannelId;
+            _draftPreselectedNext[item.Platform] = routing.PreselectedNextChannelId;
         }
 
+        CancelChannelVerifications(item.Platform, item.ChannelId);
+        CancelCopyFeedback(new(item.Platform, item.ChannelId));
         _allChannels.Remove(item);
         _lastRoleAssignments.Remove(new(item.Platform, item.ChannelId, PlatformAuthRole.Bot));
         _lastRoleAssignments.Remove(new(item.Platform, item.ChannelId, PlatformAuthRole.Broadcaster));
-        if (!item.IsNew)
+        if (!item.IsNew && !removedViaCoordinator)
         {
             _removedChannels.Add(new(item.Platform, item.ChannelId));
         }
@@ -1137,7 +1103,15 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         RefreshPlatformView();
-        CommitCatalogChange(applyActive: !switchedViaCoordinator, changedPlatform: item.Platform);
+        if (removedViaCoordinator)
+        {
+            RefreshValidationNotice();
+            NotifyCatalogChanged(item.Platform);
+        }
+        else
+        {
+            CommitCatalogChange(applyActive: true, changedPlatform: item.Platform);
+        }
     }
 
     private void RefreshPlatformView()
@@ -1694,6 +1668,11 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             SetNotice(writeFailed, StatusSeverity.Warning);
         }
 
+        NotifyCatalogChanged(changedPlatform);
+    }
+
+    private void NotifyCatalogChanged(StreamingPlatform changedPlatform)
+    {
         OnPropertyChanged(nameof(HasPendingRoleVerification));
         Edited?.Invoke(this, EventArgs.Empty);
         if (_activeChannelChecks == 0)
@@ -2091,7 +2070,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
         }
     }
 
-    public ChannelCatalogEntry ToEntry()
+    public ChannelCatalogEntry ToEntry(bool includePendingRoles = true)
     {
         var entry = new ChannelCatalogEntry
         {
@@ -2106,7 +2085,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
             ObsOutputName = ObsOutputNames.NormalizeBinding(ObsOutputName),
             Parameters = new(_parameters, StringComparer.Ordinal),
         };
-        foreach (var role in Roles)
+        foreach (var role in Roles.Where(role => includePendingRoles || !role.IsPendingVerification))
         {
             role.ApplyTo(entry);
         }

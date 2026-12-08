@@ -52,6 +52,27 @@ public sealed class ChannelCatalogStore
         return written;
     }
 
+    internal bool MutateIf(Func<ChannelsSettings, bool> mutator)
+    {
+        var (_, written) = _store.MutateIfWithResult(settings =>
+        {
+            if (!mutator(settings))
+            {
+                return false;
+            }
+
+            NormalizeInPlace(settings);
+            return true;
+        });
+
+        if (written)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        return written;
+    }
+
     public IReadOnlyList<ChannelGroupDefinition> GetGroups()
     {
         return Normalize(_store.Load()).Groups;

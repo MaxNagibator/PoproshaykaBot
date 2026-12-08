@@ -1113,6 +1113,9 @@ public sealed class MultistreamTileTests
 
         public Task ClearActiveChannelAsync(StreamingPlatform platform, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+
+        public Task<ChannelSwitchResult> RemoveActiveCatalogChannelAsync(ChannelKey channel,
+            ChannelCatalogEntry? replacement, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private static void EnsureWpfResources()

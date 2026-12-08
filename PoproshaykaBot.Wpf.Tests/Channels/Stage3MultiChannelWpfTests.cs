@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
 using PoproshaykaBot.Core.Platforms;
@@ -265,6 +266,143 @@ public sealed class Stage3MultiChannelWpfTests
             Assert.That(routing.PreselectedNextChannelId, Is.EqualTo("UC_B"));
             Assert.That(routing.ActiveChannelId, Is.EqualTo("UC_C"));
         });
+    }
+
+    [Test]
+    public async Task Catalog_transaction_keeps_name_edited_while_switch_probe_is_running()
+    {
+        const StreamingPlatform platform = StreamingPlatform.VkLive;
+        var catalog = CreateSwitchCatalog(platform, hasReplacement: true);
+        var probe = new TaskCompletionSource<ChannelLiveProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var adapter = new NullResolveAdapter(platform, probe: _ => probe.Task);
+        using var coordinator = CreateCatalogCoordinator(catalog, new(), new RecordingBroadcastLifecycle(), adapter);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter],
+            switchCoordinator: coordinator, uiDispatcher: new ManualUiDispatcher()) { SelectedPlatform = platform };
+        editor.Load();
+        var target = editor.VisibleChannels.Single(channel => channel.ChannelId == "b");
+
+        var switching = target.MakeActiveCommand.ExecuteAsync(null);
+        target.DisplayName = "Имя во время проверки";
+        Assert.That(editor.HasPendingEdits, Is.True);
+        probe.SetResult(new(false, true, null));
+        await switching;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.EqualTo("b"));
+            Assert.That(catalog.GetActiveChannel(platform)?.DisplayName == target.DisplayName || editor.HasPendingEdits,
+                Is.True, "Имя должно быть на диске или в несохранённом черновике.");
+        });
+    }
+
+    [Test]
+    public async Task Catalog_transaction_switch_does_not_save_unverified_role()
+    {
+        const StreamingPlatform platform = StreamingPlatform.Twitch;
+        var catalog = CreateSwitchCatalog(platform, hasReplacement: true);
+        var accounts = new AccountsStore(filePath: Path.Combine(_root, "switch-accounts.json"));
+        accounts.UpsertContext(PlatformAuthRole.Broadcaster, "streamer-context", "streamer",
+            new() { UserId = "90", Login = "streamer", AccessToken = "token" });
+        using var coordinator = CreateCatalogCoordinator(catalog, new(), new RecordingBroadcastLifecycle());
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, twitchAccountsStore: accounts,
+            switchCoordinator: coordinator);
+        editor.Load();
+        var target = editor.VisibleChannels.Single(channel => channel.ChannelId == "b");
+        var role = target.Roles.Single(candidate => candidate.Role == PlatformAuthRole.Bot);
+        role.SelectedAccount = role.Accounts.Single(account => account.AccountId == "90");
+        Assert.That(role.IsPendingVerification, Is.True);
+        Assert.That(catalog.FindEntry(new(platform, "b"))?.BotAccountId, Is.Null);
+
+        await target.MakeActiveCommand.ExecuteAsync(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(catalog.GetPlatformSettings(platform).ActiveChannelId, Is.EqualTo("b"));
+            Assert.That(catalog.GetActiveChannel(platform)?.BotAccountId, Is.Null);
+            Assert.That(role.IsPendingVerification, Is.True);
+        });
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public async Task Catalog_transaction_removes_active_channel_and_updates_routing_in_one_write(
+        bool hasReplacement, bool blockFirstWrite)
+    {
+        const StreamingPlatform platform = StreamingPlatform.VkLive;
+        var catalog = CreateSwitchCatalog(platform, hasReplacement);
+        var registry = new PlatformChannelRegistry();
+        var active = new ChannelKey(platform, "a");
+        registry.SetBinding(new(active, "a", AuthContextIds.Default, AuthContextIds.Default, 0));
+        var lifecycle = new RecordingBroadcastLifecycle();
+        using var coordinator = CreateCatalogCoordinator(catalog, registry, lifecycle);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, switchCoordinator: coordinator)
+            { SelectedPlatform = platform };
+        editor.Load();
+        var path = Path.Combine(_root, "switch-catalog.json");
+        if (blockFirstWrite)
+        {
+            Directory.CreateDirectory(path + ".tmp");
+        }
+        else
+        {
+            catalog.Changed += (_, _) => Directory.CreateDirectory(path + ".tmp");
+        }
+
+        await editor.VisibleChannels.Single(channel => channel.ChannelId == "a").RemoveCommand.ExecuteAsync(null);
+
+        var persisted = new ChannelCatalogStore(filePath: path);
+        var expectedActive = blockFirstWrite ? "a" : hasReplacement ? "b" : null;
+        Assert.Multiple(() =>
+        {
+            Assert.That(persisted.GetPlatformSettings(platform).ActiveChannelId, Is.EqualTo(expectedActive));
+            Assert.That(persisted.FindEntry(active) is not null, Is.EqualTo(blockFirstWrite));
+            Assert.That(registry.GetBinding(platform)?.Key.ChannelId, Is.EqualTo(expectedActive));
+            Assert.That(lifecycle.Leaves, Is.EqualTo(blockFirstWrite ? 0 : 1));
+            Assert.That(editor.VisibleChannels.Any(channel => channel.ChannelId == "a"), Is.EqualTo(blockFirstWrite));
+        });
+    }
+
+    private ChannelCatalogStore CreateSwitchCatalog(StreamingPlatform platform, bool hasReplacement)
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_root, "switch-catalog.json"));
+        var ids = hasReplacement ? new[] { "a", "b" } : ["a"];
+        catalog.Save(new()
+        {
+            Channels = ids.Select(id => new ChannelCatalogEntry
+                { Platform = platform, ChannelId = id, DisplayName = id, IsConfigured = true }).ToList(),
+            Platforms = [new() { Platform = platform, ActiveChannelId = "a" }],
+        });
+        return catalog;
+    }
+
+    private ChannelSwitchCoordinator CreateCatalogCoordinator(
+        ChannelCatalogStore catalog, PlatformChannelRegistry registry, IBroadcastChannelLifecycle lifecycle,
+        params IPlatformChannelAdapter[] adapters)
+    {
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "switch-settings.json"));
+        var target = new TargetChannelProvider(settings,
+            new DebugChannelStore(filePath: Path.Combine(_root, "switch-debug.json")), DebugChannelOverride.None);
+        return new(catalog, registry, new(catalog, [], NullLogger<ChannelCatalogReconciler>.Instance),
+            new PlatformAuthRegistry([]), lifecycle, adapters, [], target,
+            new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance), TimeProvider.System,
+            NullLogger<ChannelSwitchCoordinator>.Instance);
+    }
+
+    private sealed class RecordingBroadcastLifecycle : IBroadcastChannelLifecycle
+    {
+        public int Leaves { get; private set; }
+
+        public Task LeaveActiveChannelAsync(StreamingPlatform platform, ChannelKey? expectedChannel,
+            CancellationToken cancellationToken = default)
+        {
+            Leaves++;
+            return Task.CompletedTask;
+        }
+
+        public Task ReplaceActiveChannelAsync(StreamingPlatform platform, ChannelKey? fromChannel, ChannelCatalogEntry toChannel,
+            StreamInfo? confirmedStream, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     [Test]
@@ -1041,7 +1179,8 @@ public sealed class Stage3MultiChannelWpfTests
         Func<ChannelKey, PlatformAuthRole, string, ChannelAccessVerification>? verify = null,
         Func<string, string?, CancellationToken, Task<ResolvedChannelIdentity?>>? resolve = null,
         IReadOnlyList<PlatformAccount>? Accounts = null,
-        PlatformCapabilities SupportedCapabilities = PlatformCapabilities.BackgroundStreamMonitoring | PlatformCapabilities.MultiChannelMonitoring)
+        PlatformCapabilities SupportedCapabilities = PlatformCapabilities.BackgroundStreamMonitoring | PlatformCapabilities.MultiChannelMonitoring,
+        Func<ChannelCatalogEntry, Task<ChannelLiveProbeResult>>? probe = null)
         : IPlatformChannelAdapter
     {
         public StreamingPlatform Platform => platform;
@@ -1052,7 +1191,7 @@ public sealed class Stage3MultiChannelWpfTests
         public Task<ChannelAccessVerification> VerifyChannelAccessAsync(ChannelKey channel, PlatformAuthRole role, string contextId, CancellationToken cancellationToken)
             => Task.FromResult(verify?.Invoke(channel, role, contextId) ?? new(true, "sub"));
         public Task<ChannelLiveProbeResult> ProbeChannelLiveAsync(ChannelCatalogEntry channel, CancellationToken cancellationToken)
-            => Task.FromResult(new ChannelLiveProbeResult(false, true, null));
+            => probe?.Invoke(channel) ?? Task.FromResult(new ChannelLiveProbeResult(false, true, null));
     }
 
     private sealed class TestEmbeddedAuth : IEmbeddedTwitchAuthDialog
@@ -1292,6 +1431,26 @@ public sealed class Stage3MultiChannelWpfTests
             }
 
             return result;
+        }
+
+        public async Task<ChannelSwitchResult> RemoveActiveCatalogChannelAsync(ChannelKey channel,
+            ChannelCatalogEntry? replacement, CancellationToken cancellationToken = default)
+        {
+            if (replacement is not null)
+            {
+                var result = await SwitchCatalogChannelAsync(replacement, cancellationToken);
+                if (!result.Succeeded)
+                {
+                    return result;
+                }
+            }
+            else
+            {
+                await ClearActiveChannelAsync(channel.Platform, cancellationToken);
+            }
+
+            catalog?.Mutate(settings => settings.Channels.RemoveAll(entry => entry.Key == channel));
+            return new(ChannelSwitchOutcome.Switched, replacement?.Key);
         }
 
         public Task<ChannelSwitchResult?> SetPreselectedNextAsync(StreamingPlatform platform, ChannelKey? targetChannel, CancellationToken cancellationToken = default)
