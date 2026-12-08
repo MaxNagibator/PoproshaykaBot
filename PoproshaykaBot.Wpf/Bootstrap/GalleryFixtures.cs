@@ -322,6 +322,7 @@ internal static class GalleryFixtures
         string.Equals(caseKey, SectionKeys.MultistreamYouTubeStep1, StringComparison.OrdinalIgnoreCase)
         || string.Equals(caseKey, SectionKeys.MultistreamYouTubeStep2, StringComparison.OrdinalIgnoreCase)
         || string.Equals(caseKey, SectionKeys.MultistreamYouTubeStep3Multi, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(caseKey, SectionKeys.MultistreamYouTubeSettings, StringComparison.OrdinalIgnoreCase)
         || string.Equals(caseKey, SectionKeys.MultistreamYouTubeError, StringComparison.OrdinalIgnoreCase);
 
     private static void SeedPlatformStores(
@@ -497,6 +498,22 @@ internal static class GalleryFixtures
             page.SetStepCheckStateForPreview(MultistreamStepCheckState.Ready(
                 "Доступ Twitch настроен",
                 "Client ID, Client Secret и Redirect URI готовы."));
+            return;
+        }
+
+        if (string.Equals(caseKey, SectionKeys.MultistreamTwitchSettings, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(caseKey, SectionKeys.MultistreamYouTubeSettings, StringComparison.OrdinalIgnoreCase))
+        {
+            page.SelectPlatformStep(MultistreamPlatformStep.Settings);
+            return;
+        }
+
+        if (string.Equals(caseKey, SectionKeys.MultistreamAccountsChecking, StringComparison.OrdinalIgnoreCase))
+        {
+            page.SelectPlatformStep(MultistreamPlatformStep.Accounts);
+            page.SetStepCheckStateForPreview(MultistreamStepCheckState.Checking(
+                "Проверяем аккаунты и права…",
+                "Обновляем вход для роли «Стример» · thevsakeeper · 1 из 2") with { Completed = 1, Total = 2 });
             return;
         }
 

@@ -259,7 +259,7 @@ public sealed class TwitchAccountLogin(
             var info = await twitchOAuth.ValidateAsync(token, ct);
             if (info is null)
             {
-                return new("Токен недействителен или просрочен.", StatusSeverity.Error, false);
+                return new("Токен недействителен или просрочен.", StatusSeverity.Error, false, IsRejected: true);
             }
 
             var expires = info.ExpiresIn > 0

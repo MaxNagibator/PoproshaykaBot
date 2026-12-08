@@ -2,11 +2,13 @@
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using KeepShell.ViewModels;
+using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Twitch.Auth;
 using PoproshaykaBot.Core.YouTube.Quota;
+using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 
 namespace PoproshaykaBot.Wpf.ViewModels.Settings;
@@ -22,6 +24,7 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
     private readonly IYouTubeQuotaGovernor? _youtubeQuotaGovernor;
     private readonly TimeProvider _timeProvider;
     private readonly Func<bool> _isHeadlessProvider;
+    private readonly ILogger<MultistreamStepCheckCoordinator>? _logger;
     private readonly Dictionary<(StreamingPlatform Platform, MultistreamPlatformStep Step), CachedStepCheck> _cache = [];
 
     private CancellationTokenSource? _activeCts;
@@ -38,7 +41,8 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
         YouTubeAccountsStore? youtubeAccountsStore = null,
         IYouTubeQuotaGovernor? youtubeQuotaGovernor = null,
         TimeProvider? timeProvider = null,
-        Func<bool>? isHeadlessProvider = null)
+        Func<bool>? isHeadlessProvider = null,
+        ILogger<MultistreamStepCheckCoordinator>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(settingsPage);
 
@@ -51,6 +55,7 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
         _youtubeQuotaGovernor = youtubeQuotaGovernor;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _isHeadlessProvider = isHeadlessProvider ?? (static () => App.IsHeadless);
+        _logger = logger;
     }
 
     public event EventHandler? StateChanged;
@@ -95,8 +100,14 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
             return CurrentState;
         }
 
+        if (!force && IsCheckingFor(platform, step))
+        {
+            return CurrentState;
+        }
+
         var fingerprint = BuildFingerprint(platform, step);
         if (!force
+            && (platform == StreamingPlatform.YouTube || step != MultistreamPlatformStep.Accounts)
             && _cache.TryGetValue((platform, step), out var cached)
             && string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
         {
@@ -110,12 +121,15 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
             CancelActiveCheck();
             CurrentState = MultistreamStepCheckState.Idle(
                 "Проверка не запускалась автоматически",
-                "Нажмите «Перепроверить», чтобы проверить текущий шаг.");
+                step == MultistreamPlatformStep.Accounts
+                    ? "Нажмите «Обновить все роли», чтобы проверить аккаунты."
+                    : "Нажмите «Перепроверить», чтобы проверить текущую вкладку.");
             return CurrentState;
         }
 
         CancelActiveCheck();
         var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var ct = cts.Token;
         _activeCts = cts;
         _activeScope = (platform, step);
 
@@ -123,8 +137,9 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
 
         try
         {
-            var result = await ExecuteStepCheckAsync(platform, step, force, cts.Token);
-            if (_disposed || !ReferenceEquals(_activeCts, cts) || cts.IsCancellationRequested)
+            var result = await ExecuteStepCheckAsync(platform, step, force, ReportProgress, ct);
+            ct.ThrowIfCancellationRequested();
+            if (_disposed || !ReferenceEquals(_activeCts, cts))
             {
                 return CurrentState;
             }
@@ -136,10 +151,16 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            if (ReferenceEquals(_activeCts, cts))
+            {
+                CurrentState = MultistreamStepCheckState.Idle();
+            }
+
             return CurrentState;
         }
         catch (Exception exception)
         {
+            _logger?.MultistreamStepCheckFailed(exception, platform, step.ToString());
             if (_disposed || !ReferenceEquals(_activeCts, cts) || cts.IsCancellationRequested)
             {
                 return CurrentState;
@@ -147,7 +168,7 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
 
             var errorState = MultistreamStepCheckState.Error(
                 "Не удалось завершить проверку",
-                exception.Message,
+                "Попробуйте обновить данные ещё раз.",
                 _timeProvider.GetUtcNow());
             CurrentState = errorState;
             return errorState;
@@ -159,6 +180,14 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
                 _activeCts = null;
                 _activeScope = null;
                 cts.Dispose();
+            }
+        }
+
+        void ReportProgress(int completed, int total, string detail)
+        {
+            if (ReferenceEquals(_activeCts, cts) && !cts.IsCancellationRequested)
+            {
+                CurrentState = CurrentState with { Details = $"{detail} · {completed} из {total}", Completed = completed, Total = total };
             }
         }
     }
@@ -289,6 +318,7 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
         StreamingPlatform platform,
         MultistreamPlatformStep step,
         bool force,
+        Action<int, int, string> reportProgress,
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -297,10 +327,10 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
         {
             MultistreamPlatformStep.Access => await CheckStep1Async(platform, ct),
             MultistreamPlatformStep.Accounts => _accounts is not null
-                ? await _accounts.CheckPlatformAccountsAsync(platform, force, ct)
+                ? await _accounts.CheckPlatformAccountsAsync(platform, force, refreshAll: force, reportProgress, ct)
                 : MultistreamStepCheckState.Neutral("Управление аккаунтами недоступно.", checkedAt: _timeProvider.GetUtcNow()),
             MultistreamPlatformStep.Channels => _catalog is not null
-                ? await _catalog.CheckPlatformChannelsAsync(platform, force, ct)
+                ? await _catalog.CheckPlatformChannelsAsync(platform, force, reportProgress, ct)
                 : MultistreamStepCheckState.Neutral("Редактор каналов недоступен.", checkedAt: _timeProvider.GetUtcNow()),
             _ => MultistreamStepCheckState.Idle(),
         };

@@ -345,6 +345,7 @@ public sealed class MultistreamLayoutTests
     [TestCase("Dark", 1190, 820)]
     public async Task Multistream_accounts_show_compact_permission_summaries_until_expanded(string theme, int width, int height)
     {
+        ApplyScale(1.0);
         await using var harness = CreateHarness();
         harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Accounts);
         var view = new MultistreamPageView { DataContext = harness.Page };
@@ -357,6 +358,8 @@ public sealed class MultistreamLayoutTests
         var viewport = new Size(width, height);
         ArrangeWithResponsivePass(host, view, viewport);
         var accounts = (ContentControl)view.FindName("PlatformAccountsHost")!;
+        var cards = Descendants<System.Windows.Controls.Primitives.UniformGrid>(accounts).Single();
+        Assert.That(cards.Columns, Is.EqualTo(width >= 1000 ? 2 : 1));
         var grant = harness.Page.Accounts!.Accounts[0].Grants[0];
         var summary = Descendants<Button>(accounts).First(b => Equals(b.Content, grant.PermissionsLabel));
         Assert.That(IsEffectivelyVisible(summary), Is.True);
@@ -511,11 +514,11 @@ public sealed class MultistreamLayoutTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(items, Has.Count.EqualTo(3));
+            Assert.That(items, Has.Count.EqualTo(4));
             Assert.That(items.Select(System.Windows.Automation.AutomationProperties.GetAutomationId),
-                Is.EqualTo(new[] { "MultistreamStepTabAccess", "MultistreamStepTabAccounts", "MultistreamStepTabChannels" }));
+                Is.EqualTo(new[] { "MultistreamStepTabAccess", "MultistreamStepTabAccounts", "MultistreamStepTabChannels", "MultistreamStepTabSettings" }));
             Assert.That(items.Select(System.Windows.Automation.AutomationProperties.GetName),
-                Is.EqualTo(new[] { "1. Доступ", "2. Аккаунты", "3. Каналы, каналов: 2, настроено" }));
+                Is.EqualTo(new[] { "1. Доступ", "2. Аккаунты", "3. Каналы, каналов: 2, настроено", "4. Настройки" }));
             Assert.That(tabsList.SelectedValue, Is.EqualTo(MultistreamPlatformStep.Access));
         });
 

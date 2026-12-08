@@ -238,6 +238,9 @@ internal static partial class AppLog
     [LoggerMessage(EventId = 1222, Level = LogLevel.Information, Message = "Пользователь удалил роль {Role} аккаунта {AccountId} на площадке {Platform}")]
     public static partial void PlatformAccountRoleRemoved(this ILogger logger, StreamingPlatform platform, PlatformAuthRole role, string accountId);
 
+    [LoggerMessage(EventId = 1223, Level = LogLevel.Warning, Message = "Не удалось проверить вкладку {Step} площадки {Platform}")]
+    public static partial void MultistreamStepCheckFailed(this ILogger logger, Exception exception, StreamingPlatform platform, string step);
+
     [LoggerMessage(EventId = 1202, Level = LogLevel.Information, Message = "Порт HTTP сервера обновлён с {OldPort} на {NewPort} в соответствии с RedirectUri")]
     public static partial void SettingsHttpPortUpdated(this ILogger logger, int oldPort, int newPort);
 

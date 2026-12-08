@@ -118,7 +118,8 @@ public sealed record PlatformTokenValidationResult(
     IReadOnlyList<string>? GrantedScopes = null,
     int? ExpiresInSeconds = null,
     string? ResolvedAccountId = null,
-    string? ResolvedAccountName = null);
+    string? ResolvedAccountName = null,
+    bool IsRejected = false);
 
 public sealed record PlatformTokenRefreshResult(
     bool Succeeded,

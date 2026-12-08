@@ -261,6 +261,130 @@ public sealed class MultistreamAutosaveAndChecksTests
         });
     }
 
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public async Task Accounts_tab_refreshes_rejected_or_all_roles_and_keeps_partial_results(bool manual, bool broadcasterFails)
+    {
+        await using var harness = new TestHarness(isHeadless: manual);
+        harness.AccountsStore.SaveAll(
+            new()
+            {
+                UserId = "1001", Login = "bot", AccessToken = "expired", RefreshToken = "bot-refresh",
+                StoredScopes = [.. TwitchScopes.BotRequired, .. TwitchScopes.BotOptional],
+            },
+            new()
+            {
+                UserId = "1002", Login = "streamer", AccessToken = "streamer-valid", RefreshToken = "streamer-refresh",
+                StoredScopes = [.. TwitchScopes.BroadcasterRequired],
+            });
+
+        var refreshes = new List<PlatformAuthRole>();
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continueRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.TwitchLogin.ValidateHandler = (role, token, _, _) =>
+            Task.FromResult(token == "expired"
+                ? new PlatformTokenValidationResult("Токен просрочен.", StatusSeverity.Error, false, IsRejected: true)
+                : new PlatformTokenValidationResult("Токен проверен.", StatusSeverity.Success, true,
+                    role == PlatformAuthRole.Bot
+                        ? [.. TwitchScopes.BotRequired, .. TwitchScopes.BotOptional]
+                        : [.. TwitchScopes.BroadcasterRequired]));
+        harness.TwitchLogin.RefreshHandler = async (role, _, _, ct) =>
+        {
+            refreshes.Add(role);
+            await continueRefresh.Task.WaitAsync(ct);
+            if (role == PlatformAuthRole.Broadcaster && broadcasterFails)
+            {
+                return new(false, false, "Площадка временно недоступна.", StatusSeverity.Error);
+            }
+
+            var bot = harness.AccountsStore.LoadBot();
+            var streamer = harness.AccountsStore.LoadBroadcaster();
+            (role == PlatformAuthRole.Bot ? bot : streamer).AccessToken = $"updated-{role}";
+            harness.AccountsStore.SaveAll(bot, streamer);
+            return new(true, true, string.Empty, StatusSeverity.Success);
+        };
+        harness.Page.StepCheck.StateChanged += (_, _) =>
+        {
+            if (harness.Page.IsAccountsTabSelected
+                && harness.Page.CurrentStepCheck.Kind is MultistreamStepCheckKind.Ready or MultistreamStepCheckKind.Warning)
+            {
+                finished.TrySetResult();
+            }
+        };
+
+        harness.Page.OnEnter();
+        harness.Page.SelectPlatformStep(MultistreamPlatformStep.Accounts);
+        if (manual)
+        {
+            _ = harness.Page.RecheckCurrentStepCommand.ExecuteAsync(null);
+        }
+
+        try
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(refreshes, Has.Count.EqualTo(1));
+                if (!manual)
+                {
+                    Assert.That(refreshes[0], Is.EqualTo(PlatformAuthRole.Bot));
+                }
+                Assert.That(harness.Page.CurrentStepCheck.Total, Is.EqualTo(2));
+                Assert.That(harness.Page.CurrentStepCheck.Details, Does.Contain("Обновляем"));
+                Assert.That(harness.Page.CanEditCurrentStep, Is.False);
+                Assert.That(harness.Page.RecheckCurrentStepCommand.CanExecute(null), Is.False);
+            });
+        }
+        finally
+        {
+            continueRefresh.TrySetResult();
+        }
+
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Multiple(() =>
+        {
+            Assert.That(refreshes, Is.EquivalentTo(manual
+                ? new[] { PlatformAuthRole.Bot, PlatformAuthRole.Broadcaster }
+                : new[] { PlatformAuthRole.Bot }));
+            Assert.That(harness.AccountsStore.LoadBot().AccessToken, Is.EqualTo("updated-Bot"));
+            Assert.That(harness.AccountsStore.LoadBroadcaster().AccessToken, Is.EqualTo(
+                manual && !broadcasterFails ? "updated-Broadcaster" : "streamer-valid"));
+            Assert.That(harness.Page.CurrentStepCheck.Severity, Is.EqualTo(
+                broadcasterFails ? StatusSeverity.Warning : StatusSeverity.Success));
+            Assert.That(harness.Page.CanEditCurrentStep, Is.True);
+            Assert.That(harness.Page.RecheckCurrentStepCommand.CanExecute(null), Is.True);
+        });
+    }
+
+    [TestCase(StreamingPlatform.Twitch)]
+    [TestCase(StreamingPlatform.YouTube)]
+    public async Task Platform_settings_tab_owns_autostart_controls_and_saves_toggles(StreamingPlatform platform)
+    {
+        await using var harness = new TestHarness();
+        harness.Page.SelectPlatform(harness.Page.Cards.Single(card => card.Status.Platform == platform));
+        harness.Page.SelectPlatformStep(MultistreamPlatformStep.Settings);
+        var lifecycle = harness.BotLifecycle.Platforms.Single(item => item.Platform == platform);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(harness.Page.IsPlatformSettingsTabSelected, Is.True);
+            Assert.That(harness.Page.PlatformStepTabs.Last().Title, Is.EqualTo("4. Настройки"));
+            Assert.That(harness.Page.PlatformSettings.Any(block => block.Key.StartsWith("stream/lifecycle/", StringComparison.Ordinal)), Is.False);
+            Assert.That(harness.Page.PlatformLifecycleSettings.Select(block => block.Title), Is.EqualTo(new[] { "Автозапуск бота" }));
+            Assert.That(harness.Page.HasCurrentStepCheck, Is.False);
+        });
+
+        lifecycle.AutoConnectOnStreamOnline = !lifecycle.AutoConnectOnStreamOnline;
+        lifecycle.AutoDisconnectOnStreamOffline = !lifecycle.AutoDisconnectOnStreamOffline;
+        await harness.Autosave.FlushAsync();
+        var persisted = harness.PlatformLifecycleStore.Load().Platforms[platform];
+        Assert.Multiple(() =>
+        {
+            Assert.That(persisted.AutoConnectOnStreamOnline, Is.EqualTo(lifecycle.AutoConnectOnStreamOnline));
+            Assert.That(persisted.AutoDisconnectOnStreamOffline, Is.EqualTo(lifecycle.AutoDisconnectOnStreamOffline));
+        });
+    }
+
     [TestCase("UC_KNOWN", false, false)]
     [TestCase("UC_KNOWN", true, true)]
     [TestCase("", false, true)]
@@ -442,6 +566,54 @@ public sealed class MultistreamAutosaveAndChecksTests
             Assert.That(harness.CatalogStore.FindEntry(new(StreamingPlatform.YouTube, "UC_1"))?.BotVerifiedSubjectId,
                 Is.EqualTo("UC_BOT"));
         });
+    }
+
+    [Test]
+    public async Task Cancelled_channel_check_cannot_end_a_new_check_for_the_same_role()
+    {
+        await using var harness = new TestHarness();
+        harness.YouTubeAccountsStore.SaveAll(
+            "yt-secret",
+            new YouTubeAccountSettings { ChannelId = "UC_BOT", ChannelTitle = "BotYT", AccessToken = "tok", RefreshToken = "ref" },
+            new());
+        harness.CatalogStore.Save(new()
+        {
+            Channels =
+            [
+                new()
+                {
+                    Platform = StreamingPlatform.YouTube,
+                    ChannelId = "UC_1",
+                    DisplayName = "Main",
+                    IsConfigured = true,
+                    BotAccountId = "UC_BOT",
+                    BotContextId = AuthContextIds.Default,
+                },
+            ],
+        });
+        harness.Catalog.SelectedPlatform = StreamingPlatform.YouTube;
+        harness.Catalog.Load();
+        var role = harness.Catalog.VisibleChannels.Single().Roles.Single(r => r.Role == PlatformAuthRole.Bot);
+        var older = new TaskCompletionSource<ChannelAccessVerification>();
+        var newer = new TaskCompletionSource<ChannelAccessVerification>();
+        harness.YouTubeAdapter.AsyncVerifyHandler = (_, _, _, _) => older.Task;
+
+        using var cts = new CancellationTokenSource();
+        var cancelled = harness.Catalog.CheckPlatformChannelsAsync(StreamingPlatform.YouTube, force: true, ct: cts.Token);
+        await cts.CancelAsync();
+        harness.YouTubeAdapter.AsyncVerifyHandler = (_, _, _, _) => newer.Task;
+        var active = harness.Catalog.CheckPlatformChannelsAsync(StreamingPlatform.YouTube, force: true);
+
+        older.SetResult(new(false, null, "Устаревший ответ"));
+        Assert.CatchAsync<OperationCanceledException>(async () => await cancelled);
+        Assert.That(role.IsBusy, Is.True);
+        Assert.That(role.Status, Is.EqualTo("Проверяем доступ…"));
+
+        newer.SetResult(new(true, "UC_BOT"));
+        var result = await active;
+        Assert.That(result.Severity, Is.EqualTo(StatusSeverity.Success));
+        Assert.That(role.IsBusy, Is.False);
+        Assert.That(role.NeedsVerification, Is.False);
     }
 
     [TestCase(ClientCredentialsValidationResult.Valid, StatusSeverity.Success)]
@@ -1211,6 +1383,7 @@ public sealed class MultistreamAutosaveAndChecksTests
         public bool SupportsEditableScopes => true;
 
         public Func<PlatformAuthRole, string, bool, CancellationToken, Task<PlatformTokenValidationResult>>? ValidateHandler { get; set; }
+        public Func<PlatformAuthRole, string, string, CancellationToken, Task<PlatformTokenRefreshResult>>? RefreshHandler { get; set; }
 
         public Task<PlatformAccountLoginResult> AuthorizeAsync(PlatformAccountLoginRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(new PlatformAccountLoginResult("OK", StatusSeverity.Success, []));
@@ -1229,6 +1402,14 @@ public sealed class MultistreamAutosaveAndChecksTests
             string contextId,
             PlatformManualTokenEdits edits) =>
             new(true, true, false, "Сохранено", StatusSeverity.Success);
+
+        public Task<PlatformTokenRefreshResult> RefreshTokenAsync(
+            PlatformAuthRole role,
+            string contextId,
+            string refreshToken,
+            CancellationToken ct = default) =>
+            RefreshHandler?.Invoke(role, contextId, refreshToken, ct)
+            ?? Task.FromResult(new PlatformTokenRefreshResult(false, false, "Обновление недоступно.", StatusSeverity.Info));
     }
 
     private sealed class StubChannelAdapter(

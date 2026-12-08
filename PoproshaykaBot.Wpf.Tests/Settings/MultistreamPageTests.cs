@@ -277,12 +277,11 @@ public sealed class MultistreamPageTests
                 Assert.That(editor.VisibleChannels[1].BotSummaryText, Is.EqualTo("Бот: не назначен"));
                 Assert.That(editor.VisibleChannels[1].BroadcasterSummaryText, Is.EqualTo("Стример: –"));
                 Assert.That(editor.VisibleChannels[1].MonitoringSummaryText, Is.EqualTo("Фоновый мониторинг: выкл."));
-                Assert.That(editor.VisibleChannels[1].EditorHeading, Is.EqualTo("Настройка канала «Запасной»"));
                 Assert.That(editor.VisibleChannels[1].AutomationSummary, Does.Contain("Запасной").And.Contain("Следующий"));
             });
 
             editor.VisibleChannels[1].DisplayName = "Архив";
-            Assert.That(editor.VisibleChannels[1].EditorHeading, Is.EqualTo("Настройка канала «Архив»"));
+            Assert.That(editor.VisibleChannels[1].AutomationSummary, Does.Contain("Архив"));
 
             editor.VisibleChannels[1].MakeActiveCommand.Execute(null);
             Assert.Multiple(() =>

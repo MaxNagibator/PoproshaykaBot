@@ -19,8 +19,12 @@ public sealed record MultistreamStepCheckState(
     string? Details = null,
     bool IsChecking = false,
     DateTimeOffset? CheckedAt = null,
-    MultistreamStepCheckKind Kind = MultistreamStepCheckKind.None)
+    MultistreamStepCheckKind Kind = MultistreamStepCheckKind.None,
+    int Completed = 0,
+    int Total = 0)
 {
+    public bool IsProgressIndeterminate => Total == 0;
+
     public static MultistreamStepCheckState Idle(string? title = null, string? details = null) =>
         new(StatusSeverity.None, title ?? "Проверка не запускалась.", details, IsChecking: false, CheckedAt: null, Kind: MultistreamStepCheckKind.Idle);
 

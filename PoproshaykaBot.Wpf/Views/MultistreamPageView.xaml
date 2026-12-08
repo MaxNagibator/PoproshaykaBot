@@ -671,12 +671,20 @@
                                                TextWrapping="Wrap"
                                                Margin="0,2,0,0"
                                                Visibility="{Binding CurrentStepCheck.Details, Converter={StaticResource NullToVisibility}}" />
+                                    <ProgressBar Height="6"
+                                                 Margin="0,6,0,0"
+                                                 Maximum="{Binding CurrentStepCheck.Total, Mode=OneWay}"
+                                                 Value="{Binding CurrentStepCheck.Completed, Mode=OneWay}"
+                                                 IsIndeterminate="{Binding CurrentStepCheck.IsProgressIndeterminate}"
+                                                 Visibility="{Binding IsCurrentStepChecking, Converter={StaticResource BoolToVisibility}}"
+                                                 AutomationProperties.Name="{Binding CurrentStepCheck.Title}"
+                                                 AutomationProperties.AutomationId="MultistreamStepProgress" />
                                 </StackPanel>
                                 <WrapPanel Grid.Column="2"
                                            Orientation="Horizontal"
                                            VerticalAlignment="Center"
                                            Margin="12,0,0,0">
-                                    <Button Content="Перепроверить"
+                                    <Button Content="{Binding RecheckCurrentStepLabel}"
                                             Style="{StaticResource Button.Secondary}"
                                             Command="{Binding RecheckCurrentStepCommand}"
                                             AutomationProperties.AutomationId="MultistreamRecheckStep"
@@ -699,6 +707,7 @@
                         </Border>
 
                         <StackPanel Visibility="{Binding IsAccessTabSelected, Converter={StaticResource BoolToVisibility}}"
+                                    IsEnabled="{Binding CanEditCurrentStep}"
                                     AutomationProperties.AutomationId="MultistreamStep1Expanded">
                             <ItemsControl x:Name="PlatformSettingsHost"
                                           ItemsSource="{Binding PlatformSettings}"
@@ -707,13 +716,21 @@
                         </StackPanel>
 
                         <StackPanel Visibility="{Binding IsAccountsTabSelected, Converter={StaticResource BoolToVisibility}}"
+                                    IsEnabled="{Binding CanEditCurrentStep}"
                                     AutomationProperties.AutomationId="MultistreamStep2Expanded">
                             <ContentControl x:Name="PlatformAccountsHost"
                                             Content="{Binding Accounts}"
                                             Focusable="False" />
                         </StackPanel>
 
+                        <ItemsControl ItemsSource="{Binding PlatformLifecycleSettings}"
+                                      ItemTemplate="{StaticResource SettingsBlockTemplate}"
+                                      Visibility="{Binding IsPlatformSettingsTabSelected, Converter={StaticResource BoolToVisibility}}"
+                                      AutomationProperties.AutomationId="MultistreamPlatformSettings"
+                                      Focusable="False" />
+
                         <StackPanel AutomationProperties.AutomationId="MultistreamStep3Section"
+                                    IsEnabled="{Binding CanEditCurrentStep}"
                                     Visibility="{Binding IsChannelsTabSelected, Converter={StaticResource BoolToVisibility}}">
                             <ContentControl x:Name="ChannelEditor"
                                             Content="{Binding Catalog}"

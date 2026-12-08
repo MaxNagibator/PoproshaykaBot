@@ -55,9 +55,12 @@ public static class SectionKeys
     public const string MultistreamTwitchStep1 = Multistream + ":twitch-step1";
     public const string MultistreamTwitchStep2 = Multistream + ":twitch-step2";
     public const string MultistreamTwitchStep3 = Multistream + ":twitch-step3";
+    public const string MultistreamTwitchSettings = Multistream + ":twitch-settings";
+    public const string MultistreamAccountsChecking = Multistream + ":accounts-checking";
     public const string MultistreamYouTubeStep1 = Multistream + ":youtube-step1";
     public const string MultistreamYouTubeStep2 = Multistream + ":youtube-step2";
     public const string MultistreamYouTubeStep3Multi = Multistream + ":youtube-step3-multi";
+    public const string MultistreamYouTubeSettings = Multistream + ":youtube-settings";
     public const string MultistreamYouTubeError = Multistream + ":youtube-error";
     public const string MultistreamAutomationProfiles = Multistream + ":automation-profiles";
     public const string MultistreamAutomationRules = Multistream + ":automation-rules";
@@ -116,10 +119,13 @@ public static class SectionKeys
         MultistreamTwitchStep1,
         MultistreamTwitchStep2,
         MultistreamTwitchStep3,
+        MultistreamTwitchSettings,
+        MultistreamAccountsChecking,
         MultistreamReady,
         MultistreamYouTubeStep1,
         MultistreamYouTubeStep2,
         MultistreamYouTubeStep3Multi,
+        MultistreamYouTubeSettings,
         MultistreamYouTubeError,
         MultistreamAutomationProfiles,
         MultistreamAutomationRules,

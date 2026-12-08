@@ -61,6 +61,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     private StreamingPlatform _selectedPlatform = StreamingPlatform.Twitch;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEditAccountCards))]
     [NotifyCanExecuteChangedFor(nameof(AuthorizeCombinedCommand), nameof(AuthorizeBotCommand), nameof(AuthorizeBroadcasterCommand), nameof(CancelAuthorizationCommand))]
     private bool _isAuthorizing;
 
@@ -155,6 +156,10 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     public int AccountCount => Accounts.Count;
 
     public bool HasAccounts => Accounts.Count > 0;
+
+    public bool HasMultipleAccounts => Accounts.Count > 1;
+
+    public bool CanEditAccountCards => !IsAuthorizing;
 
     public string PlatformDisplayName =>
         _platformRegistry?.Find(SelectedPlatform)?.DisplayName ?? PlatformVisuals.GetDisplayName(SelectedPlatform);
@@ -518,6 +523,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     {
         OnPropertyChanged(nameof(AccountCount));
         OnPropertyChanged(nameof(HasAccounts));
+        OnPropertyChanged(nameof(HasMultipleAccounts));
     }
 
     [RelayCommand]
@@ -632,7 +638,6 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             if (succeeded)
             {
                 RefreshIfPlatform(platform);
-                RaiseAccountsChanged(platform);
             }
         }
         catch (OperationCanceledException)
@@ -659,6 +664,11 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             }
 
             cts.Dispose();
+        }
+
+        if (succeeded && !_disposed && !cts.IsCancellationRequested)
+        {
+            RaiseAccountsChanged(platform);
         }
 
         if (!succeeded || !persistenceConfirmed || _disposed || cts.IsCancellationRequested || !ConnectWebChatAfterLogin || !login.SupportsWebChatSignIn
@@ -1551,6 +1561,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         }
 
         var builder = new StringBuilder();
+        var now = _timeProvider.GetUtcNow();
         builder.Append(platform).Append('|');
         builder.Append(GetStep1DependencyNotice(platform) ?? string.Empty).Append('|');
 
@@ -1572,12 +1583,14 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                     builder.Append(settings.AccessToken ?? string.Empty).Append(':')
                         .Append(settings.RefreshToken ?? string.Empty).Append(':')
                         .Append(settings.AccessTokenExpiresAt?.UtcTicks ?? 0).Append(':')
+                        .Append(settings.AccessTokenExpiresAt <= now).Append(':')
                         .Append(string.Join(",", settings.StoredScopes.OrderBy(static s => s, StringComparer.Ordinal))).Append(':')
                         .Append(string.Join(",", settings.Scopes.OrderBy(static s => s, StringComparer.Ordinal))).Append(':');
                     if (settings is YouTubeAccountSettings yt)
                     {
                         builder.Append(yt.ChannelId ?? string.Empty).Append(':')
-                            .Append(yt.RefreshTokenExpiresAtUtc?.UtcTicks ?? 0);
+                            .Append(yt.RefreshTokenExpiresAtUtc?.UtcTicks ?? 0).Append(':')
+                            .Append(yt.RefreshTokenExpiresAtUtc <= now);
                     }
                 }
                 builder.Append(';');
@@ -1604,6 +1617,8 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     public async Task<MultistreamStepCheckState> CheckPlatformAccountsAsync(
         StreamingPlatform platform,
         bool forceFullCheck,
+        bool refreshAll = false,
+        Action<int, int, string>? reportProgress = null,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -1626,14 +1641,21 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         var errors = new List<string>();
         var warnings = new List<string>();
         var optionalNotes = new List<string>();
-        var readyRoles = new List<string>();
+        var readyRoles = 0;
+        var notices = new List<(string AccountId, PlatformAuthRole Role, string ContextId, string Text, StatusSeverity Severity)>();
         var hasBotRole = false;
+        var reload = false;
+        var total = platformAccounts.Sum(account => account.Authorizations.Count);
+        var started = 0;
 
         foreach (var account in platformAccounts)
         {
             foreach (var auth in account.Authorizations)
             {
                 ct.ThrowIfCancellationRequested();
+                var roleTitle = PlatformAuthRoles.Describe(auth.Role);
+                var roleLabel = $"{roleTitle} («{account.DisplayName}»)";
+                reportProgress?.Invoke(started++, total, $"Проверяем роль «{roleTitle}» · {account.DisplayName}");
                 if (auth.Role == PlatformAuthRole.Bot)
                 {
                     hasBotRole = true;
@@ -1645,15 +1667,15 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                     continue;
                 }
 
-                var roleTitle = PlatformAuthRoles.Describe(auth.Role);
-                var roleLabel = $"{roleTitle} («{account.DisplayName}»)";
                 var uiGrant = FindUiGrant(platform, account.Key.AccountId, auth.Role, auth.ContextId);
                 var accessToken = settings.AccessToken?.Trim() ?? string.Empty;
-                var hasRefresh = !string.IsNullOrWhiteSpace(settings.RefreshToken);
+                var accessExpired = settings.AccessTokenExpiresAt <= checkedAt;
+                var refreshToken = settings.RefreshToken?.Trim() ?? string.Empty;
+                var refreshExpired = refreshToken.Length > 0
+                    && settings is YouTubeAccountSettings { RefreshTokenExpiresAtUtc: { } ytRefreshExpiry }
+                    && ytRefreshExpiry <= checkedAt;
 
-                if (settings is YouTubeAccountSettings { RefreshTokenExpiresAtUtc: { } ytRefreshExpiry }
-                    && ytRefreshExpiry <= checkedAt
-                    && hasRefresh)
+                if (refreshExpired)
                 {
                     errors.Add($"{roleLabel}: срок refresh-токена Testing OAuth истёк – переведите проект Google Cloud в «In production» и переавторизуйтесь.");
                 }
@@ -1666,45 +1688,74 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                 };
 
                 PlatformTokenValidationResult? validation = null;
-                var tokenValid = true;
-                if (string.IsNullOrWhiteSpace(accessToken))
+                var resolveIdentity = forceFullCheck
+                    || (settings is YouTubeAccountSettings yt && string.IsNullOrWhiteSpace(yt.ChannelId));
+                if (!refreshAll && !accessExpired && accessToken.Length > 0 && login is { SupportsTokenValidation: true })
                 {
-                    tokenValid = false;
-                    if (hasRefresh)
+                    validation = await login.ValidateTokenAsync(auth.Role, accessToken, resolveIdentity, ct);
+                    ct.ThrowIfCancellationRequested();
+                }
+
+                string? refreshWarning = null;
+                if ((refreshAll || accessExpired || accessToken.Length == 0 || validation?.IsRejected == true)
+                    && refreshToken.Length > 0 && !refreshExpired && login is not null)
+                {
+                    if (uiGrant is { HasManualEdits: true } or { IsWorking: true })
                     {
-                        uiGrant?.SetActionStatus("Access-токен отсутствует – обновится автоматически по refresh-токену.", StatusSeverity.Info);
-                        warnings.Add($"{roleLabel}: access-токен отсутствует, обновится по refresh-токену при подключении.");
+                        refreshWarning = "Завершите правку или действие для этой роли, затем повторите обновление.";
                     }
                     else
                     {
-                        uiGrant?.SetActionStatus("Войдите в аккаунт заново.", StatusSeverity.Error);
-                        errors.Add($"{roleLabel}: нужен повторный вход.");
-                        continue;
+                        reportProgress?.Invoke(started - 1, total, $"Обновляем вход для роли «{roleTitle}» · {account.DisplayName}");
+                        var result = await login.RefreshTokenAsync(auth.Role, auth.ContextId, refreshToken, ct);
+                        ct.ThrowIfCancellationRequested();
+                        reload = true;
+                        settings = directory.LoadAuthorization(auth.Role, auth.ContextId) ?? settings;
+                        var currentToken = settings.AccessToken?.Trim() ?? string.Empty;
+                        if (!result.Succeeded)
+                        {
+                            refreshWarning = string.IsNullOrWhiteSpace(settings.RefreshToken)
+                                ? "Срок входа истёк или доступ отозван. Войдите заново."
+                                : result.Message;
+                        }
+                        else if (!result.Persisted)
+                        {
+                            refreshWarning = "Обновление не удалось сохранить. Повторите попытку.";
+                        }
+
+                        if (result.Succeeded || !string.Equals(accessToken, currentToken, StringComparison.Ordinal))
+                        {
+                            accessToken = currentToken;
+                            validation = null;
+                        }
                     }
+                }
+
+                var tokenValid = true;
+                var notice = (Text: "Вход сохранён.", Severity: StatusSeverity.Success);
+                if (string.IsNullOrWhiteSpace(accessToken))
+                {
+                    tokenValid = false;
+                    notice = (refreshWarning ?? "Нет действующего входа. Войдите в аккаунт заново.", StatusSeverity.Error);
+                    errors.Add($"{roleLabel}: {notice.Text}");
                 }
                 else if (login is { SupportsTokenValidation: true })
                 {
-                    var resolveIdentity = forceFullCheck
-                        || (settings is YouTubeAccountSettings yt && string.IsNullOrWhiteSpace(yt.ChannelId));
-                    uiGrant?.SetActionStatus("Проверка токена…", StatusSeverity.Info);
-                    validation = await login.ValidateTokenAsync(auth.Role, accessToken, resolveIdentity, ct);
+                    validation ??= await login.ValidateTokenAsync(auth.Role, accessToken, resolveIdentity, ct);
                     ct.ThrowIfCancellationRequested();
-                    uiGrant?.SetActionStatus(validation.Message, validation.Severity);
+                    notice = (validation.Message, validation.Severity);
 
                     if (!validation.IsValid)
                     {
                         tokenValid = false;
-                        if (validation.Message.Contains("Не удалось проверить токен", StringComparison.Ordinal))
+                        if (validation.IsRejected)
                         {
-                            warnings.Add($"{roleLabel}: {validation.Message}");
-                        }
-                        else if (hasRefresh)
-                        {
-                            warnings.Add($"{roleLabel}: access-токен недействителен или истёк – нажмите «Обновить» или переавторизуйтесь.");
+                            notice = (refreshWarning ?? "Срок входа истёк. Войдите в аккаунт заново.", StatusSeverity.Error);
+                            errors.Add($"{roleLabel}: {notice.Text}");
                         }
                         else
                         {
-                            errors.Add($"{roleLabel}: токен недействителен или просрочен – выполните вход заново.");
+                            warnings.Add($"{roleLabel}: {notice.Text}");
                         }
                     }
                     else if (!string.IsNullOrWhiteSpace(validation.ResolvedAccountId)
@@ -1715,21 +1766,40 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                         var resolvedLabel = !string.IsNullOrWhiteSpace(validation.ResolvedAccountName)
                             ? $"«{validation.ResolvedAccountName}» ({validation.ResolvedAccountId})"
                             : validation.ResolvedAccountId;
-                        uiGrant?.SetActionStatus($"Токен принадлежит другому аккаунту ({resolvedLabel}).", StatusSeverity.Error);
+                        notice = ($"Токен принадлежит другому аккаунту ({resolvedLabel}).", StatusSeverity.Error);
                         errors.Add($"{roleLabel}: токен принадлежит другому аккаунту ({resolvedLabel}) – укажите токен этого аккаунта или войдите заново.");
                     }
                 }
 
+                if (tokenValid && refreshWarning is not null)
+                {
+                    notice = (refreshWarning, StatusSeverity.Warning);
+                    warnings.Add($"{roleLabel}: {notice.Text}");
+                }
+
+                notices.Add((account.Key.AccountId, auth.Role, auth.ContextId, notice.Text, notice.Severity));
                 var grantedScopes = validation?.GrantedScopes ?? settings.StoredScopes;
                 var roleErrorsBefore = errors.Count;
                 var roleWarningsBefore = warnings.Count;
                 EvaluateRoleScopes(platform, auth.Role, roleLabel, grantedScopes, errors, warnings, optionalNotes);
 
-                if (tokenValid && errors.Count == roleErrorsBefore && warnings.Count == roleWarningsBefore)
+                if (tokenValid && refreshWarning is null && !refreshExpired
+                    && errors.Count == roleErrorsBefore && warnings.Count == roleWarningsBefore)
                 {
-                    readyRoles.Add(roleLabel);
+                    readyRoles++;
                 }
             }
+        }
+
+        if (reload)
+        {
+            RefreshIfPlatform(platform);
+            RaiseAccountsChanged(platform);
+        }
+
+        foreach (var notice in notices)
+        {
+            FindUiGrant(platform, notice.AccountId, notice.Role, notice.ContextId)?.SetActionStatus(notice.Text, notice.Severity);
         }
 
         if (!hasBotRole)
@@ -1738,9 +1808,9 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         }
 
         var detailParts = new List<string>();
-        if (readyRoles.Count > 0)
+        if (readyRoles > 0)
         {
-            detailParts.Add($"Подключены: {string.Join(", ", readyRoles)}.");
+            detailParts.Add($"Подключены: {readyRoles} из {total}.");
         }
 
         detailParts.AddRange(errors);

@@ -67,13 +67,14 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private readonly Dictionary<StreamingPlatform, string?> _draftPreselectedNext = [];
     private readonly Dictionary<RoleVerifyKey, (string? AccountId, string ContextId, bool HasRoleGrant)> _lastRoleAssignments = [];
     private readonly Dictionary<RoleVerifyKey, CancellationTokenSource> _roleVerifyCts = [];
+    private readonly Dictionary<ChannelAccountRoleViewModel, RoleVerificationAttempt> _activeRoleVerifications = [];
     private readonly Dictionary<RoleVerifyKey, IUiTimer> _roleVerifyTimers = [];
     private readonly Dictionary<ChannelKey, CancellationTokenSource> _copyFeedbackCts = [];
     private readonly Dictionary<ChannelKey, IUiTimer> _copyFeedbackTimers = [];
     private CancellationTokenSource? _textEditDelayCts;
     private StreamingPlatform? _pendingTextCommitPlatform;
     private bool _suppressUpdates;
-    private bool _suppressCatalogStateChanged;
+    private int _activeChannelChecks;
     private bool _disposed;
     private int _draftGeneration;
     private string? _lastValidationWarning;
@@ -973,59 +974,37 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
         var contextId = role.ContextId;
         var accountId = role.AccountId;
-        var previousStatus = role.Status;
-        var previousSeverity = role.StatusSeverity;
-        var manageBusy = !role.IsBusy;
-        if (manageBusy)
-        {
-            role.IsBusy = true;
-        }
-
+        var previous = _activeRoleVerifications.GetValueOrDefault(role);
+        var attempt = previous is not null && previous.ContextId == contextId && previous.AccountId == accountId
+            ? previous with { }
+            : new RoleVerificationAttempt(contextId, accountId, role.Status, role.StatusSeverity);
+        _activeRoleVerifications[role] = attempt;
+        role.IsBusy = true;
         role.SetStatus("Проверяем доступ…", StatusSeverity.Info);
         _logger?.ChannelRoleVerificationStarted(role.Role, item.ChannelId, item.Platform);
-        ChannelAccessVerification result;
         try
         {
-            result = await adapter.VerifyChannelAccessAsync(new(item.Platform, item.ChannelId), role.Role, contextId, ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            if (_allChannels.Contains(item) && contextId == role.ContextId && accountId == role.AccountId)
+            ChannelAccessVerification result;
+            try
             {
-                role.SetStatus(previousStatus, previousSeverity);
+                result = await adapter.VerifyChannelAccessAsync(new(item.Platform, item.ChannelId), role.Role, contextId, ct);
             }
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            result = new(false, null, "Проверка отменена.");
-        }
-        catch (Exception exception)
-        {
-            _logger?.ChannelRoleVerificationFailed(role.Role, item.ChannelId, item.Platform, exception.GetType().Name);
-            result = new(false, null, StreamingErrorMessages.SafeMessage(exception));
-        }
-        finally
-        {
-            if (manageBusy)
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                role.IsBusy = false;
+                result = new(false, null, "Проверка отменена.");
             }
-        }
-
-        if (ct.IsCancellationRequested || _disposed)
-        {
-            if (_allChannels.Contains(item) && contextId == role.ContextId && accountId == role.AccountId)
+            catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                role.SetStatus(previousStatus, previousSeverity);
+                _logger?.ChannelRoleVerificationFailed(role.Role, item.ChannelId, item.Platform, exception.GetType().Name);
+                result = new(false, null, StreamingErrorMessages.SafeMessage(exception));
             }
 
             ct.ThrowIfCancellationRequested();
-            return;
-        }
+            if (_disposed || !CanApplyResult())
+            {
+                return;
+            }
 
-        if (_allChannels.Contains(item) && contextId == role.ContextId && accountId == role.AccountId)
-        {
             if (!result.IsAllowed || string.IsNullOrWhiteSpace(result.SubjectId) || accountId != result.SubjectId)
             {
                 _logger?.ChannelRoleVerificationDenied(role.Role, item.ChannelId, item.Platform);
@@ -1034,6 +1013,28 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             role.SetVerification(result);
             OnPropertyChanged(nameof(HasPendingRoleVerification));
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (CanApplyResult())
+            {
+                role.SetStatus(attempt.PreviousStatus, attempt.PreviousSeverity);
+            }
+
+            throw;
+        }
+        finally
+        {
+            if (IsCurrentAttempt())
+            {
+                _activeRoleVerifications.Remove(role);
+                role.IsBusy = false;
+            }
+        }
+
+        bool IsCurrentAttempt() => ReferenceEquals(_activeRoleVerifications.GetValueOrDefault(role), attempt);
+
+        bool CanApplyResult() =>
+            IsCurrentAttempt() && _allChannels.Contains(item) && contextId == role.ContextId && accountId == role.AccountId;
     }
 
     private async Task SetActiveAsync(ChannelCatalogItemViewModel item)
@@ -1665,7 +1666,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
         OnPropertyChanged(nameof(HasPendingRoleVerification));
         Edited?.Invoke(this, EventArgs.Empty);
-        if (!_suppressCatalogStateChanged)
+        if (_activeChannelChecks == 0)
         {
             CatalogStateChanged?.Invoke(changedPlatform ?? SelectedPlatform);
         }
@@ -1715,6 +1716,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     public async Task<MultistreamStepCheckState> CheckPlatformChannelsAsync(
         StreamingPlatform platform,
         bool force,
+        Action<int, int, string>? reportProgress = null,
         CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -1733,13 +1735,15 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         var verifiedCount = 0;
         var skippedQuotaCount = 0;
         var verifiedAnyNow = false;
+        var started = 0;
 
-        _suppressCatalogStateChanged = true;
+        _activeChannelChecks++;
         try
         {
             foreach (var channel in channels)
             {
                 ct.ThrowIfCancellationRequested();
+                reportProgress?.Invoke(started++, channels.Length, $"Проверяем канал «{channel.DisplayName}»");
                 if (!string.IsNullOrWhiteSpace(channel.ObsOutputDuplicateWarning))
                 {
                     warnings.Add($"Канал «{channel.DisplayName}»: {channel.ObsOutputDuplicateWarning}");
@@ -1797,7 +1801,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
         finally
         {
-            _suppressCatalogStateChanged = false;
+            _activeChannelChecks--;
         }
 
         if (verifiedAnyNow)
@@ -1827,6 +1831,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     }
 
     private readonly record struct RoleVerifyKey(StreamingPlatform Platform, string ChannelId, PlatformAuthRole Role);
+
+    private sealed record RoleVerificationAttempt(string ContextId, string? AccountId, string PreviousStatus, StatusSeverity PreviousSeverity);
 
     private void RefreshObsOutputDuplicateWarnings(StreamingPlatform platform)
     {
@@ -1867,7 +1873,7 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
     private bool _suppressTextDebounce;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(AutomationSummary), nameof(EditorHeading))]
+    [NotifyPropertyChangedFor(nameof(AutomationSummary))]
     private string _displayName;
 
     [ObservableProperty]
@@ -1945,8 +1951,6 @@ public sealed partial class ChannelCatalogItemViewModel : ObservableObject
     public StreamingPlatform Platform { get; }
 
     public string ChannelId { get; }
-
-    public string EditorHeading => $"Настройка канала «{DisplayName}»";
 
     public bool SupportsMonitoring { get; }
 

@@ -258,7 +258,7 @@ public sealed class YouTubeAccountLogin(
             var info = await youtubeOAuth.ValidateAsync(token, resolveIdentity, ct);
             if (info is null)
             {
-                return new("Токен недействителен или просрочен.", StatusSeverity.Error, false);
+                return new("Токен недействителен или просрочен.", StatusSeverity.Error, false, IsRejected: true);
             }
 
             var subject = !string.IsNullOrWhiteSpace(info.ChannelTitle)

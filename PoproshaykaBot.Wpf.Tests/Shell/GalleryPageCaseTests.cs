@@ -171,6 +171,7 @@ public class GalleryPageCaseTests
             [MultistreamPlatformStep.Access] = [SectionKeys.MultistreamTwitchStep1, SectionKeys.MultistreamYouTubeStep1],
             [MultistreamPlatformStep.Accounts] = [SectionKeys.MultistreamTwitchStep2, SectionKeys.MultistreamYouTubeStep2],
             [MultistreamPlatformStep.Channels] = [SectionKeys.MultistreamTwitchStep3, SectionKeys.MultistreamYouTubeStep3Multi],
+            [MultistreamPlatformStep.Settings] = [SectionKeys.MultistreamTwitchSettings, SectionKeys.MultistreamYouTubeSettings],
         };
 
         var automationTabCases = new Dictionary<MultistreamAutomationTab, string>

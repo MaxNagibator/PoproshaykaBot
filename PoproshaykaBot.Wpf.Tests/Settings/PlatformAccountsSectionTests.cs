@@ -882,6 +882,8 @@ public sealed class PlatformAccountsSectionTests
         host.Arrange(new Rect(0, 0, 820, 900));
         host.UpdateLayout();
 
+        ((Expander)view.FindName("LoginOptions")!).IsExpanded = true;
+        host.UpdateLayout();
         var buttons = FindDescendants<Button>(view).Where(IsEffectivelyVisible).ToArray();
         var checkboxes = FindDescendants<CheckBox>(view).Where(IsEffectivelyVisible).ToArray();
         var texts = FindDescendants<TextBlock>(view).Where(IsEffectivelyVisible).Select(t => t.Text).ToArray();
@@ -1336,6 +1338,8 @@ public sealed class PlatformAccountsSectionTests
     [Apartment(ApartmentState.STA)]
     public void YouTube_card_shows_testing_oauth_warning_only_when_refresh_token_expiry_is_present()
     {
+        PackScheme.Ensure();
+        TestResources.Ensure();
         var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "yt-testing-channels.json"));
         var ytAccounts = new YouTubeAccountsStore(filePath: Path.Combine(_dir.FullName, "yt-testing-accounts.json"));
         var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.Zero);
@@ -1384,9 +1388,16 @@ public sealed class PlatformAccountsSectionTests
         view.Arrange(new Rect(0, 0, 760, 1200));
         view.UpdateLayout();
 
-        var textBlocks = FindVisualChildren<TextBlock>(view).Select(static tb => tb.Text).ToArray();
-        Assert.That(textBlocks, Has.Some.Contains("Войти (бот + стример)"));
-        Assert.That(textBlocks, Has.Some.Contains("разделяйте роли"));
+        var login = FindVisualChildren<Button>(view).Single(button =>
+            System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "PlatformAccountsAuthorize");
+        var roleCommands = login.ContextMenu.Items.Cast<MenuItem>()
+            .Select(item => item.GetBindingExpression(MenuItem.CommandProperty)?.ParentBinding.Path.Path);
+        Assert.That(roleCommands, Is.EqualTo(new[]
+        {
+            nameof(vm.AuthorizeCombinedCommand),
+            nameof(vm.AuthorizeBotCommand),
+            nameof(vm.AuthorizeBroadcasterCommand),
+        }));
     }
 
     private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject

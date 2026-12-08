@@ -416,10 +416,11 @@
                         <ContentControl.ContentTemplate>
                             <DataTemplate DataType="{x:Type vm:ChannelCatalogItemViewModel}">
                                 <StackPanel Grid.IsSharedSizeScope="True">
-                                    <WrapPanel Margin="0,0,0,2" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding EditorHeading}"
+                                    <WrapPanel Margin="0,0,0,8" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding DisplayName}"
                                                    Style="{StaticResource Form.SectionTitle}"
                                                    FontSize="{DynamicResource Font.Size.M}"
+                                                   AutomationProperties.HeadingLevel="Level2"
                                                    VerticalAlignment="Center"
                                                    Margin="0,0,8,0" />
                                         <Button Command="{Binding CopyChannelIdCommand}"
@@ -486,12 +487,6 @@
                                             </StackPanel>
                                         </Button>
                                     </WrapPanel>
-                                    <TextBlock Text="Изменения сохраняются автоматически."
-                                               Style="{StaticResource Form.Hint}"
-                                               FontSize="{DynamicResource Font.Size.Caption}"
-                                               Margin="0,2,0,14"
-                                               AutomationProperties.AutomationId="ChannelEditorAutosaveHint" />
-
                                     <Grid Margin="0,0,0,14">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition>
