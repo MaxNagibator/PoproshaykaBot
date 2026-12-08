@@ -76,7 +76,7 @@ internal sealed class YouTubeChatIngestionService(
     private IDisposable? _broadcastSub;
     private IDisposable? _authSub;
     private bool _settingsSubscribed;
-    private bool _ingestionPublished;
+    private string? _ingestionChannelId;
 
     private YouTubeChatSessionCursor? _cursor;
     private ConnectionState _state = ConnectionState.Disconnected;
@@ -704,14 +704,22 @@ internal sealed class YouTubeChatIngestionService(
             : MinimumStreamReconnectFloor;
         var lastPollingInterval = defaultPolling;
         var sawChatEnded = false;
-        var startedPublished = false;
 
         lock (_sync)
         {
-            _state = ConnectionState.Connected;
+            var needsConfirmation = _ingestionChannelId is null || _transport != mappedTransport;
+            if (_state == ConnectionState.Disconnected || (_state == ConnectionState.Connected && needsConfirmation))
+            {
+                _state = ConnectionState.Connecting;
+                _connectedSince = null;
+            }
+
             _transport = mappedTransport;
-            _issue = ChatReadIssue.None;
-            _connectedSince ??= openedAt;
+            if (_state == ConnectionState.Connecting)
+            {
+                _issue = ChatReadIssue.None;
+            }
+
             _pollingInterval = null;
         }
 
@@ -743,12 +751,20 @@ internal sealed class YouTubeChatIngestionService(
                 transitionCommitted = true;
                 await CommitTransportTransitionAsync(cursor, selectedTransport, target.Mode, channelLabel, broadcast.ChannelId, loopCt)
                     .ConfigureAwait(false);
-            }
 
-            if (!startedPublished)
-            {
-                startedPublished = true;
-                await MarkIngestionStartedAsync(timeProvider.GetUtcNow(), loopCt).ConfigureAwait(false);
+                var receivedAt = timeProvider.GetUtcNow();
+                lock (_sync)
+                {
+                    if (origin.IsCurrent)
+                    {
+                        _state = ConnectionState.Connected;
+                        _issue = ChatReadIssue.None;
+                        _connectedSince ??= receivedAt;
+                    }
+                }
+
+                await PublishChatStatusIfChangedAsync(loopCt).ConfigureAwait(false);
+                await MarkIngestionStartedAsync(origin, receivedAt, loopCt).ConfigureAwait(false);
             }
 
             _compositeReader?.RecordSuccess(selectedTransport);
@@ -1177,24 +1193,23 @@ internal sealed class YouTubeChatIngestionService(
         return boundedDelay;
     }
 
-    private Task MarkIngestionStartedAsync(DateTimeOffset at, CancellationToken ct)
+    private Task MarkIngestionStartedAsync(ChatOrigin origin, DateTimeOffset at, CancellationToken ct)
     {
-        string? channelId;
+        var channelId = origin.Channel.ChannelId;
         lock (_sync)
         {
-            if (_ingestionPublished)
+            if (!origin.IsCurrent || _ingestionChannelId is not null)
             {
                 return Task.CompletedTask;
             }
 
-            _ingestionPublished = true;
-            channelId = _origin?.Channel.ChannelId;
+            _ingestionChannelId = channelId;
         }
 
         return eventBus.PublishAsync(new ChatIngestionStarted(StreamingPlatform.YouTube, at, channelId), ct);
     }
 
-    private Task MarkIngestionStoppedAsync(DateTimeOffset at, CancellationToken ct)
+    private Task MarkIngestionStoppedAsync(DateTimeOffset at, CancellationToken ct, ChatOrigin? obsoleteOrigin = null)
     {
         TaskCompletionSource? ownedTcs = null;
         Task? inFlightStop = null;
@@ -1203,15 +1218,20 @@ internal sealed class YouTubeChatIngestionService(
 
         lock (_sync)
         {
-            channelId = _origin?.Channel.ChannelId;
+            if (obsoleteOrigin is not null && !ReferenceEquals(_origin, obsoleteOrigin))
+            {
+                return Task.CompletedTask;
+            }
+
+            channelId = _ingestionChannelId;
             CloseOrigin();
-            if (!_ingestionPublished)
+            if (channelId is null)
             {
                 inFlightStop = _pendingIngestionStopTask;
             }
             else
             {
-                _ingestionPublished = false;
+                _ingestionChannelId = null;
                 generation = ++_ingestionStopGeneration;
                 ownedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _pendingIngestionStopTask = ownedTcs.Task;
@@ -1297,7 +1317,7 @@ internal sealed class YouTubeChatIngestionService(
     {
         CancellationTokenSource? streamCts = null;
         Task? activeReadTask = null;
-        var shouldStopIngestion = false;
+        ChatOrigin? obsoleteOrigin = null;
 
         lock (_sync)
         {
@@ -1319,9 +1339,12 @@ internal sealed class YouTubeChatIngestionService(
             }
 
             var activeKey = GetBroadcastKey(@event.ActiveBroadcast);
-            shouldStopIngestion = activeKey is null
+            if (activeKey is null
                 || (_cursor is not null
-                    && !string.Equals(_cursor.LiveChatId, activeKey, StringComparison.Ordinal));
+                    && !string.Equals(_cursor.LiveChatId, activeKey, StringComparison.Ordinal)))
+            {
+                obsoleteOrigin = _origin;
+            }
         }
 
         if (streamCts is not null)
@@ -1340,10 +1363,10 @@ internal sealed class YouTubeChatIngestionService(
             await activeReadTask.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        if (shouldStopIngestion)
+        if (obsoleteOrigin is not null)
         {
-            await ClearAndAwaitHoldDrainAsync().ConfigureAwait(false);
-            await MarkIngestionStoppedAsync(timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            await ClearAndAwaitHoldDrainAsync(obsoleteOrigin).ConfigureAwait(false);
+            await MarkIngestionStoppedAsync(timeProvider.GetUtcNow(), cancellationToken, obsoleteOrigin).ConfigureAwait(false);
         }
 
         Wake();
@@ -1411,7 +1434,7 @@ internal sealed class YouTubeChatIngestionService(
     private void CloseOrigin()
     {
         _origin?.Close();
-        _origin = null;
+        // A switch can finish after the next origin is created. Keep the closed identity for its cleanup.
         _originBroadcast = null;
     }
 
@@ -1756,18 +1779,26 @@ internal sealed class YouTubeChatIngestionService(
         }
     }
 
-    private async Task ClearAndAwaitHoldDrainAsync()
+    private async Task ClearAndAwaitHoldDrainAsync(ChatOrigin? obsoleteOrigin = null)
     {
         CancellationTokenSource? holdDrainCts;
         Task? holdDrainTask;
 
-        lock (_holdSync)
+        lock (_sync)
         {
-            _heldCandidates.Clear();
-            holdDrainCts = _holdDrainCts;
-            _holdDrainCts = null;
-            holdDrainTask = _holdDrainTask;
-            _holdDrainTask = null;
+            if (obsoleteOrigin is not null && !ReferenceEquals(_origin, obsoleteOrigin))
+            {
+                return;
+            }
+
+            lock (_holdSync)
+            {
+                _heldCandidates.Clear();
+                holdDrainCts = _holdDrainCts;
+                _holdDrainCts = null;
+                holdDrainTask = _holdDrainTask;
+                _holdDrainTask = null;
+            }
         }
 
         if (holdDrainCts is not null)
