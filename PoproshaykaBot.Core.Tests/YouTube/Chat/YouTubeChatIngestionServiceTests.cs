@@ -727,6 +727,40 @@ public class YouTubeChatIngestionServiceTests
     }
 
     [Test]
+    public async Task HistoricalBatch_Is_Imported_Once_When_Revoked_Broadcast_Returns()
+    {
+        var historyEvents = new List<RawChatHistoryReceived>();
+        using var subscription = _eventBus.Subscribe<RawChatHistoryReceived>(historyEvents.Add);
+        var broadcast = new YouTubeBroadcastSummary("vid-1", ChannelId, "YTBroadcaster", "chat-1", "Live", _clock.UtcNow);
+        var source = new MutableBroadcastSource { CurrentBroadcast = broadcast };
+        var historicalMessage = TextItem("history-1", _clock.UtcNow.AddMinutes(-1), "past message");
+        var batch = new YouTubeLiveChatBatch([historicalMessage], "tok-1", TimeSpan.FromSeconds(5), null);
+        var streamClient = new FakeStreamClient(_ => [batch]);
+        var pollingClient = new FakePollingClient((_, _) => throw new InvalidOperationException("Unexpected REST polling"));
+        var sentMessageTracker = Substitute.For<IYouTubeSentMessageTracker>();
+        sentMessageTracker.Contains(historicalMessage.Id, broadcast.LiveChatId).Returns(_ =>
+        {
+            source.CurrentBroadcast = null;
+            return false;
+        });
+
+        using var ingestion = CreateIngestion(streamClient, pollingClient, source, sentMessageTracker);
+
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+
+        Assert.That(source.CurrentBroadcast, Is.Null);
+        Assert.That(historyEvents, Is.Empty);
+        sentMessageTracker.Contains(historicalMessage.Id, broadcast.LiveChatId).Returns(false);
+        source.CurrentBroadcast = broadcast;
+
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+
+        Assert.That(historyEvents.SelectMany(static e => e.Messages).Select(static m => m.Message.Id),
+            Is.EqualTo(new[] { historicalMessage.Id }));
+    }
+
+    [Test]
     public async Task YouTubeChatPlatform_IsEnabled_And_IsConnected_Reflect_Debug_Session_And_Broadcast()
     {
         var targetProvider = Substitute.For<ITargetChannelProvider>();
@@ -1813,12 +1847,13 @@ public class YouTubeChatIngestionServiceTests
     private YouTubeChatIngestionService CreateIngestion(
         IYouTubeLiveChatStreamClient streamClient,
         IYouTubeLiveChatPollingClient pollingClient,
-        IYouTubeActiveBroadcastSource? broadcastSource = null)
+        IYouTubeActiveBroadcastSource? broadcastSource = null,
+        IYouTubeSentMessageTracker? sentMessageTracker = null)
     {
         return new(
             streamClient,
             pollingClient,
-            new YouTubeChatMessageMapper(),
+            new YouTubeChatMessageMapper(sentMessageTracker),
             broadcastSource ?? _streamMonitor,
             _sessionContext,
             _authService,

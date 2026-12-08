@@ -964,12 +964,6 @@ internal sealed class YouTubeChatIngestionService(
 
         foreach (var item in batchResult.HistoricalItems)
         {
-            if (item.Kind == YouTubeLiveChatItemKind.ChatEnded)
-            {
-                sawChatEnded = true;
-                continue;
-            }
-
             var itemTimestampUtc = item.PublishedAtUtc ?? cursor.BoundaryUtc;
 
             if (item.Moderation is { } moderation)
@@ -989,7 +983,6 @@ internal sealed class YouTubeChatIngestionService(
                     }
                 }
 
-                cursor.MarkSeen(item);
                 continue;
             }
 
@@ -998,8 +991,6 @@ internal sealed class YouTubeChatIngestionService(
             {
                 historicalMessages.Add((mapped.Message, itemTimestampUtc));
             }
-
-            cursor.MarkSeen(item);
         }
 
         if (origin.IsCurrent && IsBroadcastCurrent(broadcast))
@@ -1016,6 +1007,11 @@ internal sealed class YouTubeChatIngestionService(
                 {
                     await eventBus.PublishAsync(new RawChatModerationReceived(historyScope, action), ct).ConfigureAwait(false);
                 }
+            }
+
+            foreach (var item in batchResult.HistoricalItems)
+            {
+                cursor.MarkSeen(item);
             }
         }
 
