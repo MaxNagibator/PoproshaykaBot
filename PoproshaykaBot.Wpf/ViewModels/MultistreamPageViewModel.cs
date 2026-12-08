@@ -568,7 +568,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         || _autosave.HasFailedWrites
         || _autosave.HasPendingWork
         || Accounts?.HasPendingManualEdits == true
-        || Catalog?.HasPendingTextEdits == true
+        || Catalog?.HasPendingEdits == true
         || Catalog?.HasPendingRoleVerification == true;
 
     public string UnsavedChangesSubject => "На странице «Каналы и профили» есть несохранённые изменения.";
@@ -1092,7 +1092,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         }
 
         if (string.IsNullOrEmpty(e.PropertyName)
-            || e.PropertyName is nameof(ChannelCatalogSettingsSectionViewModel.HasPendingTextEdits)
+            || e.PropertyName is nameof(ChannelCatalogSettingsSectionViewModel.HasPendingEdits)
                 or nameof(ChannelCatalogSettingsSectionViewModel.HasPendingRoleVerification))
         {
             OnPropertyChanged(nameof(HasUnsavedChanges));
@@ -1536,8 +1536,7 @@ public sealed partial class MultistreamPageViewModel : ObservableObject, IPageHe
         _stepCheck.CancelActiveCheck();
         _autosave.DiscardInvalidDrafts();
         Accounts?.DiscardUnsavedManualEdits();
-        Catalog?.FlushPendingEdits();
-        Catalog?.DiscardPendingRoleVerifications();
+        Catalog?.DiscardPendingEdits();
         RefreshStepStates();
         OnPropertyChanged(nameof(HasUnsavedChanges));
         SelectedPlatformStep = ResolveAvailableStep(currentStep);

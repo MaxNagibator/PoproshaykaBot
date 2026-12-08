@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -72,7 +73,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private readonly Dictionary<ChannelKey, CancellationTokenSource> _copyFeedbackCts = [];
     private readonly Dictionary<ChannelKey, IUiTimer> _copyFeedbackTimers = [];
     private CancellationTokenSource? _textEditDelayCts;
-    private StreamingPlatform? _pendingTextCommitPlatform;
+    private StreamingPlatform? _pendingCommitPlatform;
+    private bool _pendingApplyActive;
     private bool _suppressUpdates;
     private int _activeChannelChecks;
     private bool _disposed;
@@ -194,14 +196,14 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     public event Action<StreamingPlatform>? CatalogStateChanged;
 
-    public bool HasPendingTextEdits => _pendingTextCommitPlatform.HasValue;
+    public bool HasPendingEdits => _pendingCommitPlatform.HasValue;
 
     public bool HasPendingRoleVerification =>
         _allChannels.Any(static channel => channel.Roles.Any(static role => role.IsPendingVerification));
 
-    public void DiscardPendingRoleVerifications()
+    public void DiscardPendingEdits()
     {
-        if (_disposed || !HasPendingRoleVerification)
+        if (_disposed || !(HasPendingEdits || HasPendingRoleVerification))
         {
             return;
         }
@@ -418,6 +420,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             _suppressUpdates = false;
         }
 
+        ClearPendingCommit();
         OnPropertyChanged(nameof(HasPendingRoleVerification));
     }
 
@@ -940,7 +943,6 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         {
             RefreshAccountOptions(platform);
         }
-        StopTextDebounce();
         CommitCatalogChange(applyActive: isFirstForPlatform, changedPlatform: platform);
         return vm;
     }
@@ -1064,7 +1066,6 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         RefreshPreselectedNextFlags(item.Platform);
-        StopTextDebounce();
         CommitCatalogChange(applyActive: _switchCoordinator is null, changedPlatform: item.Platform);
     }
 
@@ -1136,7 +1137,6 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         RefreshPlatformView();
-        StopTextDebounce();
         CommitCatalogChange(applyActive: !switchedViaCoordinator, changedPlatform: item.Platform);
     }
 
@@ -1277,12 +1277,11 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     public void FlushPendingEdits()
     {
-        if (_disposed || _pendingTextCommitPlatform is not { } platform)
+        if (_disposed || _pendingCommitPlatform is not { } platform)
         {
             return;
         }
 
-        StopTextDebounce();
         CommitCatalogChange(applyActive: false, changedPlatform: platform);
     }
 
@@ -1313,7 +1312,6 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             return;
         }
 
-        StopTextDebounce();
         CommitCatalogChange(applyActive: false, changedPlatform: SelectedPlatform);
     }
 
@@ -1342,7 +1340,6 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             }
         }
 
-        StopTextDebounce();
         CommitCatalogChange(applyActive: false, changedPlatform: item.Platform);
     }
 
@@ -1370,7 +1367,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         StopTextDebounce();
-        _pendingTextCommitPlatform = platform;
+        SetPendingCommitPlatform(platform);
         if (_textEditDebounceDelay <= TimeSpan.Zero)
         {
             FlushPendingEdits();
@@ -1397,7 +1394,6 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     private void StopTextDebounce()
     {
-        _pendingTextCommitPlatform = null;
         _textEditTimer?.Stop();
         var cts = _textEditDelayCts;
         _textEditDelayCts = null;
@@ -1412,6 +1408,22 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             }
 
             cts.Dispose();
+        }
+    }
+
+    private void ClearPendingCommit()
+    {
+        _pendingApplyActive = false;
+        SetPendingCommitPlatform(null);
+    }
+
+    private void SetPendingCommitPlatform(StreamingPlatform? platform)
+    {
+        var wasPending = HasPendingEdits;
+        _pendingCommitPlatform = platform;
+        if (wasPending != HasPendingEdits)
+        {
+            OnPropertyChanged(nameof(HasPendingEdits));
         }
     }
 
@@ -1643,32 +1655,50 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
     }
 
-    private void CommitCatalogChange(bool applyActive, StreamingPlatform? changedPlatform = null)
+    private void CommitCatalogChange(bool applyActive, StreamingPlatform changedPlatform)
     {
         if (_suppressUpdates)
         {
             return;
         }
 
+        const string writeFailed = "Не удалось записать изменения. Они останутся в черновике.";
+        StopTextDebounce();
+        _pendingApplyActive |= applyActive;
+        SetPendingCommitPlatform(changedPlatform);
+        if (StatusNotice == writeFailed)
+        {
+            StatusNotice = null;
+        }
+
         RefreshObsOutputDuplicateWarnings(SelectedPlatform);
         RefreshValidationNotice();
-
         RefreshPreselectedNextOptions();
-        var written = _catalogStore.Mutate(settings => ApplyTo(settings, applyActive));
+        bool written;
+        try
+        {
+            written = _catalogStore.Mutate(settings => ApplyTo(settings, _pendingApplyActive));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            written = false;
+        }
+
         if (written)
         {
             AcceptSavedCatalog(_catalogStore.Load());
+            ClearPendingCommit();
         }
         else
         {
-            SetNotice("Изменения приняты в памяти до перезапуска – записать в файл не удалось.", StatusSeverity.Warning);
+            SetNotice(writeFailed, StatusSeverity.Warning);
         }
 
         OnPropertyChanged(nameof(HasPendingRoleVerification));
         Edited?.Invoke(this, EventArgs.Empty);
         if (_activeChannelChecks == 0)
         {
-            CatalogStateChanged?.Invoke(changedPlatform ?? SelectedPlatform);
+            CatalogStateChanged?.Invoke(changedPlatform);
         }
     }
 

@@ -1,5 +1,6 @@
 ﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Input;
@@ -26,6 +27,8 @@ namespace PoproshaykaBot.Wpf.ViewModels.Settings;
 
 public sealed partial class PlatformAccountsSectionViewModel : ObservableObject, IDisposable
 {
+    private const string ManualWriteFailedNotice = "Не удалось записать правки токена. Они останутся в черновике.";
+
     private readonly ChannelCatalogStore _catalogStore;
     private readonly SettingsManager? _settingsManager;
     private readonly YouTubeSettingsStore? _youtubeSettingsStore;
@@ -348,6 +351,11 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     {
         StopManualEditDebounce();
         _unsavedDrafts.Clear();
+        if (StatusNotice == ManualWriteFailedNotice)
+        {
+            StatusNotice = null;
+        }
+
         LoadInternal(dropDraft: null, captureCurrentDrafts: false);
         OnPropertyChanged(nameof(HasPendingManualEdits));
     }
@@ -1050,7 +1058,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return Task.CompletedTask;
         }
 
-        var result = login.SaveManualEdits(grant.Role, grant.ContextId, new(
+        var result = TryWriteManualEdits(login, grant.Role, grant.ContextId, new(
             grant.IsAccessTokenEdited,
             grant.AccessTokenValue,
             grant.InitialAccessToken,
@@ -1059,6 +1067,11 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             grant.InitialRefreshToken,
             grant.IsScopesEdited,
             grant.ScopesText));
+
+        if (result is null)
+        {
+            return Task.CompletedTask;
+        }
 
         RefreshIfPlatform(grant.Platform, dropDraft: new(grant.Platform, grant.Role, grant.ContextId));
         if (result.Conflict || !result.Applied)
@@ -1069,17 +1082,38 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
         AccountsChanged?.Invoke(this, grant.Platform);
         AccountStateChanged?.Invoke(grant.Platform);
-        if (result.Written && IsAuthorizationPersisted(grant.Platform, grant.Role, grant.ContextId, grant.AccountId))
+        if (IsAuthorizationPersisted(grant.Platform, grant.Role, grant.ContextId, grant.AccountId))
         {
             SetNotice($"Правки токена ({grant.RoleTitle}, «{grant.AccountDisplayName}») сохранены. Запись проверена.", StatusSeverity.Success);
         }
         else
         {
-            SetNotice(result.Written ? "Не удалось подтвердить запись правок на диске." : "Правки приняты в памяти до перезапуска.",
-                StatusSeverity.Warning);
+            SetNotice("Не удалось подтвердить запись правок на диске.", StatusSeverity.Warning);
         }
 
         return Task.CompletedTask;
+    }
+
+    private PlatformManualEditResult? TryWriteManualEdits(
+        IPlatformAccountLogin login, PlatformAuthRole role, string contextId, PlatformManualTokenEdits edits)
+    {
+        PlatformManualEditResult? result;
+        try
+        {
+            result = login.SaveManualEdits(role, contextId, edits);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            result = null;
+        }
+
+        if (result is { Applied: false } or { Written: true })
+        {
+            return result;
+        }
+
+        SetNotice(ManualWriteFailedNotice, StatusSeverity.Warning);
+        return null;
     }
 
     private bool IsAuthorizationPersisted(StreamingPlatform platform, PlatformAuthRole role, string contextId, string accountId) =>
@@ -1506,7 +1540,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                 continue;
             }
 
-            var result = login.SaveManualEdits(key.Role, key.ContextId, new(
+            var result = TryWriteManualEdits(login, key.Role, key.ContextId, new(
                 accessEdited,
                 draft.AccessToken ?? string.Empty,
                 draft.InitialAccessToken,
@@ -1515,6 +1549,11 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                 draft.InitialRefreshToken,
                 scopesEdited,
                 draft.ScopesText ?? string.Empty));
+
+            if (result is null)
+            {
+                continue;
+            }
 
             if (result.Applied || !result.Conflict)
             {
@@ -1525,6 +1564,11 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             {
                 RaiseAccountsChanged(key.Platform);
             }
+        }
+
+        if (!HasPendingManualEdits && StatusNotice == ManualWriteFailedNotice)
+        {
+            StatusNotice = null;
         }
 
         OnPropertyChanged(nameof(HasPendingManualEdits));

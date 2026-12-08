@@ -707,7 +707,7 @@ public sealed class MultistreamLayoutTests
         System.Windows.Data.BindingOperations.GetBindingExpression(obsCombo, ComboBox.TextProperty)!.UpdateSource();
         Assert.Multiple(() =>
         {
-            Assert.That(harness.Editor.HasPendingTextEdits, Is.True);
+            Assert.That(harness.Editor.HasPendingEdits, Is.True);
             Assert.That(harness.Editor.SelectedChannel?.DisplayName, Is.EqualTo("Новое имя"));
             Assert.That(harness.Editor.SelectedChannel?.ObsOutputName, Is.EqualTo("YouTube Alt"));
         });
@@ -716,7 +716,7 @@ public sealed class MultistreamLayoutTests
         Assert.Multiple(() =>
         {
             Assert.That(editedCount, Is.EqualTo(1));
-            Assert.That(harness.Editor.HasPendingTextEdits, Is.False);
+            Assert.That(harness.Editor.HasPendingEdits, Is.False);
         });
     }
 

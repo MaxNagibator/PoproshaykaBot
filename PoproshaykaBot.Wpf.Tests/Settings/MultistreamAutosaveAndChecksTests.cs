@@ -213,6 +213,66 @@ public sealed class MultistreamAutosaveAndChecksTests
         });
     }
 
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public async Task PlatformAccounts_keeps_manual_draft_after_write_failure(bool hidden, bool lockedFile)
+    {
+        await using var harness = new TestHarness(debounceDelay: TimeSpan.FromMilliseconds(250));
+        harness.AccountsStore.SaveAll(new()
+        {
+            UserId = "1001",
+            Login = "bot",
+            AccessToken = "old-access",
+            RefreshToken = "old-refresh",
+            StoredScopes = [.. TwitchScopes.BotRequired],
+        }, new());
+        var login = new TwitchAccountLogin(harness.Manager, harness.AccountsStore, null, null, TimeProvider.System);
+        var writeAttempts = 0;
+        var refuseWrite = !lockedFile;
+        harness.TwitchLogin.ManualEditHandler = (role, context, edits) =>
+        {
+            writeAttempts++;
+            return refuseWrite
+                ? new(true, false, false, string.Empty, StatusSeverity.Success)
+                : login.SaveManualEdits(role, context, edits);
+        };
+        var section = harness.AccountsSection;
+        section.SelectedPlatform = StreamingPlatform.Twitch;
+        section.Load();
+        using (lockedFile ? File.Open(harness.AccountsFilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null)
+        {
+            var grant = section.Accounts.Single().Grants.Single();
+            grant.AccessTokenValue = "new-access";
+            grant.ScopesText = "chat:read chat:edit";
+            if (hidden)
+            {
+                section.SelectedPlatform = StreamingPlatform.YouTube;
+            }
+
+            await section.FlushManualEditsAsync();
+
+            Assert.That(writeAttempts, Is.Positive);
+            Assert.That(section.HasPendingManualEdits, Is.True, "Сбой записи не должен снимать признак ручной правки");
+            Assert.That(harness.AccountsStore.LoadBot().AccessToken, Is.EqualTo("old-access"));
+            if (!hidden)
+            {
+                Assert.That(section.Accounts.Single().Grants.Single().AccessTokenValue, Is.EqualTo("new-access"));
+            }
+        }
+
+        refuseWrite = false;
+        await section.FlushManualEditsAsync();
+
+        var saved = new AccountsStore(filePath: harness.AccountsFilePath).LoadBot();
+        Assert.Multiple(() =>
+        {
+            Assert.That(section.HasPendingManualEdits, Is.False);
+            Assert.That(saved.AccessToken, Is.EqualTo("new-access"));
+            Assert.That(saved.Scopes, Is.EquivalentTo(new[] { "chat:read", "chat:edit" }));
+        });
+    }
+
     [TestCase(true, StatusSeverity.Success, false)]
     [TestCase(false, StatusSeverity.Error, false)]
     public async Task PlatformAccounts_CheckPlatformAccountsAsync_checks_twitch_required_and_optional_scopes(
@@ -496,7 +556,7 @@ public sealed class MultistreamAutosaveAndChecksTests
         item.ObsOutputName = "YouTube Main";
         Assert.Multiple(() =>
         {
-            Assert.That(harness.Catalog.HasPendingTextEdits, Is.True);
+            Assert.That(harness.Catalog.HasPendingEdits, Is.True);
             Assert.That(harness.CatalogStore.FindEntry(new(StreamingPlatform.YouTube, "UC_1"))!.DisplayName, Is.EqualTo("Старое имя"));
         });
 
@@ -504,7 +564,7 @@ public sealed class MultistreamAutosaveAndChecksTests
         var saved = harness.CatalogStore.FindEntry(new(StreamingPlatform.YouTube, "UC_1"))!;
         Assert.Multiple(() =>
         {
-            Assert.That(harness.Catalog.HasPendingTextEdits, Is.False);
+            Assert.That(harness.Catalog.HasPendingEdits, Is.False);
             Assert.That(saved.DisplayName, Is.EqualTo("Новое имя"));
             Assert.That(saved.Handle, Is.EqualTo("@new"));
             Assert.That(saved.ObsOutputName, Is.EqualTo("YouTube Main"));
@@ -982,6 +1042,63 @@ public sealed class MultistreamAutosaveAndChecksTests
         });
     }
 
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public async Task Catalog_write_failure_keeps_page_dirty_until_saved_or_discarded(bool discard, bool immediate)
+    {
+        await using var harness = new TestHarness(debounceDelay: TimeSpan.FromMilliseconds(250));
+        var channelKey = new ChannelKey(StreamingPlatform.Twitch, "2002");
+        harness.CatalogStore.Save(new()
+        {
+            Channels = [new()
+            {
+                Platform = channelKey.Platform,
+                ChannelId = channelKey.ChannelId,
+                DisplayName = "Main",
+                MonitoringEnabled = true,
+                IsConfigured = true,
+            }],
+        });
+        harness.Page.OnEnter();
+        var item = harness.Catalog.VisibleChannels.Single();
+
+        using (File.Open(harness.CatalogFilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            if (immediate)
+            {
+                item.MonitoringEnabled = false;
+            }
+            else
+            {
+                item.DisplayName = "Renamed";
+                harness.Catalog.FlushPendingEdits();
+            }
+
+            Assert.That(harness.Page.HasUnsavedChanges, Is.True, "Сбой записи каталога должен оставить страницу несохранённой");
+            Assert.That(await harness.Page.TrySaveUnsavedChangesAsync(), Is.False);
+            Assert.That(harness.Page.HasUnsavedChanges, Is.True);
+        }
+
+        if (discard)
+        {
+            harness.Page.DiscardUnsavedChanges();
+        }
+        else
+        {
+            Assert.That(await harness.Page.TrySaveUnsavedChangesAsync(), Is.True);
+        }
+
+        var saved = new ChannelCatalogStore(filePath: harness.CatalogFilePath).FindEntry(channelKey)!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(harness.Page.HasUnsavedChanges, Is.False);
+            Assert.That(harness.Catalog.VisibleChannels.Single().DisplayName, Is.EqualTo(saved.DisplayName));
+            Assert.That(saved.DisplayName, Is.EqualTo(discard || immediate ? "Main" : "Renamed"));
+            Assert.That(saved.MonitoringEnabled, Is.EqualTo(!immediate));
+        });
+    }
+
     [Test]
     public async Task Catalog_pending_unverified_role_keeps_page_dirty_until_discarded()
     {
@@ -1337,6 +1454,8 @@ public sealed class MultistreamAutosaveAndChecksTests
 
         public ManualUiDispatcher Dispatcher { get; }
         public string SettingsFilePath => Path.Combine(_root.FullName, "settings.json");
+        public string CatalogFilePath => Path.Combine(_root.FullName, "channels.json");
+        public string AccountsFilePath => Path.Combine(_root.FullName, "accounts.json");
         public string YouTubeSettingsFilePath => Path.Combine(_root.FullName, "youtube.json");
         public string YouTubeAccountsFilePath => Path.Combine(_root.FullName, "youtube-accounts.json");
         public SettingsManager Manager { get; }
@@ -1384,6 +1503,7 @@ public sealed class MultistreamAutosaveAndChecksTests
 
         public Func<PlatformAuthRole, string, bool, CancellationToken, Task<PlatformTokenValidationResult>>? ValidateHandler { get; set; }
         public Func<PlatformAuthRole, string, string, CancellationToken, Task<PlatformTokenRefreshResult>>? RefreshHandler { get; set; }
+        public Func<PlatformAuthRole, string, PlatformManualTokenEdits, PlatformManualEditResult>? ManualEditHandler { get; set; }
 
         public Task<PlatformAccountLoginResult> AuthorizeAsync(PlatformAccountLoginRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(new PlatformAccountLoginResult("OK", StatusSeverity.Success, []));
@@ -1401,7 +1521,8 @@ public sealed class MultistreamAutosaveAndChecksTests
             PlatformAuthRole role,
             string contextId,
             PlatformManualTokenEdits edits) =>
-            new(true, true, false, "Сохранено", StatusSeverity.Success);
+            ManualEditHandler?.Invoke(role, contextId, edits)
+            ?? new(true, true, false, "Сохранено", StatusSeverity.Success);
 
         public Task<PlatformTokenRefreshResult> RefreshTokenAsync(
             PlatformAuthRole role,
