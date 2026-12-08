@@ -1017,7 +1017,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         FlushPendingEdits();
         if (_switchCoordinator is not null)
         {
-            var result = await _switchCoordinator.SwitchCatalogChannelAsync(item.ToEntry(includePendingRoles: false));
+            var result = await _switchCoordinator.SwitchCatalogChannelAsync(item.ToEntry(includePendingRoles: false), CancellationToken.None);
             if (!result.Succeeded)
             {
                 SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
@@ -1065,7 +1065,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         if (wasActive && _switchCoordinator is { } coordinator)
         {
             var replacement = next?.ToEntry(includePendingRoles: false);
-            var result = await coordinator.RemoveActiveCatalogChannelAsync(new(item.Platform, item.ChannelId), replacement);
+            var result = await coordinator.RemoveActiveCatalogChannelAsync(new(item.Platform, item.ChannelId), replacement, CancellationToken.None);
             if (!result.Succeeded)
             {
                 SetNotice(result.ErrorMessage ?? "Не удалось удалить активный канал.", StatusSeverity.Warning);
