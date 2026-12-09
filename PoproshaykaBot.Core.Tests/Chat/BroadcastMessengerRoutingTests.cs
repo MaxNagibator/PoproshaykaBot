@@ -213,6 +213,84 @@ public sealed class BroadcastMessengerRoutingTests
     }
 
     [Test]
+    public async Task RefreshPreservesOtherDeadlinesAndNumbersAndRearmsAfterEmptySchedule()
+    {
+        var clock = new Tests.YouTube.Chat.ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var twitch = new FakeChatPlatform(StreamingPlatform.Twitch, "Twitch");
+        var messenger = new BroadcastMessenger(new ChatPlatformRegistry([twitch]), NullLogger<BroadcastMessenger>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "settings.json"));
+        ScheduledBroadcastMessage first = new() { IntervalMinutes = 2, MessageTemplate = "А{counter}" };
+        ScheduledBroadcastMessage second = new() { IntervalMinutes = 3, MessageTemplate = "Б{counter}" };
+        settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts = [first, second]);
+        await using var scheduler = new BroadcastScheduler(messenger, new DefaultBroadcastPlatformTargetsProvider(), settings,
+            new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance), clock, NullLogger<BroadcastScheduler>.Instance);
+        scheduler.Start("chan");
+        var secondDeadline = scheduler.GetNextBroadcastTime(second.Id);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts[0].MessageTemplate = "В{counter}");
+        scheduler.RefreshSchedule();
+        Assert.That(scheduler.GetNextBroadcastTime(second.Id), Is.EqualTo(secondDeadline));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.That(twitch.FakeMessenger.Sent.Select(m => m.Text), Is.EqualTo(new[] { "А1", "Б1", "В2" }));
+        settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts.Clear());
+        scheduler.RefreshSchedule();
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.That(scheduler.NextBroadcastTime, Is.Null);
+        Assert.That(scheduler.SentMessagesCount, Is.EqualTo(3));
+        settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts.Add(second));
+        scheduler.RefreshSchedule();
+        clock.Advance(TimeSpan.FromMinutes(3));
+        Assert.That(twitch.FakeMessenger.Sent[^1].Text, Is.EqualTo("Б1"));
+    }
+
+    [Test]
+    public async Task LaterBroadcastDoesNotDiscardFirstDeliveryConfirmation()
+    {
+        var twitch = new FakeChatPlatform(StreamingPlatform.Twitch, "Twitch");
+        var firstDelivery = new TaskCompletionSource<ChatAccountSendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "settings.json"));
+        ScheduledBroadcastMessage first = new() { MessageTemplate = "Первое" };
+        ScheduledBroadcastMessage second = new() { MessageTemplate = "Второе" };
+        settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts = [first, second]);
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        await using var scheduler = new BroadcastScheduler(new BroadcastMessenger(new ChatPlatformRegistry([twitch]), NullLogger<BroadcastMessenger>.Instance),
+            new DefaultBroadcastPlatformTargetsProvider(), settings, bus, TimeProvider.System, NullLogger<BroadcastScheduler>.Instance);
+        var confirmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var sub = bus.Subscribe<BroadcastSchedulerStateChanged>(_ =>
+        {
+            if (scheduler.GetLastDispatch(first.Id).GetValueOrDefault(StreamingPlatform.Twitch)?.Delivery?.DeliveryStatus == ChatDeliveryStatus.Sent)
+                confirmed.TrySetResult();
+        });
+        scheduler.Start("chan");
+        twitch.FakeMessenger.Delivery = firstDelivery.Task;
+        await scheduler.ManualSendAsync(first.Id);
+        twitch.FakeMessenger.Delivery = Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Rejected));
+        await scheduler.ManualSendAsync(second.Id);
+        firstDelivery.SetResult(new(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent, 1));
+        await confirmed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(scheduler.GetLastDispatch(second.Id)[StreamingPlatform.Twitch].Delivery?.DeliveryStatus, Is.EqualTo(ChatDeliveryStatus.Rejected));
+    }
+
+    [Test]
+    public async Task OneBrokenTimerDoesNotDelayAnotherOrHideItsError()
+    {
+        var clock = new Tests.YouTube.Chat.ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var twitch = new FakeChatPlatform(StreamingPlatform.Twitch, "Twitch");
+        twitch.FakeMessenger.OnQueued = text => { if (text == "Сбой") throw new InvalidOperationException("Ошибка отправки"); };
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "settings.json"));
+        settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts =
+            [new() { IntervalMinutes = 1, MessageTemplate = "Сбой" }, new() { IntervalMinutes = 2, MessageTemplate = "ОК" }]);
+        await using var scheduler = new BroadcastScheduler(new BroadcastMessenger(new ChatPlatformRegistry([twitch]), NullLogger<BroadcastMessenger>.Instance),
+            new DefaultBroadcastPlatformTargetsProvider(), settings, new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance), clock, NullLogger<BroadcastScheduler>.Instance);
+        scheduler.Start("chan");
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.That(scheduler.LastError, Is.EqualTo("Ошибка отправки"));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.That(scheduler.SentMessagesCount, Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task BroadcastScheduler_SendsEveryEnabledMessage_WithIndependentOverlayTarget()
     {
         var twitch = new FakeChatPlatform(StreamingPlatform.Twitch, "Twitch", isConnected: true);
@@ -305,7 +383,10 @@ public sealed class BroadcastMessengerRoutingTests
         await scheduler.ManualSendAsync();
         Assert.That(twitch.FakeMessenger.Sent, Is.Empty);
 
+        Assert.That(scheduler.NextBroadcastTime, Is.Null);
+        Assert.That(scheduler.EligibleCount, Is.Zero);
         profilesStore.Save(new() { LastAppliedProfileId = selectedProfileId });
+        Assert.That(scheduler.NextBroadcastTime, Is.Not.Null);
         await scheduler.ManualSendAsync();
 
         Assert.That(twitch.FakeMessenger.Sent.Select(item => item.Text), Is.EqualTo(new[] { "Профильная рассылка" }));
