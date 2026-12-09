@@ -178,7 +178,8 @@ public sealed class GalleryHost : IGalleryHost
         }
 
         if (string.Equals(item.Name, SectionKeys.BotMessages, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(item.Name, SectionKeys.BotBroadcastEditor, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(item.Name, SectionKeys.BotBroadcastEditor, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item.Name, SectionKeys.BotFarewell, StringComparison.OrdinalIgnoreCase))
         {
             return await CaptureBotMessagesAsync(item.Name, context).ConfigureAwait(true);
         }
@@ -546,7 +547,7 @@ public sealed class GalleryHost : IGalleryHost
 
     private async Task<GalleryShot> CaptureBotMessagesAsync(string name, GalleryContext context)
     {
-        _shell.OpenBotRule("broadcast");
+        _shell.OpenBotRule(string.Equals(name, SectionKeys.BotFarewell, StringComparison.OrdinalIgnoreCase) ? "farewell" : "broadcast");
 
         var page = _services.GetRequiredService<AutoMessagesPageViewModel>();
         try

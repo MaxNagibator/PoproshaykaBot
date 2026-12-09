@@ -28,15 +28,17 @@
         <Border Style="{StaticResource Card}">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Top" Text="Автосообщения" Style="{StaticResource Broadcast.Section}" Margin="0,0,0,10" />
-                <Button DockPanel.Dock="Top" Content="Периодические рассылки" Command="{Binding OpenScheduleCommand}"
-                        Style="{StaticResource Button.Secondary}" Visibility="{Binding IsSingleMessage, Converter={StaticResource BoolToVisibility}}" />
-                <StackPanel DockPanel.Dock="Top" Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel DockPanel.Dock="Top">
                     <DockPanel>
                         <Button DockPanel.Dock="Right" Content="＋" Command="{Binding AddBroadcastCommand}" Style="{StaticResource Button.Secondary}"
                                 AutomationProperties.Name="Добавить рассылку" ToolTip="Добавить рассылку" />
-                        <TextBlock Text="Периодические рассылки" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,6,0" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Command="{Binding OpenScheduleCommand}" Style="{StaticResource Button.Ghost}" HorizontalContentAlignment="Left"
+                                AutomationProperties.Name="Периодические рассылки" ToolTip="Открыть расписание">
+                            <TextBlock Text="Периодические рассылки" TextWrapping="Wrap" />
+                        </Button>
                     </DockPanel>
-                    <ListBox x:Name="BroadcastRows" ItemsSource="{Binding Broadcasts}" SelectedItem="{Binding SelectedBroadcast, Mode=TwoWay}"
+                    <ListBox x:Name="BroadcastRows" ItemsSource="{Binding Broadcasts}" SelectedItem="{Binding ListedBroadcast, Mode=OneWay}"
+                             SelectionChanged="OnBroadcastSelectionChanged"
                              MaxHeight="238" Margin="0,6,0,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Периодические рассылки">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
@@ -239,8 +241,9 @@
                                     <Button Content="Отправить выбранную" Command="{Binding SendNowCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,6,4" />
                                     <Button Content="Площадки профиля" Command="{Binding OpenProfileTargetsCommand}" Style="{StaticResource Button.Ghost}" Margin="0,0,6,4" />
                                     <Button Content="Удалить рассылку" Command="{Binding RemoveBroadcastCommand}" Style="{StaticResource Button.Ghost}" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding SendHint}" Style="{StaticResource Broadcast.Hint}" VerticalAlignment="Center" Margin="8,0,0,4"
+                                               Visibility="{Binding SendHint, Converter={StaticResource NullToVisibility}}" />
                                 </WrapPanel>
-                                <TextBlock Text="{Binding SendHint}" Style="{StaticResource Broadcast.Hint}" />
                                 <TextBlock Text="{Binding LastDispatch}" TextWrapping="Wrap" Visibility="{Binding LastDispatch, Converter={StaticResource NullToVisibility}}" />
                             </StackPanel>
                         </StackPanel>

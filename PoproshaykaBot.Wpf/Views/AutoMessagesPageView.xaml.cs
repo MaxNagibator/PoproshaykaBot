@@ -40,6 +40,19 @@ public partial class AutoMessagesPageView : UserControl, IView<AutoMessagesPageV
         }
     }
 
+    private void OnBroadcastSelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (DataContext is not AutoMessagesPageViewModel page || BroadcastRows.SelectedItem is not ScheduledBroadcastItemViewModel row
+            || ReferenceEquals(page.ListedBroadcast, row)) return;
+
+        // Подтверждение и возможный откат выбора выполняются после транзакции Selector.
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.DataBind, new Action(() =>
+        {
+            if (!IsLoaded || !ReferenceEquals(DataContext, page) || !ReferenceEquals(BroadcastRows.SelectedItem, row)) return;
+            if (!page.TrySelectBroadcast(row)) BroadcastRows.GetBindingExpression(ListBox.SelectedItemProperty)?.UpdateTarget();
+        }));
+    }
+
     private void OnRuleSelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (sender is ListBox list && ReferenceEquals(args.Source, list))
@@ -63,7 +76,7 @@ public partial class AutoMessagesPageView : UserControl, IView<AutoMessagesPageV
     {
         if (args.PropertyName == nameof(AutoMessagesPageViewModel.SelectedBroadcast))
         {
-            ShowSelectedRule(BroadcastRows);
+            if (sender is AutoMessagesPageViewModel { IsBroadcast: true }) ShowSelectedRule(BroadcastRows);
             ContentScroll.ScrollToTop();
         }
 

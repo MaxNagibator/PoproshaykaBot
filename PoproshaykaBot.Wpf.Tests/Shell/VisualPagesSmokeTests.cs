@@ -371,7 +371,8 @@ public sealed class VisualPagesSmokeTests
                 Assert.That(page.Preview, Is.EqualTo("После 3"));
                 Assert.That(opened, Is.Null);
                 Assert.That(page.SendNowCommand.CanExecute(null), Is.False);
-                Assert.That(page.BroadcastStatus, Does.Contain("Ожидание профиля"));
+                Assert.That(page.SendHint, Is.Null);
+                Assert.That(page.ConditionHint, Does.Contain("сообщение будет пропущено"));
                 Assert.That(scheduler.EligibleCount, Is.Zero);
                 Assert.That(scheduler.IsActive, Is.True);
             });
@@ -401,8 +402,24 @@ public sealed class VisualPagesSmokeTests
                 Assert.That(saved.Single(rule => rule.Id == added.Id).CanSchedule, Is.False);
                 Assert.That(saved.Single(rule => rule.Id == added.Id).BroadcastProfileIds, Does.Contain(missing));
             });
-            page.OpenScheduleCommand.Execute(null);
+            Assert.That(rows.IsVisible, Is.True);
+            Assert.That(rows.SelectedItem, Is.Null, "Подсвечивается только открытое автосообщение");
+            page.Template = "Несохранённое прощание";
+            prompt.Answer = UnsavedChangesDecision.Stay;
+            rows.SelectedIndex = 1;
             host.Settle();
+            Assert.That(page.SelectedOption.Key, Is.EqualTo("farewell"));
+            Assert.That(rows.SelectedItem, Is.Null);
+            Assert.That(rows.SelectedIndex, Is.EqualTo(-1));
+            Assert.That(prompt.AskCount, Is.EqualTo(2));
+            Assert.That(page.Template, Is.EqualTo("Несохранённое прощание"));
+            prompt.Answer = UnsavedChangesDecision.Save;
+            rows.SelectedIndex = 1;
+            host.Settle();
+            Assert.That(page.IsBroadcast, Is.True, $"Выбранное правило: {page.SelectedOption.Key}; строка: {rows.SelectedIndex}; запросов: {prompt.AskCount}; сообщение: {page.Notice}");
+            Assert.That(page.SelectedBroadcast!.Id, Is.EqualTo(id));
+            Assert.That(rows.SelectedItem, Is.SameAs(page.SelectedBroadcast));
+            Assert.That(rules.SelectedItem, Is.Null);
             Assert.That(page.Broadcasts, Has.Count.EqualTo(3));
             page.RemoveBroadcastCommand.Execute(null);
             page.RemoveBroadcastCommand.Execute(null);
@@ -414,6 +431,45 @@ public sealed class VisualPagesSmokeTests
             host.Settle();
             Assert.That(editor.IsVisible, Is.True);
             Assert.That(errors.Count, Is.Zero, () => errors.Report);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task AutoMessages_не_подтверждает_переход_или_сохранение_при_отказе_записи()
+    {
+        var directory = Directory.CreateTempSubdirectory("pb-unsaved-broadcast-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+            var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, path);
+            settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts[0].Name = "До правки");
+            var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+            var registry = new ChatPlatformRegistry([]);
+            var targets = new DefaultBroadcastPlatformTargetsProvider();
+            await using var scheduler = new BroadcastScheduler(new BroadcastMessenger(registry, NullLogger<BroadcastMessenger>.Instance),
+                targets, settings, bus, TimeProvider.System, NullLogger<BroadcastScheduler>.Instance);
+            using var page = new AutoMessagesPageViewModel(settings, new PollsStore(filePath: Path.Combine(directory.FullName, "polls.json")),
+                new FakeUnsavedChangesPrompt { Answer = UnsavedChangesDecision.Save }, registry, targets,
+                new BroadcastProfilesStore(filePath: Path.Combine(directory.FullName, "profiles.json")), scheduler, new BotMessagingNavigation(), bus,
+                NullLogger<AutoMessagesPageViewModel>.Instance, new StubBroadcastState(false), new StubDialogService());
+            page.TryOpen("broadcast");
+            page.SelectedBroadcast!.Name = "После правки";
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                page.SaveCommand.Execute(null);
+                Assert.That(page.Notice, Does.Contain("не сохранились"));
+                Assert.That(page.TryOpen("farewell"), Is.False);
+                Assert.That(page.IsBroadcast && page.HasUnsavedChanges, Is.True);
+                Assert.That(page.SelectedBroadcast.Name, Is.EqualTo("После правки"));
+            }
+            string SavedName() => new SettingsManager(NullLogger<SettingsManager>.Instance, path).Current.Twitch.AutoBroadcast.Broadcasts[0].Name;
+            Assert.That(SavedName(), Is.EqualTo("До правки"));
+            Assert.That(page.TryOpen("farewell"), Is.True);
+            Assert.That(SavedName(), Is.EqualTo("После правки"));
         }
         finally
         {
