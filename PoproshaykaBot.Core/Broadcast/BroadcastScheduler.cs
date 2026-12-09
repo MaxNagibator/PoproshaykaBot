@@ -505,7 +505,7 @@ public sealed class BroadcastScheduler(
 
     private List<ScheduledBroadcastMessage> GetEnabledBroadcasts()
     {
-        return settingsManager.Current.Twitch.AutoBroadcast.GetEffectiveBroadcasts()
+        return settingsManager.Current.Twitch.AutoBroadcast.Broadcasts
             .Where(item => item.Enabled && !string.IsNullOrWhiteSpace(item.MessageTemplate))
             .Select(item => new ScheduledBroadcastMessage
             {

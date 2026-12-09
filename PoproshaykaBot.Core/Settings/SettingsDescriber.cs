@@ -22,7 +22,8 @@ public static class SettingsDescriber
         var twitch = settings.Twitch;
         var messages = twitch.Messages;
         var broadcast = twitch.AutoBroadcast;
-        var activeBroadcasts = broadcast.GetEffectiveBroadcasts().Count(item => item.Enabled);
+        var activeBroadcasts = broadcast.Broadcasts.Where(item => item.CanSchedule).ToArray();
+        var schedule = activeBroadcasts.Length == 1 ? $"каждые {activeBroadcasts[0].IntervalMinutes} мин" : $"сообщений {activeBroadcasts.Length}";
         var lifecycle = twitch.BotLifecycleAutomation;
 
         return $"включено {OnOff(twitch.Enabled)}, канал {Value(twitch.Channel)}, clientId {Present(twitch.ClientId)}, clientSecret {Present(twitch.ClientSecret)}, "
@@ -32,7 +33,7 @@ public static class SettingsDescriber
             + $"приветствие {OnOff(messages.WelcomeEnabled)}, прощание {OnOff(messages.FarewellEnabled)}, "
             + $"подключение {OnOff(messages.ConnectionEnabled)}, отключение {OnOff(messages.DisconnectionEnabled)}, "
             + $"наказание {OnOff(messages.PunishmentEnabled)}, поощрение {OnOff(messages.RewardEnabled)}, "
-            + $"авторассылка {OnOff(broadcast.AutoBroadcastEnabled)}, сообщений {activeBroadcasts}, "
+            + $"авторассылка {OnOff(broadcast.AutoBroadcastEnabled)}, {schedule}, "
             + $"уведомления о стриме {OnOff(broadcast.StreamStatusNotificationsEnabled)}, "
             + $"автоподключение на онлайн {OnOff(lifecycle.AutoConnectOnStreamOnline)}, "
             + $"автоотключение на офлайн {OnOff(lifecycle.AutoDisconnectOnStreamOffline)}, "

@@ -462,7 +462,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         }
         Broadcasts.Clear();
 
-        foreach (var source in _settings.Current.Twitch.AutoBroadcast.GetEffectiveBroadcasts())
+        foreach (var source in _settings.Current.Twitch.AutoBroadcast.Broadcasts)
         {
             var item = new ScheduledBroadcastItemViewModel(source);
             AttachBroadcast(item);
@@ -483,7 +483,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         }
 
         var knownIds = BroadcastProfileChoices.Where(choice => choice.Id.HasValue).Select(choice => choice.Id!.Value).ToHashSet();
-        foreach (var missingId in _settings.Current.Twitch.AutoBroadcast.GetEffectiveBroadcasts()
+        foreach (var missingId in _settings.Current.Twitch.AutoBroadcast.Broadcasts
                      .Select(item => item.BroadcastProfileId)
                      .Where(id => id.HasValue && !knownIds.Contains(id.Value))
                      .Distinct())

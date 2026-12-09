@@ -1,4 +1,6 @@
-﻿namespace PoproshaykaBot.Core.Broadcast;
+﻿using System.Text.Json.Serialization;
+
+namespace PoproshaykaBot.Core.Broadcast;
 
 public sealed class AutoBroadcastSettings
 {
@@ -14,32 +16,31 @@ public sealed class AutoBroadcastSettings
 
     public string StreamEndStatsMessage { get; set; } = "📊 Стрим завершён! Длительность: {duration}, сообщений: {messages}, активных зрителей: {chatters}, пик: {peakViewers}, средний онлайн: {avgViewers}. Играли в {game}.";
 
-    public int BroadcastIntervalMinutes { get; set; } = 15;
+    public List<ScheduledBroadcastMessage> Broadcasts { get; set; } = [CreateLegacyMessage()];
 
-    public string BroadcastMessageTemplate { get; set; } = "Присылайте деняк, пожалуйста, {counter} раз прошу. https://bob217.ru/donate/";
-
-    public List<ScheduledBroadcastMessage> Broadcasts { get; set; } = [];
-
-    public IReadOnlyList<ScheduledBroadcastMessage> GetEffectiveBroadcasts()
+    internal static ScheduledBroadcastMessage CreateLegacyMessage() => new()
     {
-        if (Broadcasts is { Count: > 0 })
-        {
-            return Broadcasts;
-        }
+        Id = LegacyBroadcastId,
+        Name = "Периодическая рассылка",
+        MessageTemplate = "Присылайте деняк, пожалуйста, {counter} раз прошу. https://bob217.ru/donate/",
+        ShowInOverlay = true,
+    };
 
-        return
-        [
-            new()
-            {
-                Id = LegacyBroadcastId,
-                Name = "Периодическая рассылка",
-                Enabled = true,
-                IntervalMinutes = Math.Max(1, BroadcastIntervalMinutes),
-                MessageTemplate = BroadcastMessageTemplate,
-                ShowInOverlay = false,
-            },
-        ];
+    [JsonIgnore]
+    public int BroadcastIntervalMinutes
+    {
+        get => LegacyMessage?.IntervalMinutes ?? 15;
+        set { if (LegacyMessage is { } message) message.IntervalMinutes = value; }
     }
+
+    [JsonIgnore]
+    public string BroadcastMessageTemplate
+    {
+        get => LegacyMessage?.MessageTemplate ?? string.Empty;
+        set { if (LegacyMessage is { } message) message.MessageTemplate = value; }
+    }
+
+    private ScheduledBroadcastMessage? LegacyMessage => Broadcasts.Find(item => item.Id == LegacyBroadcastId);
 }
 
 public sealed class ScheduledBroadcastMessage
@@ -50,5 +51,8 @@ public sealed class ScheduledBroadcastMessage
     public int IntervalMinutes { get; set; } = 15;
     public string MessageTemplate { get; set; } = string.Empty;
     public bool ShowInOverlay { get; set; }
+    [JsonIgnore]
+    public bool CanSchedule => Enabled && !string.IsNullOrWhiteSpace(MessageTemplate);
+
     public Guid? BroadcastProfileId { get; set; }
 }
