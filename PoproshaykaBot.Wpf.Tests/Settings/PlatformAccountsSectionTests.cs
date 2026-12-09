@@ -391,6 +391,64 @@ public sealed class PlatformAccountsSectionTests
         });
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Reauthorization_preserves_the_comparison_base_of_an_edited_token(bool editAccessToken)
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "channels.json"));
+        var accountsPath = Path.Combine(_dir.FullName, "accounts.json");
+        var store = new AccountsStore(filePath: accountsPath);
+        store.SaveAll(new TwitchAccountSettings
+        {
+            UserId = "100",
+            Login = "alpha",
+            AccessToken = "access-before",
+            RefreshToken = "refresh-before",
+            Scopes = [.. TwitchScopes.BotRequired],
+        }, new TwitchAccountSettings());
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_dir.FullName, "settings.json"));
+        settings.Mutate(s =>
+        {
+            s.Twitch.ClientId = "cid";
+            s.Twitch.ClientSecret = "csec";
+        });
+        var embedded = new FakeEmbeddedTwitchAuth(_ => EmbeddedTwitchAuthResult.Completed(
+            new OAuthFlowResult("access-new", "refresh-new", [.. TwitchScopes.BotRequired], "alpha", "100", 3600)));
+        using var vm = new PlatformAccountsSectionViewModel(catalog, twitchAccountsStore: store,
+            twitchOAuth: new FakeTwitchOAuthService(), settingsManager: settings, embeddedTwitchAuth: embedded,
+            shellLauncher: DispatchProxy.Create<IShellLauncher, TrueProxy>(), uiDispatcher: new ManualUiDispatcher());
+        vm.Load();
+        var grant = vm.Accounts.Single().Grants.Single();
+        if (editAccessToken)
+        {
+            grant.AccessTokenValue = "manual";
+        }
+        else
+        {
+            grant.RefreshTokenValue = "manual";
+        }
+
+        Assert.That(grant.ReauthorizeCommand.CanExecute(null), Is.True);
+        await grant.ReauthorizeCommand.ExecuteAsync(null);
+        vm.Load();
+        var rebuilt = vm.Accounts.Single().Grants.Single();
+        Assert.That(rebuilt, Is.Not.SameAs(grant));
+        Assert.That(rebuilt.HasManualEdits, Is.True);
+        Assert.That(rebuilt.AccessTokenValue, Is.EqualTo(editAccessToken ? "manual" : "access-new"));
+        Assert.That(rebuilt.RefreshTokenValue, Is.EqualTo(editAccessToken ? "refresh-new" : "manual"));
+
+        await vm.FlushManualEditsAsync();
+
+        var persisted = new AccountsStore(filePath: accountsPath).LoadBot();
+        Assert.Multiple(() =>
+        {
+            Assert.That(persisted.AccessToken, Is.EqualTo("access-new"));
+            Assert.That(persisted.RefreshToken, Is.EqualTo("refresh-new"));
+            Assert.That(vm.StatusNotice, Does.Contain("Токен успел обновиться"));
+            Assert.That(vm.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+        });
+    }
+
     [Test]
     public async Task Card_add_role_rejects_mismatched_account_and_combined_login_checks_role_scopes()
     {
@@ -589,6 +647,49 @@ public sealed class PlatformAccountsSectionTests
             Assert.That(afterReset.CanSignInWebChat, Is.True);
             Assert.That(afterReset.CanResetWebChat, Is.False);
             Assert.That(refreshedCount, Is.GreaterThan(countBeforeReset));
+        });
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Reset_web_chat_deletes_profile_only_after_persisting_unlink(bool allowWrite)
+    {
+        var accountsPath = Path.Combine(_dir.FullName, "accounts.json");
+        var store = new AccountsStore(filePath: accountsPath);
+        var profile = new PlatformChatBrowserProfile(_dir.FullName, Guid.NewGuid().ToString("N"));
+        store.SaveAll(new TwitchAccountSettings
+        {
+            UserId = "100", Login = "alpha", AccessToken = "access", BrowserProfileName = profile.ProfileName,
+        }, new TwitchAccountSettings());
+        var profilePath = Directory.CreateDirectory(Path.Combine(profile.UserDataFolder, "EBWebView", profile.ProfileName)).FullName;
+        var profileFile = Path.Combine(profilePath, "Preferences");
+        await File.WriteAllTextAsync(profileFile, "profile data");
+        var directory = new WebChatAccountDirectory(store, profile, allowWrite);
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "channels.json"));
+        var browser = new FakeWebChatLoginDialog(PlatformWebChatLoginResult.Completed(profile.ProfileName));
+        using var vm = new PlatformAccountsSectionViewModel(catalog, twitchAccountsStore: store,
+            dialogService: DispatchProxy.Create<IDialogService, TrueProxy>(), accountDirectories: [directory], webChatLoginDialog: browser);
+        vm.Load();
+        var card = vm.Accounts.Single();
+        Assert.That(card.ResetWebChatCommand.CanExecute(null), Is.True);
+        var changes = 0;
+        vm.AccountsChanged += (_, _) => changes++;
+
+        await card.ResetWebChatCommand.ExecuteAsync(null);
+
+        var persisted = new AccountsStore(filePath: accountsPath).LoadBot();
+        Assert.Multiple(() =>
+        {
+            Assert.That(persisted.BrowserProfileName, Is.EqualTo(allowWrite ? null : profile.ProfileName));
+            Assert.That(Directory.Exists(profilePath), Is.EqualTo(!allowWrite));
+            Assert.That(File.Exists(profileFile), Is.EqualTo(!allowWrite));
+            Assert.That(vm.Accounts.Single().HasWebChatSession, Is.EqualTo(!allowWrite));
+            Assert.That(changes, Is.EqualTo(allowWrite ? 1 : 0));
+            if (!allowWrite)
+            {
+                Assert.That(vm.StatusNotice, Does.Contain("Не удалось сбросить веб-сессию"));
+                Assert.That(vm.StatusNotice, Does.Not.Contain("сброшена в памяти"));
+            }
         });
     }
 
@@ -882,6 +983,8 @@ public sealed class PlatformAccountsSectionTests
         host.Arrange(new Rect(0, 0, 820, 900));
         host.UpdateLayout();
 
+        ((Expander)view.FindName("LoginOptions")!).IsExpanded = true;
+        host.UpdateLayout();
         var buttons = FindDescendants<Button>(view).Where(IsEffectivelyVisible).ToArray();
         var checkboxes = FindDescendants<CheckBox>(view).Where(IsEffectivelyVisible).ToArray();
         var texts = FindDescendants<TextBlock>(view).Where(IsEffectivelyVisible).Select(t => t.Text).ToArray();
@@ -932,6 +1035,27 @@ public sealed class PlatformAccountsSectionTests
                 yield return nested;
             }
         }
+    }
+
+    private sealed class WebChatAccountDirectory(IPlatformAccountDirectory store, PlatformChatBrowserProfile profile, bool allowWrite) : IPlatformAccountDirectory
+    {
+        public StreamingPlatform Platform => StreamingPlatform.Twitch;
+        public bool SupportsChatBrowserProfile => true;
+
+        public IReadOnlyList<PlatformAccount> ListAccounts() => store.ListAccounts()
+            .Select(account => account with
+            {
+                Authorizations = account.Authorizations.Select(auth => auth.ChatBrowserProfile is null
+                    ? auth : auth with { ChatBrowserProfile = profile }).ToArray(),
+            }).ToArray();
+
+        public IRoleAccountSettings? LoadAuthorization(PlatformAuthRole role, string contextId) => store.LoadAuthorization(role, contextId);
+        public IReadOnlyList<PlatformAccountOperation> GetPermissions(PlatformAuthRole role) => store.GetPermissions(role);
+        public bool VerifyPersistedAuthorization(PlatformAuthRole role, string contextId, string accountId) =>
+            store.VerifyPersistedAuthorization(role, contextId, accountId);
+
+        public bool SetChatBrowserProfile(string accountId, string? profileName) =>
+            allowWrite && store.SetChatBrowserProfile(accountId, profileName);
     }
 
     private sealed class FakeWebChatLoginDialog(Func<PlatformWebChatLoginRequest, Task<PlatformWebChatLoginResult>> asyncHandler) : IPlatformWebChatLoginDialog
@@ -1298,5 +1422,125 @@ public sealed class PlatformAccountsSectionTests
         public Task<string?> GetAccessTokenAsync(PlatformAuthRole role, CancellationToken ct = default) => Task.FromResult<string?>(null);
         public bool TryClearAccessToken(PlatformAuthRole role, string expectedToken) => true;
         public void ClearAccount(PlatformAuthRole role, bool publishAuthorizationRefreshed = false) { }
+    }
+
+    [Test]
+    public async Task YouTube_card_stays_visible_and_requires_login_when_credentials_are_rejected()
+    {
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "channels.json"));
+        var accounts = new YouTubeAccountsStore(filePath: Path.Combine(_dir.FullName, "youtube-accounts.json"));
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        accounts.Mutate(PlatformAuthRole.Bot, account =>
+        {
+            account.ChannelId = "UC_BOT";
+            account.ChannelTitle = "Saved bot";
+            account.RefreshToken = "old-refresh";
+        });
+
+        using var vm = new PlatformAccountsSectionViewModel(catalog, youtubeAccountsStore: accounts, eventBus: bus)
+        {
+            SelectedPlatform = StreamingPlatform.YouTube,
+        };
+        Assert.That(vm.Accounts.Single().BotBadgeSeverity, Is.EqualTo(StatusSeverity.Info));
+
+        accounts.Mutate(PlatformAuthRole.Bot, account => account.RefreshToken = string.Empty);
+        await bus.PublishAsync(new PlatformAuthorizationRefreshed(StreamingPlatform.YouTube, PlatformAuthRole.Bot, AuthContextIds.Default));
+
+        var card = vm.Accounts.Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(card.DisplayName, Is.EqualTo("Saved bot"));
+            Assert.That(card.Grants.Single().TokenStatusText, Is.EqualTo("Нужно войти заново"));
+            Assert.That(card.BotBadgeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(vm.HasPendingManualEdits, Is.False);
+        }
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public void YouTube_card_shows_testing_oauth_warning_only_when_refresh_token_expiry_is_present()
+    {
+        PackScheme.Ensure();
+        TestResources.Ensure();
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "yt-testing-channels.json"));
+        var ytAccounts = new YouTubeAccountsStore(filePath: Path.Combine(_dir.FullName, "yt-testing-accounts.json"));
+        var now = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.Zero);
+
+        ytAccounts.UpsertContext(PlatformAuthRole.Bot, AuthContextIds.Default, "TestingBot", new YouTubeAccountSettings
+        {
+            ChannelId = "UC_TEST",
+            ChannelTitle = "TestingBot",
+            AccessToken = "at-test",
+            RefreshToken = "rt-test",
+            RefreshTokenExpiresAtUtc = now.AddSeconds(604799),
+        });
+        ytAccounts.UpsertContext(PlatformAuthRole.Bot, "yt-bot-prod", "ProdBot", new YouTubeAccountSettings
+        {
+            ChannelId = "UC_PROD",
+            ChannelTitle = "ProdBot",
+            AccessToken = "at-prod",
+            RefreshToken = "rt-prod",
+            RefreshTokenExpiresAtUtc = null,
+        });
+
+        var vm = new PlatformAccountsSectionViewModel(
+            catalog,
+            youtubeAccountsStore: ytAccounts,
+            youtubeOAuth: new FakeYouTubeOAuthService(),
+            youtubeSettingsStore: new YouTubeSettingsStore(filePath: Path.Combine(_dir.FullName, "yt-testing-settings.json")),
+            shellLauncher: DispatchProxy.Create<IShellLauncher, TrueProxy>(),
+            timeProvider: new FixedTimeProvider(now))
+        {
+            SelectedPlatform = StreamingPlatform.YouTube,
+        };
+
+        var testingCard = vm.Accounts.Single(card => card.AccountId == "UC_TEST");
+        var productionCard = vm.Accounts.Single(card => card.AccountId == "UC_PROD");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(testingCard.HasTestingOAuthWarning, Is.True);
+            Assert.That(testingCard.TestingOAuthNotice, Does.Contain("Testing").And.Contain("In production").And.Contain("6 дн."));
+            Assert.That(productionCard.HasTestingOAuthWarning, Is.False);
+            Assert.That(productionCard.TestingOAuthNotice, Is.Null);
+        });
+
+        var view = new PlatformAccountsSectionView { DataContext = vm };
+        view.Measure(new Size(760, 1200));
+        view.Arrange(new Rect(0, 0, 760, 1200));
+        view.UpdateLayout();
+
+        var login = FindVisualChildren<Button>(view).Single(button =>
+            System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "PlatformAccountsAuthorize");
+        var roleCommands = login.ContextMenu.Items.Cast<MenuItem>()
+            .Select(item => item.GetBindingExpression(MenuItem.CommandProperty)?.ParentBinding.Path.Path);
+        Assert.That(roleCommands, Is.EqualTo(new[]
+        {
+            nameof(vm.AuthorizeCombinedCommand),
+            nameof(vm.AuthorizeBotCommand),
+            nameof(vm.AuthorizeBroadcasterCommand),
+        }));
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T typed)
+            {
+                yield return typed;
+            }
+
+            foreach (var nested in FindVisualChildren<T>(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 }

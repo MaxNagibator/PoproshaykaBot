@@ -20,6 +20,34 @@ public sealed class ChatHistoryCacheStoreTests
         public override DateTimeOffset GetUtcNow() => UtcNowValue;
     }
 
+    private sealed class ClearBarrierPersistence(
+        ChatHistoryCacheStore store,
+        TaskCompletionSource snapshotCaptured,
+        Task resumeClear) : IChatHistoryPersistenceSink
+    {
+        public void MarkDirty(ChatHistoryScope scope) => store.MarkDirty(scope);
+
+        public ChatHistoryClearResult ClearScopes(IReadOnlyList<ChatHistoryClearTarget> targets, bool clearUnloadedScopes = false)
+        {
+            var target = targets.Single();
+            var refreshCount = 0;
+            return store.ClearScopes([target with
+            {
+                RefreshSnapshot = () =>
+                {
+                    var snapshot = target.RefreshSnapshot!();
+                    if (++refreshCount == 2)
+                    {
+                        snapshotCaptured.SetResult();
+                        resumeClear.GetAwaiter().GetResult();
+                    }
+
+                    return snapshot;
+                },
+            }], clearUnloadedScopes);
+        }
+    }
+
     private DirectoryInfo _directory = null!;
     private string _cacheDir = null!;
 
@@ -56,6 +84,8 @@ public sealed class ChatHistoryCacheStoreTests
                 UserId = "u1",
                 DisplayName = "Viewer",
                 Message = "hello",
+                MessageType = ChatMessageType.ChannelActivity,
+                ActivityLabel = "Объявление",
             });
 
             manager.AddMessage(new()
@@ -88,7 +118,9 @@ public sealed class ChatHistoryCacheStoreTests
         using var store2 = new ChatHistoryCacheStore(NullLogger<ChatHistoryCacheStore>.Instance, _cacheDir, clock);
         using var manager2 = CreateManager(settingsPath, chatPath, store2, clock, out var bus2);
         var loadedEvents = new List<ChatHistoryLoaded>();
+        var receivedEvents = new List<ChatMessageReceived>();
         using var sub = bus2.Subscribe<ChatHistoryLoaded>(e => loadedEvents.Add(e));
+        using var subReceived = bus2.Subscribe<ChatMessageReceived>(e => receivedEvents.Add(e));
         using var lifecycle = new ChatHistoryCacheLifecycle(manager2, store2, bus2, NullLogger<ChatHistoryCacheLifecycle>.Instance, clock);
 
         await lifecycle.StartAsync(CancellationToken.None);
@@ -102,6 +134,10 @@ public sealed class ChatHistoryCacheStoreTests
             Assert.That(loadedEvents, Has.Count.EqualTo(2));
             Assert.That(restored, Has.Count.EqualTo(2));
             Assert.That(restored, Is.All.Matches<ChatMessageData>(static m => m.IsHistorical));
+            Assert.That(receivedEvents, Is.Empty);
+            Assert.That(restored.Single(static m => m.Platform == StreamingPlatform.Twitch),
+                Has.Property(nameof(ChatMessageData.ActivityLabel)).EqualTo("Объявление")
+                    .And.Property(nameof(ChatMessageData.MessageType)).EqualTo(ChatMessageType.ChannelActivity));
             Assert.That(ytRestored.IsBot, Is.True);
             Assert.That(ytRestored.CommandResponse, Is.EqualTo(new CommandResponseMark("ранг", CommandSettings.WhisperToCaller)));
         }
@@ -273,6 +309,91 @@ public sealed class ChatHistoryCacheStoreTests
     }
 
     [Test]
+    public async Task ClearHistory_MessageQueuedDuringWriteConfirmationSurvivesRestart()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero));
+        var settingsPath = Path.Combine(_directory.FullName, "settings.json");
+        var chatPath = Path.Combine(_directory.FullName, "chat.json");
+        var scope = ChatHistoryScope.ForTwitch("1", "chat-1");
+        var oldTimestamp = clock.UtcNowValue.AddSeconds(-1);
+        var snapshotCaptured = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resumeClear = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using (var store = new ChatHistoryCacheStore(cacheDirectory: _cacheDir, timeProvider: clock))
+        using (var manager = CreateManager(settingsPath, chatPath, new ClearBarrierPersistence(store, snapshotCaptured, resumeClear.Task), clock, out _))
+        {
+            manager.AddMessage(Message("old", "1", oldTimestamp));
+            await store.FlushDirtyAsync(manager, CancellationToken.None);
+
+            var clear = Task.Run(() => manager.ClearHistory());
+            try
+            {
+                await snapshotCaptured.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                clock.UtcNowValue = clock.UtcNowValue.AddSeconds(1);
+                manager.AddMessage(Message("new", "1", clock.UtcNowValue));
+                manager.AddMessage(Message("late-live", "1", oldTimestamp));
+                var imported = manager.ImportHistory(scope, [Message("late-import", "1", oldTimestamp)]);
+                Assert.That(imported.AddedEntries, Is.Empty);
+            }
+            finally
+            {
+                resumeClear.SetResult();
+                await clear;
+            }
+
+            Assert.That((await clear).IsComplete, Is.True);
+            Assert.That(manager.GetHistory(scope).Select(static message => message.MessageId), Is.EqualTo(new[] { "new" }));
+            await store.FlushDirtyAsync(manager, CancellationToken.None);
+        }
+
+        using var restartedStore = new ChatHistoryCacheStore(cacheDirectory: _cacheDir, timeProvider: clock);
+        using var restartedManager = CreateManager(settingsPath, chatPath, restartedStore, clock, out _);
+        await restartedStore.LoadAndRestoreAsync(restartedManager, CancellationToken.None);
+        Assert.That(restartedManager.GetHistory(scope).Select(static message => message.MessageId), Is.EqualTo(new[] { "new" }));
+    }
+
+    [Test]
+    public async Task FlushDirty_CancelledAfterEvictingCleanScopePersistsEvictionOnRetry()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero));
+        var settingsPath = Path.Combine(_directory.FullName, "settings.json");
+        var chatPath = Path.Combine(_directory.FullName, "chat.json");
+        var cleanScope = ChatHistoryScope.ForTwitch("1", "chat-1");
+        var largeText = new string('x', 64 * 1024);
+        using var cancelledFlush = new CancellationTokenSource();
+        string[] retainedIds;
+
+        using (var store = new ChatHistoryCacheStore(null, _cacheDir, clock, cancelledFlush.Cancel))
+        using (var manager = CreateManager(settingsPath, chatPath, store, clock, out _))
+        {
+            manager.AddMessage(Message("evicted", "1", clock.UtcNowValue.AddSeconds(-1), largeText));
+            await store.FlushDirtyAsync(manager, CancellationToken.None);
+
+            var cleanFile = new FileInfo(Path.Combine(_cacheDir, cleanScope.ComputeCacheFileName()));
+            using (var padding = File.Create(Path.Combine(_cacheDir, "padding.bin")))
+            {
+                padding.SetLength(ChatHistoryCacheStore.MaxTotalCacheBytes - cleanFile.Length - 1_024);
+            }
+
+            manager.AddMessage(Message("retained", "2", clock.UtcNowValue, largeText));
+            Assert.CatchAsync<OperationCanceledException>(() => store.FlushDirtyAsync(manager, cancelledFlush.Token));
+            Assert.That(manager.GetHistory(cleanScope), Is.Empty);
+
+            await store.FlushDirtyAsync(manager, CancellationToken.None);
+            retainedIds = manager.GetHistory().Select(static message => message.MessageId).ToArray();
+        }
+
+        using var restartedStore = new ChatHistoryCacheStore(cacheDirectory: _cacheDir, timeProvider: clock);
+        using var restartedManager = CreateManager(settingsPath, chatPath, restartedStore, clock, out _);
+        await restartedStore.LoadAndRestoreAsync(restartedManager, CancellationToken.None);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(retainedIds, Is.EqualTo(new[] { "retained" }));
+            Assert.That(restartedManager.GetHistory().Select(static message => message.MessageId), Is.EqualTo(retainedIds));
+        }
+    }
+
+    [Test]
     public async Task SizeLimit32MiB_EvictsOldestMessagesAcrossWritableScopes()
     {
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero));
@@ -317,10 +438,22 @@ public sealed class ChatHistoryCacheStoreTests
         }
     }
 
+    private static ChatMessageData Message(string id, string channelId, DateTimeOffset timestamp, string text = "hello") => new()
+    {
+        Platform = StreamingPlatform.Twitch,
+        Channel = $"chat-{channelId}",
+        ChannelId = channelId,
+        MessageId = id,
+        Timestamp = timestamp.UtcDateTime,
+        UserId = "u1",
+        DisplayName = "U",
+        Message = text,
+    };
+
     private ChatHistoryManager CreateManager(
         string settingsPath,
         string chatPath,
-        ChatHistoryCacheStore store,
+        IChatHistoryPersistenceSink store,
         TimeProvider clock,
         out InMemoryEventBus bus)
     {

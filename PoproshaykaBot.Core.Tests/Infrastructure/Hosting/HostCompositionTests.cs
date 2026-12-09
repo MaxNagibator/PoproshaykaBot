@@ -94,6 +94,7 @@ public sealed class HostCompositionTests
             typeof(StreamStatusManager),
             typeof(StreamStatusWatchdog),
             typeof(ChannelUpdateSubscriber),
+            typeof(ChannelPointsSubscriber),
             typeof(PollEventSubscriber)
         }));
 

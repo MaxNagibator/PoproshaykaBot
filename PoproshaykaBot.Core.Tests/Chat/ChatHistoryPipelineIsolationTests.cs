@@ -52,8 +52,9 @@ public sealed class ChatHistoryPipelineIsolationTests
         _directory.Delete(recursive: true);
     }
 
-    [Test]
-    public async Task ServerHistoryBatch_PublishesChatHistoryLoaded_WithoutTriggeringCommandsGreetingsOrStatistics()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ServerHistoryBatch_AndLiveActivities_DoNotTriggerCommandsGreetingsOrStatistics(bool publishLiveActivity)
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_directory.FullName, "settings.json"));
@@ -94,6 +95,7 @@ public sealed class ChatHistoryPipelineIsolationTests
         using var statsHandler = new StatisticsTrackingHandler(userStats, botStats, targetChannel, bus);
 
         using var historyManager = new ChatHistoryManager(settingsManager, bus, chatSettingsStore);
+        using var loggingHandler = new ChatHistoryLoggingHandler(historyManager, bus);
         using var batchHandler = new ChatHistoryBatchHandler(registry, obsChatStore, historyManager, bus);
 
         var loadedEvents = new List<ChatHistoryLoaded>();
@@ -106,7 +108,8 @@ public sealed class ChatHistoryPipelineIsolationTests
 
         var rawMessages = new List<(ChatMessage, DateTimeOffset)>
         {
-            (new ChatMessage(StreamingPlatform.YouTube, "Chan", "hist-1", "u-1", "viewer1", "Viewer1", "!тест", [], [], false, false, false, false, ChannelId: "UC-1", ChatSessionId: "live-1"), now.AddMinutes(-3)),
+            (new ChatMessage(StreamingPlatform.YouTube, "Chan", "hist-1", "u-1", "viewer1", "Viewer1", "!тест", [], [], false, false, false, false,
+                ChannelId: "UC-1", ChatSessionId: "live-1", ActivityLabel: "Super Chat", IsStandaloneActivity: true), now.AddMinutes(-3)),
             (new ChatMessage(StreamingPlatform.YouTube, "Chan", "hist-deleted", "u-2", "viewer2", "Viewer2", "удалят", [], [], false, false, false, false, ChannelId: "UC-1", ChatSessionId: "live-1"), now.AddMinutes(-2)),
         };
 
@@ -116,13 +119,19 @@ public sealed class ChatHistoryPipelineIsolationTests
         };
 
         await bus.PublishAsync(new RawChatHistoryReceived(scope, rawMessages, moderations));
+        if (publishLiveActivity)
+        {
+            await bus.PublishAsync(new RawChatMessageReceived(rawMessages[0].Item1 with { Id = "live-activity" }, now));
+        }
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(loadedEvents, Has.Count.EqualTo(1));
             Assert.That(loadedEvents[0].AddedEntries.Select(static m => m.MessageId), Is.EqualTo(new[] { "hist-1" }));
             Assert.That(loadedEvents[0].AddedEntries[0].IsHistorical, Is.True);
-            Assert.That(receivedEvents, Is.Empty);
+            Assert.That(loadedEvents[0].AddedEntries[0].ActivityLabel, Is.EqualTo("Super Chat"));
+            Assert.That(receivedEvents, Has.Count.EqualTo(publishLiveActivity ? 1 : 0));
+            Assert.That(historyManager.GetHistory(), Has.Count.EqualTo(publishLiveActivity ? 2 : 1));
             await command.DidNotReceiveWithAnyArgs().ExecuteAsync(default!, default);
             fakePlatform.Messenger.DidNotReceiveWithAnyArgs().Send(default!, default, default);
             fakePlatform.Messenger.DidNotReceiveWithAnyArgs().Reply(default!, default!, default!, default, default);

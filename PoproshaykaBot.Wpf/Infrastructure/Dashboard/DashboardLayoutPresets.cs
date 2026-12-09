@@ -8,6 +8,7 @@ public enum DashboardLayoutPreset
     Custom = 0,
     Compact = 1,
     Wide = 2,
+    RailAndChats = 3,
 }
 
 public static class DashboardLayoutPresets
@@ -24,10 +25,19 @@ public static class DashboardLayoutPresets
     public const string MultiplatformChatTypeId = "multiplatform-chat";
     public const string MultistreamTypeId = "multistream";
 
+    public static IReadOnlySet<string> ModernMarkerTypeIds { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        StreamChannelsTypeId,
+        MultiplatformChatTypeId,
+        MultistreamTypeId,
+        StreamPreviewTypeId,
+    };
+
     public static string GetDisplayName(DashboardLayoutPreset preset) => preset switch
     {
         DashboardLayoutPreset.Compact => "Компактный (~970×1050)",
         DashboardLayoutPreset.Wide => "Широкий",
+        DashboardLayoutPreset.RailAndChats => "Рейка + чаты",
         _ => "Своя раскладка",
     };
 
@@ -35,12 +45,14 @@ public static class DashboardLayoutPresets
     {
         DashboardLayoutPreset.Compact => "Компакт",
         DashboardLayoutPreset.Wide => "Широкий",
+        DashboardLayoutPreset.RailAndChats => "Рейка + чаты",
         _ => "Своя",
     };
 
     public static DashboardLayoutSettings Create(DashboardLayoutPreset preset) => preset switch
     {
         DashboardLayoutPreset.Wide => CreateWide(),
+        DashboardLayoutPreset.RailAndChats => CreateRailAndChats(),
         _ => CreateCompact(),
     };
 
@@ -91,6 +103,30 @@ public static class DashboardLayoutPresets
         return layout;
     }
 
+    public static DashboardLayoutSettings CreateRailAndChats()
+    {
+        var layout = new DashboardLayoutSettings
+        {
+            ColumnCount = 5,
+            RowCount = 3,
+        };
+
+        AddTile(layout, StreamChannelsTypeId, row: 0, column: 0, columnSpan: 1, rowSpan: 1, isCollapsed: true);
+        AddTile(layout, BroadcastProfilesTypeId, row: 1, column: 0, columnSpan: 1, rowSpan: 1, isCollapsed: true);
+        AddTile(layout, ObsInfoTypeId, row: 2, column: 0, columnSpan: 1, rowSpan: 1, isCollapsed: true);
+        AddTile(layout, TwitchChatTypeId, row: 0, column: 1, columnSpan: 2, rowSpan: 3);
+        AddTile(layout, MultiplatformChatTypeId, row: 0, column: 3, columnSpan: 2, rowSpan: 3);
+
+        AddTile(layout, BroadcastStatusTypeId, row: 0, column: 0, columnSpan: 1, rowSpan: 1, isVisible: false);
+        AddTile(layout, ChatOverlayPreviewTypeId, row: 0, column: 0, columnSpan: 1, rowSpan: 1, isVisible: false);
+        AddTile(layout, StreamInfoTypeId, row: 0, column: 0, columnSpan: 1, rowSpan: 1, isVisible: false);
+        AddTile(layout, MultistreamTypeId, row: 0, column: 0, columnSpan: 1, rowSpan: 1, isVisible: false);
+        AddTile(layout, PollsControlTypeId, row: 0, column: 0, columnSpan: 1, rowSpan: 1, isVisible: false);
+        AddTile(layout, StreamPreviewTypeId, row: 0, column: 0, columnSpan: 1, rowSpan: 1, isVisible: false);
+
+        return layout;
+    }
+
     internal static DashboardLayoutSettings CreateCompactTrial()
     {
         var layout = new DashboardLayoutSettings
@@ -130,6 +166,11 @@ public static class DashboardLayoutPresets
         if (MatchesPreset(layout, CreateWide(), knownTypeIds))
         {
             return DashboardLayoutPreset.Wide;
+        }
+
+        if (MatchesPreset(layout, CreateRailAndChats(), knownTypeIds))
+        {
+            return DashboardLayoutPreset.RailAndChats;
         }
 
         return DashboardLayoutPreset.Custom;
@@ -231,7 +272,8 @@ public static class DashboardLayoutPresets
         int column,
         int columnSpan,
         int rowSpan,
-        bool isVisible = true)
+        bool isVisible = true,
+        bool isCollapsed = false)
     {
         layout.Tiles.Add(new()
         {
@@ -243,6 +285,7 @@ public static class DashboardLayoutPresets
             ColumnSpan = columnSpan,
             RowSpan = rowSpan,
             IsVisible = isVisible,
+            IsCollapsed = isCollapsed,
         });
     }
 }

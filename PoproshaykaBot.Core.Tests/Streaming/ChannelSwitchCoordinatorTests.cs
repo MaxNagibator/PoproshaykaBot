@@ -190,6 +190,34 @@ public sealed class ChannelSwitchCoordinatorTests
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Refused_active_catalog_removal_keeps_previous_chat_connected(bool hasReplacement)
+    {
+        var platform = ChanA.Platform;
+        if (!hasReplacement)
+        {
+            _catalog.Mutate(settings => settings.Channels.RemoveAll(channel => channel.Key != ChanA));
+        }
+
+        var path = Path.Combine(_root, "channels.json");
+        Directory.CreateDirectory(path + ".tmp");
+        var replacement = hasReplacement ? _catalog.FindEntry(ChanB) : null;
+
+        var result = await _coordinator.RemoveActiveCatalogChannelAsync(ChanA, replacement);
+
+        var persisted = new ChannelCatalogStore(filePath: path);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Outcome, Is.EqualTo(ChannelSwitchOutcome.FailedKeptPrevious));
+            Assert.That(persisted.GetActiveChannel(platform)?.Key, Is.EqualTo(ChanA));
+            Assert.That(_channelRegistry.GetBinding(platform)?.Key, Is.EqualTo(ChanA));
+            Assert.That(_connectionManager.IsPlatformConnected(platform), Is.True);
+            Assert.That(_connectionAdapter.RetargetedTo, Is.EqualTo(hasReplacement ? new[] { ChanB, ChanA } : []));
+        });
+        await _broadcastLifecycle.DidNotReceive().LeaveActiveChannelAsync(platform, ChanA, Arg.Any<CancellationToken>());
+    }
+
     [Test]
     public async Task Manual_switch_from_settings_preserves_the_saved_next_channel()
     {

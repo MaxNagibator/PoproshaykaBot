@@ -137,7 +137,9 @@ public sealed class PlatformCleanupThirdPlatformWpfTests
         {
             Assert.That(singleVm.Groups.Single().Bot.IsReported, Is.False);
             Assert.That(singleVm.Groups.Single().Broadcaster.IsReported, Is.True);
-            Assert.That(singleVm.Groups.Single().Broadcaster.Text, Is.EqualTo("Стример: работает"));
+            Assert.That(singleVm.Groups.Single().Broadcaster.Text, Is.EqualTo("Стример"));
+            Assert.That(singleVm.Groups.Single().Broadcaster.Severity, Is.EqualTo(KeepShell.ViewModels.StatusSeverity.Success));
+            Assert.That(singleVm.Groups.Single().Broadcaster.Tooltip, Does.Contain("подключён"));
         });
 
         var dualRoleVk = new StubChatPlatform(

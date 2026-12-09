@@ -6,6 +6,7 @@ public enum ChatModerationActionKind
     MessageDeleted = 1,
     AuthorMessagesDeleted = 2,
     MessageReplaced = 3,
+    ChatCleared = 4,
 }
 
 public sealed record ChatModerationAction(

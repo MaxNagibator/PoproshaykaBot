@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using PoproshaykaBot.Core.Twitch;
 using PoproshaykaBot.Core.Twitch.Helix;
+using System.Collections.Concurrent;
 
 namespace PoproshaykaBot.Core.Chat;
 
@@ -13,6 +14,7 @@ public sealed class ChatDecorationsProvider(
     ITwitchHelixClient helix) : IChatDecorations
 {
     private readonly SemaphoreSlim _loadLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, ChannelDecorations> _channels = new(StringComparer.Ordinal);
 
     private IReadOnlyDictionary<string, GlobalEmoteInfo>? _globalEmotes;
     private IReadOnlyDictionary<string, GlobalBadgeInfo>? _globalBadges;
@@ -20,6 +22,35 @@ public sealed class ChatDecorationsProvider(
 
     public int GlobalEmotesCount => _globalEmotes?.Count ?? 0;
     public int GlobalBadgeSetsCount => _globalBadges?.Count ?? 0;
+
+    public IEnumerable<string> GetEmoteNames(string channelId) =>
+        (_channels.TryGetValue(channelId, out var channel) ? channel.Emotes.Values : [])
+        .Concat(_globalEmotes?.Values ?? [])
+        .Select(static emote => emote.Name);
+
+    public async Task LoadChannelAsync(string channelId, CancellationToken cancellationToken)
+    {
+        if (_channels.ContainsKey(channelId))
+        {
+            return;
+        }
+
+        await _loadLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!_channels.ContainsKey(channelId))
+            {
+                var badges = helix.GetChannelChatBadgesAsync(channelId, cancellationToken);
+                var emotes = helix.GetChannelChatEmotesAsync(channelId, cancellationToken);
+                await Task.WhenAll(badges, emotes).ConfigureAwait(false);
+                _channels[channelId] = new(await badges.ConfigureAwait(false), await emotes.ConfigureAwait(false));
+            }
+        }
+        finally
+        {
+            _loadLock.Release();
+        }
+    }
 
     /// <summary>
     /// Загружает глобальные эмодзи и бэйджи из Twitch API.
@@ -61,7 +92,7 @@ public sealed class ChatDecorationsProvider(
     {
         ArgumentNullException.ThrowIfNull(chatMessage);
 
-        if (!_isLoaded || chatMessage.Emotes.Count == 0)
+        if (chatMessage.Emotes.Count == 0)
         {
             return [];
         }
@@ -72,7 +103,7 @@ public sealed class ChatDecorationsProvider(
         {
             string imageUrl;
 
-            var globalEmote = GetGlobalEmote(emoteOccurrence.EmoteId);
+            var globalEmote = GetEmote(chatMessage.ChannelId, emoteOccurrence.EmoteId);
 
             if (globalEmote != null)
             {
@@ -102,17 +133,16 @@ public sealed class ChatDecorationsProvider(
     /// <param name="badges">Список пар (тип, версия) бэйджей из сообщения</param>
     /// <param name="badgeSizePixels">Желаемый размер бэйджа (в пикселях)</param>
     public Dictionary<string, string> ExtractBadgeUrls(IReadOnlyList<(string SetId, string BadgeId)> badges, int badgeSizePixels)
+        => ExtractBadgeUrls(badges, badgeSizePixels, null);
+
+    public Dictionary<string, string> ExtractBadgeUrls(IReadOnlyList<(string SetId, string BadgeId)> badges, int badgeSizePixels, string? channelId)
     {
         var badgeUrls = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        if (!_isLoaded)
-        {
-            return badgeUrls;
-        }
+        var channelBadges = channelId is not null && _channels.TryGetValue(channelId, out var channel) ? channel.Badges : null;
 
         foreach (var (setId, badgeId) in badges)
         {
-            var badgeVersion = GetBadgeVersion(setId, badgeId);
+            var badgeVersion = GetBadgeVersion(channelBadges, setId, badgeId) ?? GetBadgeVersion(_globalBadges, setId, badgeId);
 
             if (badgeVersion == null)
             {
@@ -157,16 +187,19 @@ public sealed class ChatDecorationsProvider(
         return badge.ImageUrl4x;
     }
 
-    private GlobalEmoteInfo? GetGlobalEmote(string emoteId)
+    private GlobalEmoteInfo? GetEmote(string channelId, string emoteId)
     {
+        if (_channels.TryGetValue(channelId, out var channel) && channel.Emotes.TryGetValue(emoteId, out var channelEmote))
+        {
+            return channelEmote;
+        }
+
         var emotesMap = _globalEmotes;
         return emotesMap != null && emotesMap.TryGetValue(emoteId, out var emote) ? emote : null;
     }
 
-    private GlobalBadgeVersion? GetBadgeVersion(string badgeType, string version)
+    private static GlobalBadgeVersion? GetBadgeVersion(IReadOnlyDictionary<string, GlobalBadgeInfo>? badgesMap, string badgeType, string version)
     {
-        var badgesMap = _globalBadges;
-
         if (badgesMap == null)
         {
             return null;
@@ -176,4 +209,8 @@ public sealed class ChatDecorationsProvider(
             ? badgeSet.Versions.FirstOrDefault(badgeVersion => badgeVersion.Id == version)
             : null;
     }
+
+    private sealed record ChannelDecorations(
+        IReadOnlyDictionary<string, GlobalBadgeInfo> Badges,
+        IReadOnlyDictionary<string, GlobalEmoteInfo> Emotes);
 }

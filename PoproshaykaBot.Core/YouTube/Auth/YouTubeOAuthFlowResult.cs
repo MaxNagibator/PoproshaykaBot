@@ -10,6 +10,8 @@ public sealed record YouTubeOAuthFlowResult(
 {
     public string? BrowserProfileName { get; init; }
 
+    public int? RefreshTokenExpiresInSeconds { get; init; }
+
     public void ApplyTo(YouTubeAccountSettings account, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(account);
@@ -23,5 +25,8 @@ public sealed record YouTubeOAuthFlowResult(
         account.Scopes = [..Scopes];
         account.StoredScopes = [..Scopes];
         account.AccessTokenExpiresAt = ExpiresInSeconds > 0 ? now.AddSeconds(ExpiresInSeconds) : null;
+        account.RefreshTokenExpiresAtUtc = RefreshTokenExpiresInSeconds is > 0
+            ? now.AddSeconds(RefreshTokenExpiresInSeconds.Value)
+            : null;
     }
 }

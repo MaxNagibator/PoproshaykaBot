@@ -26,6 +26,30 @@ public class YouTubeChatSessionCursorTests
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Tombstone_IsDeliveredOnceWhenItSharesTheOriginalMessageId(bool sameBatch)
+    {
+        var cursor = new YouTubeChatSessionCursor("chat-1", BaseTime);
+        var message = Item("message-id", BaseTime);
+        var tombstone = message with
+        {
+            Kind = YouTubeLiveChatItemKind.Tombstone,
+            Moderation = new(YouTubeModerationActionKind.MessageDeleted, TargetMessageId: message.Id),
+        };
+        if (!sameBatch)
+        {
+            var original = cursor.ProcessBatch(new([message], "initial", TimeSpan.FromSeconds(5), null));
+            Assert.That(original.LiveItems, Is.EqualTo(new[] { message }));
+        }
+
+        var items = sameBatch ? new[] { message, tombstone } : new[] { tombstone };
+        var first = cursor.ProcessBatch(new(items, "next", TimeSpan.FromSeconds(5), null));
+        var repeated = cursor.ProcessBatch(new([tombstone], "repeat", TimeSpan.FromSeconds(5), null));
+        Assert.That(first.LiveItems, Is.EqualTo(items));
+        Assert.That(repeated.LiveItems, Is.Empty);
+    }
+
     [Test]
     public void Initial_Batch_Splits_By_BoundaryUtc_And_Advances_Token_Even_When_All_Historical()
     {

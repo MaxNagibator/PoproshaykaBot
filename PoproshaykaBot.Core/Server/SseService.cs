@@ -253,7 +253,8 @@ public sealed class SseService : IAsyncDisposable
         DateTimeOffset? cutoffUtc = null,
         string? channelId = null,
         string? sessionScopeId = null,
-        bool allowReplacement = false)
+        bool allowReplacement = false,
+        bool clearScope = false)
     {
         try
         {
@@ -266,6 +267,7 @@ public sealed class SseService : IAsyncDisposable
                 channelId,
                 sessionScopeId,
                 allowReplacement,
+                clearScope,
             };
             var json = JsonSerializer.Serialize(payload, ServerJsonOptions.Default);
             Enqueue(new("delete", json));

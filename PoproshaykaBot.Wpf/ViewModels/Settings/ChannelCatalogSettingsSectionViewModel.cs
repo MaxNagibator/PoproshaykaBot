@@ -5,13 +5,14 @@ using KeepShell.Services.Platform;
 using KeepShell.ViewModels;
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Obs;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Streaming;
+using PoproshaykaBot.Core.Streaming.Switching;
 using PoproshaykaBot.Core.Twitch.Auth;
-using PoproshaykaBot.Core.Twitch.Chat;
 using PoproshaykaBot.Core.YouTube.Auth;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
@@ -23,7 +24,7 @@ public sealed record ChannelSwitchModeOption(ChannelSwitchMode Mode, string Disp
 
 public sealed record PreselectedNextChannelOption(string? ChannelId, string DisplayName);
 
-public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableObject
+public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableObject, IDisposable
 {
     private static readonly ChannelSwitchModeOption[] AllSwitchModeOptions =
     [
@@ -33,26 +34,22 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     ];
 
     private readonly ChannelCatalogStore _catalogStore;
-    private readonly YouTubeAccountsStore? _youtubeAccountsStore;
-    private readonly SettingsManager? _settingsManager;
-    private readonly YouTubeSettingsStore? _youtubeSettingsStore;
     private readonly ILogger<ChannelCatalogSettingsSectionViewModel>? _logger;
     private readonly IChatPlatformRegistry? _platformRegistry;
-    private readonly IEventBus? _eventBus;
+    private readonly IChannelSwitchCoordinator? _switchCoordinator;
+    private readonly ChannelCatalogObsOutputs _obsOutputs;
+    private readonly IDialogService? _dialogService;
+    private readonly ChannelIdClipboardFeedback _clipboardFeedback;
     private readonly Dictionary<StreamingPlatform, IPlatformChannelAdapter> _adapters;
-    private readonly Dictionary<StreamingPlatform, IPlatformAccountDirectory> _accountDirectories;
-    private readonly Dictionary<StreamingPlatform, IPlatformAccountLogin> _accountLogins;
-    private readonly Dictionary<StreamingPlatform, Func<string?>> _unsavedCredentialChecks = [];
-    private readonly List<ChannelCatalogItemViewModel> _allChannels = [];
-    private readonly HashSet<ChannelKey> _removedChannels = [];
-    private readonly Dictionary<StreamingPlatform, ChannelSwitchMode> _switchModes = [];
-    private readonly Dictionary<StreamingPlatform, ChannelSwitchMode> _initialSwitchModes = [];
-    private readonly Dictionary<StreamingPlatform, string?> _initialActiveChannels = [];
-    private readonly Dictionary<StreamingPlatform, string?> _draftActiveChannels = [];
-    private readonly Dictionary<StreamingPlatform, string?> _initialPreselectedNext = [];
-    private readonly Dictionary<StreamingPlatform, string?> _draftPreselectedNext = [];
+    private readonly ChannelCatalogAccounts _accounts;
+    private readonly ChannelCatalogDraft _draft = new();
+    private readonly ChannelCatalogRoleVerification _roleVerification;
+    private readonly ChannelCatalogAutosave _autosave;
     private bool _suppressUpdates;
+    private bool _disposed;
     private int _draftGeneration;
+    private int _viewGeneration;
+    private string? _lastValidationWarning;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanResolveChannel), nameof(SupportsOwnChannelAuthorization), nameof(SupportsDefaultBotAuthorization),
@@ -82,6 +79,22 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     public bool HasStepDependencyNotice => !string.IsNullOrWhiteSpace(StepDependencyNotice);
 
+    public System.Windows.Input.ICommand? OpenPrerequisiteStepCommand { get; private set; }
+
+    public string PrerequisiteStepActionLabel { get; private set; } = string.Empty;
+
+    public bool CanOpenPrerequisiteStep =>
+        OpenPrerequisiteStepCommand is not null && !string.IsNullOrWhiteSpace(PrerequisiteStepActionLabel);
+
+    internal void SetPrerequisiteStep(string? actionLabel, System.Windows.Input.ICommand? command)
+    {
+        PrerequisiteStepActionLabel = actionLabel ?? string.Empty;
+        OpenPrerequisiteStepCommand = command;
+        OnPropertyChanged(nameof(PrerequisiteStepActionLabel));
+        OnPropertyChanged(nameof(OpenPrerequisiteStepCommand));
+        OnPropertyChanged(nameof(CanOpenPrerequisiteStep));
+    }
+
     public ChannelCatalogSettingsSectionViewModel(
         ChannelCatalogStore catalogStore,
         IEnumerable<IPlatformChannelAdapter>? adapters = null,
@@ -98,20 +111,37 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         IChatPlatformRegistry? platformRegistry = null,
         IEventBus? eventBus = null,
         IEnumerable<IPlatformAccountDirectory>? accountDirectories = null,
-        IEnumerable<IPlatformAccountLogin>? accountLogins = null)
+        IEnumerable<IPlatformAccountLogin>? accountLogins = null,
+        IChannelSwitchCoordinator? switchCoordinator = null,
+        ObsIntegrationService? obsIntegration = null,
+        ObsIntegrationStore? obsIntegrationStore = null,
+        IUiDispatcher? uiDispatcher = null,
+        TimeSpan? textEditDebounceDelay = null,
+        TimeSpan? autoVerifyDelay = null,
+        IDialogService? dialogService = null,
+        IClipboardService? clipboard = null)
     {
         ArgumentNullException.ThrowIfNull(catalogStore);
         _catalogStore = catalogStore;
-        _youtubeAccountsStore = youtubeAccountsStore;
-        _settingsManager = settingsManager;
-        _youtubeSettingsStore = youtubeSettingsStore;
         _logger = logger;
         _platformRegistry = platformRegistry;
-        _eventBus = eventBus;
+        _switchCoordinator = switchCoordinator;
+        _obsOutputs = new(_draft, obsIntegration, obsIntegrationStore, logger);
+        _dialogService = dialogService;
+        var clock = timeProvider ?? TimeProvider.System;
+        _clipboardFeedback = new(clipboard, uiDispatcher, clock, logger, () => _disposed);
+        _autosave = new(catalogStore, _draft, clock, logger, uiDispatcher, textEditDebounceDelay,
+            () => _disposed, CommitCatalogChange, () => OnPropertyChanged(nameof(HasPendingEdits)));
+
         _adapters = (adapters ?? []).ToDictionary(static a => a.Platform);
-        _accountDirectories = PlatformAccountLoginDefaults.BuildDirectories(
+        _roleVerification = new(
+            _draft, _adapters, clock, uiDispatcher,
+            autoVerifyDelay ?? (uiDispatcher is not null ? TimeSpan.Zero : TimeSpan.FromMilliseconds(50)),
+            logger, () => _disposed, () => OnPropertyChanged(nameof(HasPendingRoleVerification)),
+            platform => CatalogStateChanged?.Invoke(platform));
+        var directories = PlatformAccountLoginDefaults.BuildDirectories(
             accountDirectories, twitchAccountsStore, youtubeAccountsStore);
-        _accountLogins = PlatformAccountLoginDefaults.Build(
+        var logins = PlatformAccountLoginDefaults.Build(
             accountLogins,
             settingsManager,
             twitchAccountsStore,
@@ -120,30 +150,63 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             youtubeAccountsStore,
             youtubeOAuth,
             shellLauncher,
-            timeProvider,
+            clock,
             embeddedTwitchAuth,
             eventBus: eventBus);
+        _accounts = new(
+            _adapters, directories, logins, settingsManager, youtubeSettingsStore, youtubeAccountsStore, logger, eventBus,
+            () => IsAuthorizingAccount, value => IsAuthorizingAccount = value,
+            platform =>
+            {
+                RefreshAccountOptions(platform);
+                AccountsChanged?.Invoke(this, platform);
+            });
     }
 
     public event EventHandler? Edited;
 
     public event EventHandler<StreamingPlatform>? AccountsChanged;
 
-    internal void SetCredentialDrafts(OAuthSettingsViewModel? twitch, YouTubeSettingsSectionViewModel? youtube)
+    public event Action<StreamingPlatform>? CatalogStateChanged;
+
+    public bool HasPendingEdits => _autosave.HasPendingEdits;
+
+    public bool HasPendingRoleVerification =>
+        _draft.Channels.Any(static channel => channel.Roles.Any(static role => role.IsPendingVerification));
+
+    public void DiscardPendingEdits()
     {
-        _unsavedCredentialChecks.Clear();
-        if (twitch is not null && _settingsManager is not null)
+        if (_disposed || !(HasPendingEdits || HasPendingRoleVerification))
         {
-            _unsavedCredentialChecks[StreamingPlatform.Twitch] = () =>
-                PlatformStep1Readiness.EvaluateTwitch(twitch, _settingsManager).MissingReason;
+            return;
         }
 
-        if (youtube is not null && _youtubeSettingsStore is not null && _youtubeAccountsStore is not null)
+        var selectedChannelId = SelectedChannel?.ChannelId;
+        Load();
+        if (!string.IsNullOrEmpty(selectedChannelId))
         {
-            _unsavedCredentialChecks[StreamingPlatform.YouTube] = () =>
-                PlatformStep1Readiness.EvaluateYouTube(youtube, _youtubeSettingsStore, _youtubeAccountsStore).MissingReason;
+            SelectedChannel = VisibleChannels.FirstOrDefault(channel =>
+                string.Equals(channel.ChannelId, selectedChannelId, StringComparison.Ordinal))
+                ?? SelectedChannel;
         }
     }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _obsOutputs.InvalidateRefresh();
+        _autosave.StopTextDebounce();
+        _roleVerification.CancelPending();
+        _clipboardFeedback.CancelAll();
+    }
+
+    internal void SetCredentialDrafts(OAuthSettingsViewModel? twitch, YouTubeSettingsSectionViewModel? youtube) =>
+        _accounts.SetCredentialDrafts(twitch, youtube);
 
     public string PlatformDisplayName =>
         _platformRegistry?.Find(SelectedPlatform)?.DisplayName ?? PlatformVisuals.GetDisplayName(SelectedPlatform);
@@ -177,21 +240,23 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         _adapters.TryGetValue(platform, out var adapter) && adapter.Capabilities.HasFlag(capability);
 
     private bool CanAuthorizeAccount(StreamingPlatform platform) =>
-        _accountLogins.GetValueOrDefault(platform)?.CanAuthorize == true;
+        _accounts.CanAuthorize(platform);
 
     public ObservableCollection<ChannelCatalogItemViewModel> VisibleChannels { get; } = [];
+
+    public ObservableCollection<string> AvailableObsOutputs => _obsOutputs.AvailableObsOutputs;
 
     public IReadOnlyList<PreselectedNextChannelOption> PreselectedNextOptions { get; private set; } = [];
 
     public bool IsPreselectedNextMode =>
         SupportsAutomaticSwitching
-        && _switchModes.GetValueOrDefault(SelectedPlatform, ChannelSwitchMode.Manual) == ChannelSwitchMode.PreselectedNext;
+        && _draft.GetSwitchMode(SelectedPlatform) == ChannelSwitchMode.PreselectedNext;
 
     public PreselectedNextChannelOption SelectedPreselectedNextOption
     {
         get
         {
-            var id = _draftPreselectedNext.GetValueOrDefault(SelectedPlatform);
+            var id = _draft.GetPreselectedNextId(SelectedPlatform);
             return PreselectedNextOptions.FirstOrDefault(o => string.Equals(o.ChannelId, id, StringComparison.Ordinal))
                 ?? (PreselectedNextOptions.Count > 0 ? PreselectedNextOptions[0] : new(null, "Не выбран"));
         }
@@ -203,12 +268,12 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             }
 
             var nextId = value.ChannelId;
-            if (string.Equals(_draftPreselectedNext.GetValueOrDefault(SelectedPlatform), nextId, StringComparison.Ordinal))
+            if (string.Equals(_draft.GetPreselectedNextId(SelectedPlatform), nextId, StringComparison.Ordinal))
             {
                 return;
             }
 
-            _draftPreselectedNext[SelectedPlatform] = nextId;
+            _draft.SetPreselectedNext(SelectedPlatform, nextId);
             RefreshPreselectedNextFlags(SelectedPlatform);
             OnPropertyChanged();
             NotifyEdited();
@@ -221,10 +286,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     {
         var activeId = _catalogStore.GetActiveChannel(SelectedPlatform)?.ChannelId;
         var activeChannel = VisibleChannels.FirstOrDefault(channel => channel.ChannelId == activeId);
-        if (activeChannel is not null
-            && _draftActiveChannels.GetValueOrDefault(SelectedPlatform) == _initialActiveChannels.GetValueOrDefault(SelectedPlatform))
+        if (activeChannel is not null && _draft.TrySyncActiveChannel(SelectedPlatform, activeId))
         {
-            _initialActiveChannels[SelectedPlatform] = _draftActiveChannels[SelectedPlatform] = activeId;
             foreach (var channel in VisibleChannels)
             {
                 channel.IsActive = ReferenceEquals(channel, activeChannel);
@@ -240,7 +303,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     {
         get
         {
-            var mode = _switchModes.GetValueOrDefault(SelectedPlatform, ChannelSwitchMode.Manual);
+            var mode = _draft.GetSwitchMode(SelectedPlatform);
             return SwitchModeOptions.FirstOrDefault(o => o.Mode == mode) ?? AllSwitchModeOptions[0];
         }
         set
@@ -250,12 +313,12 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
                 return;
             }
 
-            if (_switchModes.GetValueOrDefault(SelectedPlatform, ChannelSwitchMode.Manual) == value.Mode)
+            if (_draft.GetSwitchMode(SelectedPlatform) == value.Mode)
             {
                 return;
             }
 
-            _switchModes[SelectedPlatform] = value.Mode;
+            _draft.SetSwitchMode(SelectedPlatform, value.Mode);
             RefreshPreselectedNextFlags(SelectedPlatform);
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsPreselectedNextMode));
@@ -267,42 +330,22 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     public void Load()
     {
         _draftGeneration++;
+        _viewGeneration++;
+        _autosave.StopTextDebounce();
+        _roleVerification.CancelPending();
+        _clipboardFeedback.CancelAll();
         _suppressUpdates = true;
         try
         {
-            _allChannels.Clear();
-            _removedChannels.Clear();
-            _switchModes.Clear();
-            _initialSwitchModes.Clear();
-            _initialActiveChannels.Clear();
-            _draftActiveChannels.Clear();
-            _initialPreselectedNext.Clear();
-            _draftPreselectedNext.Clear();
+            _draft.Clear();
+            _roleVerification.ClearAssignments();
             StatusNotice = null;
+            _lastValidationWarning = null;
 
-            var settings = _catalogStore.Load();
-            foreach (var routing in settings.Platforms)
-            {
-                _initialSwitchModes[routing.Platform] = _switchModes[routing.Platform] = routing.SwitchMode;
-                _initialActiveChannels[routing.Platform] = routing.ActiveChannelId;
-                _draftActiveChannels[routing.Platform] = routing.ActiveChannelId;
-                _initialPreselectedNext[routing.Platform] = routing.PreselectedNextChannelId;
-                _draftPreselectedNext[routing.Platform] = routing.PreselectedNextChannelId;
-            }
+            _draft.Load(_catalogStore.Load(), (entry, isActive) => CreateChannelItem(entry, isActive, isNew: false),
+                _roleVerification.TrackAssignments);
 
-            foreach (var entry in settings.Channels.Where(static c => c.IsConfigured))
-            {
-                var isActive = string.Equals(_draftActiveChannels.GetValueOrDefault(entry.Platform), entry.ChannelId, StringComparison.Ordinal);
-                _allChannels.Add(new ChannelCatalogItemViewModel(
-                    entry,
-                    isActive,
-                    HasCapability(entry.Platform, PlatformCapabilities.BackgroundStreamMonitoring),
-                    NotifyEdited,
-                    VerifyAccessAsync,
-                    AuthorizeRoleAsync,
-                    SetActiveInDraft,
-                    RemoveChannel));
-            }
+            _obsOutputs.Load();
 
             RefreshPlatformView();
         }
@@ -310,152 +353,24 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         {
             _suppressUpdates = false;
         }
+
+        _autosave.ClearPendingCommit();
+        OnPropertyChanged(nameof(HasPendingRoleVerification));
     }
+
+    [RelayCommand]
+    private Task RefreshObsOutputsAsync() => _obsOutputs.RefreshObsOutputsAsync();
 
     public void ApplyTo(ChannelsSettings target) => ApplyTo(target, applyActive: true);
 
-    internal void ApplyTo(ChannelsSettings target, bool applyActive)
-    {
-        ArgumentNullException.ThrowIfNull(target);
+    internal void ApplyTo(ChannelsSettings target, bool applyActive) => _draft.ApplyTo(target, applyActive);
 
-        var channels = target.Channels.ToDictionary(static entry => entry.Key);
-        foreach (var item in _allChannels)
-        {
-            var key = new ChannelKey(item.Platform, item.ChannelId);
-            if (channels.TryGetValue(key, out var current) && current.IsConfigured)
-            {
-                item.ApplyEditsTo(current);
-            }
-            else if (item.IsNew)
-            {
-                var entry = item.ToEntry();
-                entry.KnownAliases = [.. entry.KnownAliases.Union(current?.KnownAliases ?? [], StringComparer.OrdinalIgnoreCase)];
-                channels[key] = entry;
-            }
-        }
-
-        target.Channels = channels.Values.Where(entry => !entry.IsConfigured || !_removedChannels.Contains(entry.Key)).ToList();
-
-        var existingPlatforms = target.Platforms.ToDictionary(static p => p.Platform);
-        var editedModes = _switchModes
-            .Where(draft => draft.Value != _initialSwitchModes.GetValueOrDefault(draft.Key, ChannelSwitchMode.Manual))
-            .Select(static draft => draft.Key)
-            .ToHashSet();
-        var editedPlatforms = editedModes
-            .Union(_draftActiveChannels.Where(draft => draft.Value != _initialActiveChannels.GetValueOrDefault(draft.Key))
-                .Select(static draft => draft.Key))
-            .Union(_draftPreselectedNext.Where(draft => draft.Value != _initialPreselectedNext.GetValueOrDefault(draft.Key))
-                .Select(static draft => draft.Key))
-            .Union(_removedChannels.Select(static channel => channel.Platform));
-
-        foreach (var platform in editedPlatforms)
-        {
-            existingPlatforms.TryGetValue(platform, out var livePlatform);
-            var mode = editedModes.Contains(platform)
-                ? _switchModes[platform]
-                : livePlatform?.SwitchMode ?? ChannelSwitchMode.Manual;
-            var initialActive = _initialActiveChannels.GetValueOrDefault(platform);
-            var draftActive = _draftActiveChannels.GetValueOrDefault(platform);
-            var activeChangedInDraft = !string.Equals(initialActive, draftActive, StringComparison.Ordinal);
-
-            var finalActive = activeChangedInDraft && applyActive
-                ? draftActive
-                : livePlatform?.ActiveChannelId;
-
-            if (!string.IsNullOrWhiteSpace(finalActive)
-                && !target.Channels.Any(c => c.Platform == platform && c.IsConfigured && c.ChannelId == finalActive))
-            {
-                var replacement = target.Channels.FirstOrDefault(c => c.Platform == platform && c.IsConfigured);
-                if (!applyActive && replacement is not null)
-                {
-                    throw new InvalidOperationException("Активный канал изменился во время сохранения. Повторите сохранение.");
-                }
-
-                finalActive = replacement?.ChannelId;
-            }
-
-            var initialNext = _initialPreselectedNext.GetValueOrDefault(platform);
-            var draftNext = _draftPreselectedNext.GetValueOrDefault(platform);
-            var nextChangedInDraft = !string.Equals(initialNext, draftNext, StringComparison.Ordinal);
-            var finalNext = nextChangedInDraft
-                ? draftNext
-                : (livePlatform is not null ? livePlatform.PreselectedNextChannelId : draftNext);
-
-            if (!string.IsNullOrWhiteSpace(finalNext)
-                && !target.Channels.Any(c => c.Platform == platform && c.IsConfigured && c.ChannelId == finalNext))
-            {
-                finalNext = null;
-            }
-
-            existingPlatforms[platform] = new()
-            {
-                Platform = platform,
-                ActiveChannelId = finalActive,
-                SwitchMode = mode,
-                PreselectedNextChannelId = finalNext,
-            };
-        }
-
-        target.Platforms = [.. existingPlatforms.Values];
-    }
-
-    internal IReadOnlyList<ChannelCatalogEntry> GetPendingActiveChanges(ChannelsSettings target)
-    {
-        var editedPlatforms = _draftActiveChannels
-            .Where(draft => draft.Value != _initialActiveChannels.GetValueOrDefault(draft.Key))
-            .Select(static draft => draft.Key)
-            .Union(_removedChannels.Select(static key => key.Platform))
-            .ToArray();
-        var activeBefore = editedPlatforms.ToDictionary(platform => platform, platform => GetActiveEntry(target, platform)?.Key);
-        ApplyTo(target);
-
-        var changes = new List<ChannelCatalogEntry>();
-        foreach (var platform in editedPlatforms)
-        {
-            if (GetActiveEntry(target, platform) is { } activeAfter && activeAfter.Key != activeBefore[platform])
-            {
-                changes.Add(activeAfter);
-            }
-        }
-
-        return changes;
-    }
-
-    private static ChannelCatalogEntry? GetActiveEntry(ChannelsSettings settings, StreamingPlatform platform)
-    {
-        var activeId = settings.Platforms.FirstOrDefault(routing => routing.Platform == platform)?.ActiveChannelId;
-        var entries = settings.Channels.Where(entry => entry.Platform == platform && entry.IsConfigured);
-        return entries.FirstOrDefault(entry => entry.ChannelId == activeId) ?? entries.FirstOrDefault();
-    }
-
-    internal void AcceptActiveSwitch(ChannelKey active)
-    {
-        _initialActiveChannels[active.Platform] = active.ChannelId;
-        _allChannels.FirstOrDefault(item => item.Platform == active.Platform && item.ChannelId == active.ChannelId)?.AcceptEdits();
-    }
+    internal IReadOnlyList<ChannelCatalogEntry> GetPendingActiveChanges(ChannelsSettings target) =>
+        _draft.GetPendingActiveChanges(target);
 
     internal void AcceptSavedCatalog(ChannelsSettings saved)
     {
-        _removedChannels.Clear();
-        _initialSwitchModes.Clear();
-        _initialActiveChannels.Clear();
-        _draftActiveChannels.Clear();
-        _initialPreselectedNext.Clear();
-        _draftPreselectedNext.Clear();
-        _switchModes.Clear();
-
-        foreach (var routing in saved.Platforms)
-        {
-            _initialActiveChannels[routing.Platform] = _draftActiveChannels[routing.Platform] = routing.ActiveChannelId;
-            _initialPreselectedNext[routing.Platform] = _draftPreselectedNext[routing.Platform] = routing.PreselectedNextChannelId;
-            _initialSwitchModes[routing.Platform] = _switchModes[routing.Platform] = routing.SwitchMode;
-        }
-
-        foreach (var item in _allChannels)
-        {
-            item.AcceptEdits();
-            item.IsActive = GetActiveEntry(saved, item.Platform)?.ChannelId == item.ChannelId;
-        }
+        _draft.AcceptSavedCatalog(saved);
 
         RefreshPreselectedNextOptions();
         RefreshPreselectedNextFlags(SelectedPlatform);
@@ -466,9 +381,9 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     public string? ValidateAssignments()
     {
-        foreach (var channel in _allChannels)
+        foreach (var channel in _draft.Channels.Where(channel => channel.Platform == SelectedPlatform))
         {
-            var pending = channel.Roles.FirstOrDefault(role => role.IsEdited && role.NeedsVerification);
+            var pending = channel.Roles.FirstOrDefault(static role => role.IsPendingVerification);
             if (pending is not null)
             {
                 var platformName = _platformRegistry?.Find(channel.Platform)?.DisplayName ?? PlatformVisuals.GetDisplayName(channel.Platform);
@@ -486,8 +401,13 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     partial void OnSelectedPlatformChanged(StreamingPlatform value)
     {
+        _viewGeneration++;
+        _obsOutputs.InvalidateRefresh();
+        FlushPendingEdits();
         StatusNotice = null;
+        _lastValidationWarning = null;
         RefreshPlatformView();
+        RefreshValidationNotice();
     }
 
     private bool CanAuthorizeOwnChannel() => !IsAuthorizingAccount && CanAuthorizeAccount(SelectedPlatform);
@@ -498,26 +418,20 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private async Task AuthorizeDefaultBotAsync()
     {
         var platform = SelectedPlatform;
-        var draft = _draftGeneration;
-        void Report(string message, StatusSeverity severity)
-        {
-            if (draft == _draftGeneration && SelectedPlatform == platform)
-            {
-                SetNotice(message, severity);
-            }
-        }
-
-        await AuthorizeAccountAsync(platform, PlatformAuthRole.Bot, Report, useDefaultContext: true);
+        var view = _viewGeneration;
+        await _accounts.AuthorizeAccountAsync(platform, PlatformAuthRole.Bot,
+            (message, severity) => ReportAuthorizationNotice(view, message, severity), useDefaultContext: true);
     }
 
     [RelayCommand(CanExecute = nameof(CanAuthorizeOwnChannel))]
     private async Task AuthorizeOwnChannelAsync()
     {
         var platform = SelectedPlatform;
-        var draft = _draftGeneration;
+        var view = _viewGeneration;
         StatusNotice = null;
-        var account = await AuthorizeAccountAsync(platform, PlatformAuthRole.Broadcaster, SetNotice);
-        if (account is null || draft != _draftGeneration)
+        var account = await _accounts.AuthorizeAccountAsync(platform, PlatformAuthRole.Broadcaster,
+            (message, severity) => ReportAuthorizationNotice(view, message, severity));
+        if (account is null || !IsCurrentView(view))
         {
             return;
         }
@@ -525,15 +439,26 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         var item = AddOrSelectChannel(account.OwnChannel);
         var role = item.Roles.Single(candidate => candidate.Role == PlatformAuthRole.Broadcaster);
         role.Assign(account.OwnChannel.Channel.ChannelId, account.ContextId);
-        await VerifyAccessAsync(item, role);
+        _roleVerification.TrackAssignments(item);
+        await _roleVerification.VerifyAccessAsync(item, role, CancellationToken.None);
+    }
+
+    private bool IsCurrentView(int view) => !_disposed && view == _viewGeneration;
+
+    private void ReportAuthorizationNotice(int view, string message, StatusSeverity severity)
+    {
+        if (IsCurrentView(view))
+        {
+            SetNotice(message, severity);
+        }
     }
 
     private async Task AuthorizeRoleAsync(ChannelCatalogItemViewModel item, ChannelAccountRoleViewModel role)
     {
         var selectedAccountId = role.AccountId;
         var selectedContextId = role.ContextId;
-        var account = await AuthorizeAccountAsync(item.Platform, role.Role, role.SetStatus);
-        if (account is null || !_allChannels.Contains(item)
+        var account = await _accounts.AuthorizeAccountAsync(item.Platform, role.Role, role.SetStatus);
+        if (account is null || !_draft.Channels.Contains(item)
             || selectedAccountId != role.AccountId
             || (!string.IsNullOrEmpty(selectedContextId) && selectedContextId != role.ContextId))
         {
@@ -541,88 +466,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         role.Assign(account.OwnChannel.Channel.ChannelId, account.ContextId);
-        await VerifyAccessAsync(item, role);
-    }
-
-    private async Task<AuthorizedAccount?> AuthorizeAccountAsync(
-        StreamingPlatform platform, PlatformAuthRole role, Action<string, StatusSeverity> report, bool useDefaultContext = false)
-    {
-        if (IsAuthorizingAccount)
-        {
-            report("Дождитесь завершения текущего входа.", StatusSeverity.Info);
-            return null;
-        }
-
-        if (_unsavedCredentialChecks.TryGetValue(platform, out var check) && check() is { } unsavedWarning)
-        {
-            report(unsavedWarning, StatusSeverity.Warning);
-            return null;
-        }
-
-        if (!_accountLogins.TryGetValue(platform, out var login))
-        {
-            return null;
-        }
-
-        IsAuthorizingAccount = true;
-        report("Ожидаем вход на площадке…", StatusSeverity.Info);
-        _logger?.ChannelAuthorizationStarted(platform, role);
-        try
-        {
-            var result = await login.AuthorizeAsync(new(
-                [role],
-                null,
-                null,
-                [],
-                false,
-                ForceDefaultContext: useDefaultContext,
-                PreferDefaultContextWhenEmpty: useDefaultContext));
-            var grant = result.ChangedAuthorizations.FirstOrDefault(g => g.Role == role)
-                ?? (result.ChangedAuthorizations.Count > 0 ? result.ChangedAuthorizations[0] : null);
-            if (grant is null || string.IsNullOrWhiteSpace(grant.SubjectId))
-            {
-                report(result.Message, result.Severity);
-                _logger?.ChannelAuthorizationIncomplete(platform, role);
-                return null;
-            }
-
-            var persisted = _accountDirectories.GetValueOrDefault(platform)?.VerifyPersistedAuthorization(
-                grant.Role, grant.ContextId, grant.SubjectId) ?? true;
-            if (!persisted)
-            {
-                report("Аккаунт действует до перезапуска. Записать авторизацию в файл не удалось.", StatusSeverity.Warning);
-                _logger?.ChannelAuthorizationIncomplete(platform, role);
-                return null;
-            }
-
-            var display = grant.DisplayLabel ?? grant.Label;
-            var ownChannel = result.OwnChannel ?? new ResolvedChannelIdentity(
-                new(platform, grant.SubjectId), display, display, string.Empty);
-            report($"Аккаунт «{ownChannel.DisplayName}» подключён.", StatusSeverity.Success);
-            RefreshAccountOptions(platform);
-            AccountsChanged?.Invoke(this, platform);
-            if (_eventBus is not null)
-            {
-                await _eventBus.PublishAsync(new PlatformAuthorizationRefreshed(platform, role, grant.ContextId));
-            }
-
-            return new(grant.ContextId, ownChannel);
-        }
-        catch (OperationCanceledException)
-        {
-            report("Вход отменён.", StatusSeverity.Info);
-            return null;
-        }
-        catch (Exception exception)
-        {
-            _logger?.ChannelAuthorizationFailed(platform, role, exception.GetType().Name);
-            report($"Не удалось подключить аккаунт. {StreamingErrorMessages.SafeMessage(exception)}", StatusSeverity.Error);
-            return null;
-        }
-        finally
-        {
-            IsAuthorizingAccount = false;
-        }
+        _roleVerification.TrackAssignments(item);
+        await _roleVerification.VerifyAccessAsync(item, role, CancellationToken.None);
     }
 
     private void SetNotice(string message, StatusSeverity severity)
@@ -630,8 +475,6 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         StatusNoticeSeverity = severity;
         StatusNotice = message;
     }
-
-    private sealed record AuthorizedAccount(string ContextId, ResolvedChannelIdentity OwnChannel);
 
     [RelayCommand(CanExecute = nameof(CanResolveChannel))]
     private async Task AddChannelAsync()
@@ -654,7 +497,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         ResolvedChannelIdentity? resolved;
         try
         {
-            var contextId = (ListAccounts(targetPlatform) ?? [])
+            var contextId = (_accounts.ListAccounts(targetPlatform) ?? [])
                 .SelectMany(account => account.Authorizations)
                 .Where(grant => grant.HasToken)
                 .OrderBy(grant => targetPlatform == StreamingPlatform.YouTube && grant.Role == PlatformAuthRole.Bot ? 0 : 1)
@@ -695,7 +538,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private ChannelCatalogItemViewModel AddOrSelectChannel(ResolvedChannelIdentity channel)
     {
         var (platform, channelId) = (channel.Channel.Platform, channel.Channel.ChannelId);
-        var existing = _allChannels.FirstOrDefault(candidate => candidate.Platform == platform && candidate.ChannelId == channelId);
+        var existing = _draft.Channels.FirstOrDefault(candidate => candidate.Platform == platform && candidate.ChannelId == channelId);
         if (existing is not null)
         {
             if (SelectedPlatform == platform)
@@ -719,25 +562,12 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             BroadcasterContextId = AuthContextIds.Default,
             BotContextId = AuthContextIds.Default,
         };
-        PreFillSignedInAccounts(entry, platform, channelId);
+        _accounts.PreFillSignedInAccounts(entry, platform, channelId);
 
-        var isFirstForPlatform = !_allChannels.Any(c => c.Platform == platform);
-        if (isFirstForPlatform)
-        {
-            _draftActiveChannels[platform] = channelId;
-        }
-
-        var vm = new ChannelCatalogItemViewModel(
-            entry,
-            isFirstForPlatform,
-            HasCapability(platform, PlatformCapabilities.BackgroundStreamMonitoring),
-            NotifyEdited,
-            VerifyAccessAsync,
-            AuthorizeRoleAsync,
-            SetActiveInDraft,
-            RemoveChannel) { IsNew = true };
-        _removedChannels.Remove(entry.Key);
-        _allChannels.Add(vm);
+        var isFirstForPlatform = _draft.BeginAddChannel(entry.Key);
+        var vm = CreateChannelItem(entry, isFirstForPlatform, isNew: true);
+        _draft.Add(entry, vm);
+        _roleVerification.TrackAssignments(vm);
         if (SelectedPlatform == platform)
         {
             RefreshPlatformView();
@@ -747,103 +577,98 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         {
             RefreshAccountOptions(platform);
         }
-        NotifyEdited();
+        CommitCatalogChange(applyActive: isFirstForPlatform, changedPlatform: platform);
         return vm;
     }
 
-    private async Task VerifyAccessAsync(ChannelCatalogItemViewModel item, ChannelAccountRoleViewModel role)
+    private async Task SetActiveAsync(ChannelCatalogItemViewModel item)
     {
-        if (string.IsNullOrWhiteSpace(role.AccountId))
+        FlushPendingEdits();
+        if (_switchCoordinator is not null)
         {
-            role.SetStatus("Сначала выберите или подключите аккаунт.", StatusSeverity.Warning);
-            return;
-        }
-
-        if (!_adapters.TryGetValue(item.Platform, out var adapter))
-        {
-            role.SetStatus("Адаптер площадки не зарегистрирован.", StatusSeverity.Error);
-            return;
-        }
-
-        var contextId = role.ContextId;
-        var accountId = role.AccountId;
-        role.SetStatus("Проверяем доступ…", StatusSeverity.Info);
-        _logger?.ChannelRoleVerificationStarted(role.Role, item.ChannelId, item.Platform);
-        ChannelAccessVerification result;
-        try
-        {
-            result = await adapter.VerifyChannelAccessAsync(new(item.Platform, item.ChannelId), role.Role, contextId, CancellationToken.None);
-        }
-        catch (OperationCanceledException)
-        {
-            result = new(false, null, "Проверка отменена.");
-        }
-        catch (Exception exception)
-        {
-            _logger?.ChannelRoleVerificationFailed(role.Role, item.ChannelId, item.Platform, exception.GetType().Name);
-            result = new(false, null, StreamingErrorMessages.SafeMessage(exception));
-        }
-
-        if (_allChannels.Contains(item) && contextId == role.ContextId && accountId == role.AccountId)
-        {
-            if (!result.IsAllowed || string.IsNullOrWhiteSpace(result.SubjectId) || accountId != result.SubjectId)
+            var result = await _switchCoordinator.SwitchCatalogChannelAsync(item.ToEntry(includePendingRoles: false), CancellationToken.None);
+            if (!result.Succeeded)
             {
-                _logger?.ChannelRoleVerificationDenied(role.Role, item.ChannelId, item.Platform);
+                SetNotice(result.ErrorMessage ?? "Не удалось переключить активный канал.", StatusSeverity.Warning);
+                return;
             }
-
-            role.SetVerification(result);
-        }
-    }
-
-    private void SetActiveInDraft(ChannelCatalogItemViewModel item)
-    {
-        _draftActiveChannels[item.Platform] = item.ChannelId;
-        if (_draftPreselectedNext.GetValueOrDefault(item.Platform) == item.ChannelId)
-        {
-            _draftPreselectedNext[item.Platform] = null;
         }
 
-        foreach (var candidate in _allChannels.Where(c => c.Platform == item.Platform))
-        {
-            candidate.IsActive = ReferenceEquals(candidate, item);
-        }
+        _draft.SetActive(item, alreadySaved: _switchCoordinator is not null);
 
         RefreshPreselectedNextFlags(item.Platform);
-        NotifyEdited();
+        CommitCatalogChange(applyActive: _switchCoordinator is null, changedPlatform: item.Platform);
     }
 
-    private void RemoveChannel(ChannelCatalogItemViewModel item)
+    private async Task RemoveChannelAsync(ChannelCatalogItemViewModel item)
     {
-        _allChannels.Remove(item);
-        if (!item.IsNew)
+        if (_dialogService is not null)
         {
-            _removedChannels.Add(new(item.Platform, item.ChannelId));
-        }
-
-        if (_draftPreselectedNext.GetValueOrDefault(item.Platform) == item.ChannelId)
-        {
-            _draftPreselectedNext[item.Platform] = null;
-        }
-
-        if (string.Equals(_draftActiveChannels.GetValueOrDefault(item.Platform), item.ChannelId, StringComparison.Ordinal))
-        {
-            var next = _allChannels.FirstOrDefault(c => c.Platform == item.Platform);
-            _draftActiveChannels[item.Platform] = next?.ChannelId;
-            if (next is not null)
+            var isActive = string.Equals(_draft.GetActiveChannelId(item.Platform), item.ChannelId, StringComparison.Ordinal);
+            var prompt = isActive
+                ? $"Удалить активный канал «{item.DisplayName}»?\n\nОн исчезнет из каталога, а его роли и привязка OBS будут сброшены."
+                : $"Удалить канал «{item.DisplayName}» из каталога?\n\nЕго роли и привязка OBS будут сброшены.";
+            if (!_dialogService.ConfirmWarning("Удаление канала", prompt))
             {
-                next.IsActive = true;
+                return;
             }
         }
 
+        FlushPendingEdits();
+        var wasActive = string.Equals(_draft.GetActiveChannelId(item.Platform), item.ChannelId, StringComparison.Ordinal);
+        var next = wasActive
+            ? _draft.Channels.FirstOrDefault(c => c.Platform == item.Platform && !ReferenceEquals(c, item))
+            : null;
+        var key = new ChannelKey(item.Platform, item.ChannelId);
+        if (wasActive && _switchCoordinator is { } coordinator)
+        {
+            var replacement = next?.ToEntry(includePendingRoles: false);
+            var result = await coordinator.RemoveActiveCatalogChannelAsync(key, replacement, CancellationToken.None);
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (!result.Succeeded)
+            {
+                SetNotice(result.ErrorMessage ?? "Не удалось удалить активный канал.", StatusSeverity.Warning);
+                return;
+            }
+
+            var saved = _catalogStore.Load();
+            if (saved.Channels.Any(channel => channel.Key == key && channel.IsConfigured))
+            {
+                return;
+            }
+
+            var routing = saved.Platforms.FirstOrDefault(routing => routing.Platform == key.Platform);
+            _draft.AcceptRemoval(key, routing);
+        }
+        else
+        {
+            _draft.Remove(item, wasActive, next);
+        }
+
+        _roleVerification.RemoveChannel(key.Platform, key.ChannelId);
+        _clipboardFeedback.Cancel(key);
+
         RefreshPlatformView();
-        NotifyEdited();
+        if (wasActive && _switchCoordinator is not null)
+        {
+            RefreshValidationNotice();
+            NotifyCatalogChanged(item.Platform);
+        }
+        else
+        {
+            CommitCatalogChange(applyActive: true, changedPlatform: item.Platform);
+        }
     }
 
     private void RefreshPlatformView()
     {
         var selectedId = SelectedChannel?.Platform == SelectedPlatform ? SelectedChannel.ChannelId : null;
         VisibleChannels.Clear();
-        foreach (var item in _allChannels.Where(c => c.Platform == SelectedPlatform))
+        foreach (var item in _draft.Channels.Where(c => c.Platform == SelectedPlatform))
         {
             VisibleChannels.Add(item);
         }
@@ -854,6 +679,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         SelectedChannel = VisibleChannels.FirstOrDefault(channel => channel.ChannelId == selectedId)
             ?? VisibleChannels.FirstOrDefault(channel => channel.IsActive)
             ?? VisibleChannels.FirstOrDefault();
+        _obsOutputs.RefreshObsOutputDuplicateWarnings(SelectedPlatform);
         OnPropertyChanged(nameof(HasChannels));
         OnPropertyChanged(nameof(VisibleChannelCount));
         OnPropertyChanged(nameof(HasMultipleChannels));
@@ -867,9 +693,9 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private void RefreshPreselectedNextFlags(StreamingPlatform platform)
     {
         var isPreselectedMode = HasCapability(platform, PlatformCapabilities.MultiChannelMonitoring)
-            && _switchModes.GetValueOrDefault(platform, ChannelSwitchMode.Manual) == ChannelSwitchMode.PreselectedNext;
-        var nextId = _draftPreselectedNext.GetValueOrDefault(platform);
-        foreach (var item in _allChannels.Where(c => c.Platform == platform))
+            && _draft.GetSwitchMode(platform) == ChannelSwitchMode.PreselectedNext;
+        var nextId = _draft.GetPreselectedNextId(platform);
+        foreach (var item in _draft.Channels.Where(c => c.Platform == platform))
         {
             item.IsPreselectedNext = isPreselectedMode
                 && !item.IsActive
@@ -880,8 +706,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
     private void RefreshPreselectedNextOptions()
     {
         List<PreselectedNextChannelOption> options = [new(null, "Не выбран")];
-        var active = _draftActiveChannels.GetValueOrDefault(SelectedPlatform);
-        foreach (var item in _allChannels.Where(c => c.Platform == SelectedPlatform && c.ChannelId != active))
+        var active = _draft.GetActiveChannelId(SelectedPlatform);
+        foreach (var item in _draft.Channels.Where(c => c.Platform == SelectedPlatform && c.ChannelId != active))
         {
             options.Add(new(item.ChannelId, $"{item.DisplayName} ({item.ChannelId})"));
         }
@@ -895,308 +721,142 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         OnPropertyChanged(nameof(SelectedPreselectedNextOption));
     }
 
-    private void PreFillSignedInAccounts(ChannelCatalogEntry entry, StreamingPlatform platform, string channelId)
-    {
-        var accounts = ListAccounts(platform);
-        if (accounts is not { Count: > 0 })
-        {
-            return;
-        }
-
-        if (FindPreferredGrant(accounts, PlatformAuthRole.Bot, channelId) is { } bot)
-        {
-            entry.BotAccountId = bot.AccountId;
-            entry.BotContextId = AuthContextIds.Normalize(bot.ContextId);
-        }
-
-        if (FindPreferredGrant(accounts, PlatformAuthRole.Broadcaster, channelId) is { } broadcaster)
-        {
-            entry.BroadcasterAccountId = broadcaster.AccountId;
-            entry.BroadcasterContextId = AuthContextIds.Normalize(broadcaster.ContextId);
-        }
-    }
-
-    private static (string AccountId, string ContextId)? FindPreferredGrant(
-        IReadOnlyList<PlatformAccount> accounts,
-        PlatformAuthRole role,
-        string channelId)
-    {
-        var candidates = accounts
-            .SelectMany(account => account.Authorizations
-                .Where(grant => grant.Role == role && grant.HasToken)
-                .Select(grant => (AccountId: account.Key.AccountId, grant.ContextId, grant.IsDefault)))
-            .Where(candidate => !string.IsNullOrWhiteSpace(candidate.AccountId))
-            .ToArray();
-        if (candidates.Length == 0)
-        {
-            return null;
-        }
-
-        if (role == PlatformAuthRole.Broadcaster)
-        {
-            var matched = candidates.FirstOrDefault(candidate =>
-                string.Equals(candidate.AccountId, channelId, StringComparison.Ordinal));
-            return string.IsNullOrWhiteSpace(matched.AccountId)
-                ? null
-                : (matched.AccountId, matched.ContextId);
-        }
-
-        var chosen = candidates.FirstOrDefault(static candidate => candidate.IsDefault);
-        if (string.IsNullOrWhiteSpace(chosen.AccountId))
-        {
-            chosen = candidates[0];
-        }
-
-        return (chosen.AccountId, chosen.ContextId);
-    }
-
-    private IReadOnlyList<PlatformAccount>? ListAccounts(StreamingPlatform platform)
-    {
-        var accounts = _adapters.GetValueOrDefault(platform)?.ListAccounts()
-            ?? _accountDirectories.GetValueOrDefault(platform)?.ListAccounts();
-        return accounts?.Where(account => account.Key.Platform == platform).ToArray();
-    }
-
     internal void RefreshAccountOptions(StreamingPlatform platform)
     {
-        var accounts = ListAccounts(platform);
+        var accounts = _accounts.ListAccounts(platform);
         var canAuthorize = CanAuthorizeAccount(platform);
         var canVerify = _adapters.ContainsKey(platform);
-        foreach (var item in _allChannels.Where(item => item.Platform == platform))
+        foreach (var item in _draft.Channels.Where(item => item.Platform == platform))
         {
             foreach (var role in item.Roles)
             {
                 role.RefreshAccounts(accounts, canAuthorize, canVerify);
             }
+
+            _roleVerification.TrackAssignments(item);
         }
+    }
+
+    public void FlushPendingEdits() => _autosave.FlushPendingEdits();
+
+    private ChannelCatalogItemViewModel CreateChannelItem(ChannelCatalogEntry entry, bool isActive, bool isNew)
+    {
+        ChannelCatalogItemViewModel? created = null;
+        created = new ChannelCatalogItemViewModel(
+            entry,
+            isActive,
+            HasCapability(entry.Platform, PlatformCapabilities.BackgroundStreamMonitoring),
+            () => OnChannelEdited(created!),
+            _roleVerification.VerifyAccessAsync,
+            AuthorizeRoleAsync,
+            SetActiveAsync,
+            RemoveChannelAsync,
+            () => OnChannelTextEdited(created!),
+            _clipboardFeedback.Copy)
+        {
+            IsNew = isNew,
+        };
+        return created;
     }
 
     private void NotifyEdited()
     {
-        if (!_suppressUpdates)
+        if (_suppressUpdates)
         {
+            return;
+        }
+
+        CommitCatalogChange(applyActive: false, changedPlatform: SelectedPlatform);
+    }
+
+    private void OnChannelEdited(ChannelCatalogItemViewModel item)
+    {
+        if (_suppressUpdates)
+        {
+            return;
+        }
+
+        _roleVerification.OnAssignmentsEdited(item);
+
+        CommitCatalogChange(applyActive: false, changedPlatform: item.Platform);
+    }
+
+    private void OnChannelTextEdited(ChannelCatalogItemViewModel item)
+    {
+        if (_suppressUpdates)
+        {
+            return;
+        }
+
+        if (item.Platform == SelectedPlatform)
+        {
+            _obsOutputs.RefreshObsOutputDuplicateWarnings(SelectedPlatform);
             RefreshPreselectedNextOptions();
-            Edited?.Invoke(this, EventArgs.Empty);
         }
+
+        _autosave.ScheduleTextCommit(item.Platform);
     }
-}
 
-public sealed record ChannelCardStatus(
-    string BroadcastText,
-    StatusSeverity BroadcastSeverity,
-    string? BroadcastDetails,
-    string ChatText,
-    StatusSeverity ChatSeverity);
-
-public sealed partial class ChannelCatalogItemViewModel : ObservableObject
-{
-    private readonly Action _onEdited;
-    private readonly Action<ChannelCatalogItemViewModel> _setActive;
-    private readonly Action<ChannelCatalogItemViewModel> _remove;
-    private readonly List<string> _aliases;
-    private readonly Dictionary<string, string> _parameters;
-    private readonly string _channelUrl;
-    private string _savedDisplayName;
-    private string _savedHandle;
-    private bool _savedMonitoring;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(AutomationSummary), nameof(EditorHeading))]
-    private string _displayName;
-
-    [ObservableProperty]
-    private string _handle;
-
-    [ObservableProperty]
-    private bool _monitoringEnabled;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(AutomationSummary))]
-    private bool _isActive;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(AutomationSummary))]
-    private bool _isPreselectedNext;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(AutomationSummary))]
-    private ChannelCardStatus _runtimeStatus = new("Статус эфира неизвестен", StatusSeverity.Info, null, "Чат: не подключён", StatusSeverity.None);
-
-    public ChannelCatalogItemViewModel(
-        ChannelCatalogEntry entry,
-        bool isActive,
-        bool supportsMonitoring,
-        Action onEdited,
-        Func<ChannelCatalogItemViewModel, ChannelAccountRoleViewModel, Task> verifyAsync,
-        Func<ChannelCatalogItemViewModel, ChannelAccountRoleViewModel, Task> authorizeAsync,
-        Action<ChannelCatalogItemViewModel> setActive,
-        Action<ChannelCatalogItemViewModel> remove)
+    private void RefreshValidationNotice()
     {
-        Platform = entry.Platform;
-        ChannelId = entry.ChannelId;
-        SupportsMonitoring = supportsMonitoring;
-        _channelUrl = entry.ChannelUrl;
-        _aliases = [.. entry.KnownAliases];
-        _parameters = new(entry.Parameters, StringComparer.Ordinal);
-        _onEdited = onEdited;
-        _setActive = setActive;
-        _remove = remove;
-
-        _displayName = string.IsNullOrWhiteSpace(entry.DisplayName) ? entry.ChannelId : entry.DisplayName;
-        _handle = entry.Handle;
-        _monitoringEnabled = entry.MonitoringEnabled;
-        _savedDisplayName = _displayName;
-        _savedHandle = _handle;
-        _savedMonitoring = _monitoringEnabled;
-        _isActive = isActive;
-        Roles =
-        [
-            new(entry, PlatformAuthRole.Bot, onEdited, role => verifyAsync(this, role), role => authorizeAsync(this, role)),
-            new(entry, PlatformAuthRole.Broadcaster, onEdited, role => verifyAsync(this, role), role => authorizeAsync(this, role)),
-        ];
-        foreach (var role in Roles)
+        if (ValidateAssignments() is { } validationWarning)
         {
-            role.PropertyChanged += (_, _) => NotifyRoleSummaries();
+            _lastValidationWarning = validationWarning;
+            SetNotice(validationWarning, StatusSeverity.Warning);
+        }
+        else if (StatusNoticeSeverity == StatusSeverity.Warning
+            && string.Equals(StatusNotice, _lastValidationWarning, StringComparison.Ordinal))
+        {
+            StatusNotice = null;
+            _lastValidationWarning = null;
         }
     }
 
-    public StreamingPlatform Platform { get; }
-
-    public string ChannelId { get; }
-
-    public string EditorHeading => $"Настройка канала «{DisplayName}»";
-
-    public bool SupportsMonitoring { get; }
-
-    public IReadOnlyList<ChannelAccountRoleViewModel> Roles { get; }
-
-    public string BotSummaryText => DescribeRoleSummary(Roles[0], "Бот", emptyLabel: "не назначен").Text;
-
-    public StatusSeverity BotSummarySeverity => DescribeRoleSummary(Roles[0], "Бот", emptyLabel: "не назначен").Severity;
-
-    public string BroadcasterSummaryText => DescribeRoleSummary(Roles[1], "Стример", emptyLabel: "–").Text;
-
-    public StatusSeverity BroadcasterSummarySeverity => DescribeRoleSummary(Roles[1], "Стример", emptyLabel: "–").Severity;
-
-    public string MonitoringSummaryText => MonitoringEnabled ? "Фоновый мониторинг: вкл." : "Фоновый мониторинг: выкл.";
-
-    public string AutomationSummary => string.Join(", ", new[]
+    private void CommitCatalogChange(bool applyActive, StreamingPlatform changedPlatform)
     {
-        DisplayName,
-        IsActive ? "Активный" : null,
-        IsPreselectedNext ? "Следующий" : null,
-        RuntimeStatus.BroadcastText,
-        RuntimeStatus.ChatText,
-        BotSummaryText,
-        BroadcasterSummaryText,
-        SupportsMonitoring ? MonitoringSummaryText : null,
-    }.Where(static part => !string.IsNullOrWhiteSpace(part)));
-
-    internal bool IsNew { get; set; }
-
-    private void NotifyRoleSummaries()
-    {
-        OnPropertyChanged(nameof(BotSummaryText));
-        OnPropertyChanged(nameof(BotSummarySeverity));
-        OnPropertyChanged(nameof(BroadcasterSummaryText));
-        OnPropertyChanged(nameof(BroadcasterSummarySeverity));
-        OnPropertyChanged(nameof(AutomationSummary));
-    }
-
-    private static (string Text, StatusSeverity Severity) DescribeRoleSummary(
-        ChannelAccountRoleViewModel role, string label, string emptyLabel)
-    {
-        if (!role.CanManageAccount)
+        if (_suppressUpdates)
         {
-            return (string.Empty, StatusSeverity.None);
+            return;
         }
 
-        if (string.IsNullOrWhiteSpace(role.AccountId))
+        const string writeFailed = "Не удалось записать изменения. Они останутся в черновике.";
+        if (!_autosave.Save(applyActive, changedPlatform, RefreshBeforeWrite, AcceptSavedCatalog))
         {
-            return ($"{label}: {emptyLabel}", role.Role == PlatformAuthRole.Bot ? StatusSeverity.Warning : StatusSeverity.None);
+            SetNotice(writeFailed, StatusSeverity.Warning);
         }
 
-        var name = role.AccountDisplayName ?? role.AccountId;
-        if (!role.NeedsVerification && role.StatusSeverity == StatusSeverity.Success)
-        {
-            return ($"{label}: {name} ✓", StatusSeverity.Success);
-        }
+        NotifyCatalogChanged(changedPlatform);
 
-        var severity = role.StatusSeverity == StatusSeverity.None && role.NeedsVerification
-            ? StatusSeverity.Warning
-            : role.StatusSeverity;
-        return ($"{label}: {name}", severity);
-    }
-
-    internal void AcceptEdits()
-    {
-        IsNew = false;
-        _savedDisplayName = DisplayName;
-        _savedHandle = Handle;
-        _savedMonitoring = MonitoringEnabled;
-        foreach (var role in Roles)
+        void RefreshBeforeWrite()
         {
-            role.AcceptEdits();
+            if (StatusNotice == writeFailed)
+            {
+                StatusNotice = null;
+            }
+
+            _obsOutputs.RefreshObsOutputDuplicateWarnings(SelectedPlatform);
+            RefreshValidationNotice();
+            RefreshPreselectedNextOptions();
         }
     }
 
-    internal void ApplyEditsTo(ChannelCatalogEntry current)
+    private void NotifyCatalogChanged(StreamingPlatform changedPlatform)
     {
-        if (IsNew || DisplayName != _savedDisplayName)
+        OnPropertyChanged(nameof(HasPendingRoleVerification));
+        Edited?.Invoke(this, EventArgs.Empty);
+        if (!_roleVerification.IsCheckingPlatform)
         {
-            current.DisplayName = DisplayName.Trim();
-        }
-
-        if (IsNew || Handle != _savedHandle)
-        {
-            current.Handle = Handle.Trim();
-        }
-
-        if (IsNew || MonitoringEnabled != _savedMonitoring)
-        {
-            current.MonitoringEnabled = MonitoringEnabled;
-        }
-
-        foreach (var role in Roles.Where(role => IsNew || role.IsEdited))
-        {
-            role.ApplyTo(current);
+            CatalogStateChanged?.Invoke(changedPlatform);
         }
     }
 
-    public ChannelCatalogEntry ToEntry()
-    {
-        var entry = new ChannelCatalogEntry
-        {
-            Platform = Platform,
-            ChannelId = ChannelId,
-            DisplayName = DisplayName.Trim(),
-            Handle = Handle.Trim(),
-            ChannelUrl = _channelUrl,
-            KnownAliases = [.. _aliases],
-            IsConfigured = true,
-            MonitoringEnabled = MonitoringEnabled,
-            Parameters = new(_parameters, StringComparer.Ordinal),
-        };
-        foreach (var role in Roles)
-        {
-            role.ApplyTo(entry);
-        }
-        return entry;
-    }
+    public string BuildCheckFingerprint(StreamingPlatform platform) =>
+        _roleVerification.BuildCheckFingerprint(platform, _accounts.ListAccounts);
 
-    partial void OnDisplayNameChanged(string value) => _onEdited();
-    partial void OnHandleChanged(string value) => _onEdited();
-    partial void OnMonitoringEnabledChanged(bool value)
-    {
-        OnPropertyChanged(nameof(MonitoringSummaryText));
-        OnPropertyChanged(nameof(AutomationSummary));
-        _onEdited();
-    }
-
-    [RelayCommand]
-    private void MakeActive() => _setActive(this);
-
-    [RelayCommand]
-    private void Remove() => _remove(this);
-
+    public Task<MultistreamStepCheckState> CheckPlatformChannelsAsync(
+        StreamingPlatform platform,
+        bool force,
+        Action<int, int, string>? reportProgress = null,
+        CancellationToken ct = default) =>
+        _roleVerification.CheckPlatformChannelsAsync(platform, force, reportProgress, ct);
 }

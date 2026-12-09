@@ -4,6 +4,7 @@ using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Platforms;
@@ -53,6 +54,11 @@ public interface IChannelSwitchCoordinator
         ChannelCatalogEntry targetChannel,
         CancellationToken cancellationToken = default);
 
+    Task<ChannelSwitchResult> RemoveActiveCatalogChannelAsync(
+        ChannelKey channel,
+        ChannelCatalogEntry? replacement,
+        CancellationToken cancellationToken = default);
+
     Task<ChannelSwitchResult?> SetPreselectedNextAsync(
         StreamingPlatform platform,
         ChannelKey? targetChannel,
@@ -73,6 +79,10 @@ public interface IChannelSwitchCoordinator
         CancellationToken cancellationToken = default);
 
     Task EvaluateStartupPendingAsync(
+        StreamingPlatform platform,
+        CancellationToken cancellationToken = default);
+
+    Task ClearActiveChannelAsync(
         StreamingPlatform platform,
         CancellationToken cancellationToken = default);
 }
@@ -200,12 +210,27 @@ public sealed class ChannelSwitchCoordinator :
             targetChannel, cancellationToken);
     }
 
+    public Task<ChannelSwitchResult> RemoveActiveCatalogChannelAsync(
+        ChannelKey channel,
+        ChannelCatalogEntry? replacement,
+        CancellationToken cancellationToken = default)
+    {
+        if (replacement is null)
+        {
+            return ClearActiveChannelAsync(channel.Platform, channel, cancellationToken);
+        }
+
+        return SwitchActiveChannelAsync(channel.Platform, replacement.Key, preservePreselectedNext: true,
+            replacement, cancellationToken, removedChannel: channel);
+    }
+
     private async Task<ChannelSwitchResult> SwitchActiveChannelAsync(
         StreamingPlatform platform,
         ChannelKey targetChannel,
         bool preservePreselectedNext,
         ChannelCatalogEntry? draftEntry,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ChannelKey? removedChannel = null)
     {
         if (IsBlockedByDebugSession(platform))
         {
@@ -217,7 +242,8 @@ public sealed class ChannelSwitchCoordinator :
         await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var entryB = draftEntry ?? _catalogStore.FindEntry(targetChannel);
+            var savedEntry = _catalogStore.FindEntry(targetChannel);
+            var entryB = savedEntry is { IsConfigured: true } ? savedEntry : draftEntry;
             if (entryB is null || !entryB.Key.IsValid || !entryB.IsConfigured || entryB.Platform != platform)
             {
                 _logger.LogWarning("Целевой канал {Platform} {ChannelId} не найден в каталоге", platform, targetChannel.ChannelId);
@@ -225,6 +251,11 @@ public sealed class ChannelSwitchCoordinator :
             }
 
             var currentActiveKey = ResolveCurrentActiveKey(platform);
+            if (removedChannel is { } removed && (removed != currentActiveKey || removed == targetChannel))
+            {
+                return CatalogRemovalRefused(platform, currentActiveKey);
+            }
+
             var isConnected = _connectionManager?.IsPlatformConnected(platform) ?? false;
 
             if (isConnected)
@@ -271,7 +302,8 @@ public sealed class ChannelSwitchCoordinator :
                 clearPreselected: !preservePreselectedNext,
                 ChannelSwitchMode.Manual,
                 cancellationToken,
-                saveDraftEntry: draftEntry is not null).ConfigureAwait(false);
+                saveDraftEntry: draftEntry is not null && savedEntry is not { IsConfigured: true },
+                removedChannel: removedChannel).ConfigureAwait(false);
         }
         finally
         {
@@ -527,6 +559,84 @@ public sealed class ChannelSwitchCoordinator :
         }
     }
 
+    public async Task ClearActiveChannelAsync(
+        StreamingPlatform platform,
+        CancellationToken cancellationToken = default)
+    {
+        await ClearActiveChannelAsync(platform, removedChannel: null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ChannelSwitchResult> ClearActiveChannelAsync(
+        StreamingPlatform platform,
+        ChannelKey? removedChannel,
+        CancellationToken cancellationToken)
+    {
+        var slot = GetSlot(platform);
+        await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var currentActiveKey = ResolveCurrentActiveKey(platform);
+            if (removedChannel is { } removed && (removed != currentActiveKey || !TrySaveCatalogChange(platform, settings =>
+                {
+                    if (ChannelCatalogStore.GetActiveChannel(settings, platform)?.Key != removed
+                        || settings.Channels.Any(entry => entry.IsConfigured && entry.Platform == platform && entry.Key != removed))
+                    {
+                        return false;
+                    }
+
+                    settings.Channels.RemoveAll(entry => entry.Key == removed);
+                    var routing = EnsurePlatformSettings(settings, platform);
+                    routing.ActiveChannelId = null;
+                    routing.PreselectedNextChannelId = null;
+                    return true;
+                })))
+            {
+                return CatalogRemovalRefused(platform, currentActiveKey);
+            }
+
+            if (_connectionManager is not null
+                && _connectionManager.GetPhase(platform) is BotLifecyclePhase.Connected or BotLifecyclePhase.Connecting)
+            {
+                await _connectionManager.StopAsync(platform).ConfigureAwait(false);
+            }
+
+            await _broadcastLifecycle.LeaveActiveChannelAsync(platform, currentActiveKey, cancellationToken).ConfigureAwait(false);
+            _chatPipelineHandler?.ResetChannel(platform, currentActiveKey);
+            _channelRegistry.Clear(platform);
+
+            var hadPrompt = false;
+            lock (slot.Sync)
+            {
+                if (slot.PendingCandidates.Count > 0)
+                {
+                    slot.PendingCandidates.Clear();
+                    hadPrompt = true;
+                }
+            }
+
+            if (hadPrompt)
+            {
+                await _eventBus.PublishAsync(new AutoDiscoverPromptChanged(platform, null), cancellationToken).ConfigureAwait(false);
+            }
+
+            if (removedChannel is null)
+            {
+                _catalogStore.Mutate(settings =>
+                {
+                    var ps = EnsurePlatformSettings(settings, platform);
+                    ps.ActiveChannelId = null;
+                    ps.PreselectedNextChannelId = null;
+                });
+            }
+
+            return new(ChannelSwitchOutcome.Switched, null);
+        }
+        finally
+        {
+            slot.Gate.Release();
+        }
+    }
+
     public async Task HandleAsync(ChannelStreamObserved @event, CancellationToken cancellationToken)
     {
         var snap = @event.Current;
@@ -742,7 +852,8 @@ public sealed class ChannelSwitchCoordinator :
         bool clearPreselected,
         ChannelSwitchMode mode,
         CancellationToken cancellationToken,
-        bool saveDraftEntry = false)
+        bool saveDraftEntry = false,
+        ChannelKey? removedChannel = null)
     {
         var entryA = currentActiveKey is { IsValid: true } ak ? _catalogStore.FindEntry(ak) : null;
         var isConnected = _connectionManager?.IsPlatformConnected(platform) ?? false;
@@ -815,59 +926,43 @@ public sealed class ChannelSwitchCoordinator :
                     }
                 }
 
-        var previousActiveId = currentActiveKey?.ChannelId;
-        var previousPreselectedId = _catalogStore.GetPlatformSettings(platform).PreselectedNextChannelId;
-
-        ChannelCatalogEntry? previousEntryB = null;
-        var catalogSaved = false;
-        var catalogChangedInMemory = false;
-        try
+        var catalogSaved = TrySaveCatalogChange(platform, settings =>
         {
-            catalogSaved = _catalogStore.Mutate(settings =>
+            if (removedChannel is { } removed
+                && ChannelCatalogStore.GetActiveChannel(settings, platform)?.Key != removed)
             {
-                var ps = EnsurePlatformSettings(settings, platform);
-                ps.ActiveChannelId = entryB.ChannelId;
-                if (clearPreselected)
-                {
-                    ps.PreselectedNextChannelId = null;
-                }
+                return false;
+            }
 
+            if (!settings.Channels.Any(channel => channel.Key == entryB.Key && channel.IsConfigured))
+            {
                 if (saveDraftEntry)
                 {
-                    previousEntryB = settings.Channels.FirstOrDefault(channel => channel.Key == entryB.Key);
                     SetCatalogEntry(settings, entryB);
                 }
-            });
-            catalogChangedInMemory = !catalogSaved;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogError(ex, "Ошибка записи каталога при переключении {Platform} на канал {ChannelId}", platform, entryB.ChannelId);
-        }
+                else if (removedChannel is not null)
+                {
+                    return false;
+                }
+            }
+
+            if (removedChannel is { } channelToRemove)
+            {
+                settings.Channels.RemoveAll(channel => channel.Key == channelToRemove);
+            }
+
+            var routing = EnsurePlatformSettings(settings, platform);
+            routing.ActiveChannelId = entryB.ChannelId;
+            if (clearPreselected || (removedChannel is { } removedKey && routing.PreselectedNextChannelId == removedKey.ChannelId))
+            {
+                routing.PreselectedNextChannelId = null;
+            }
+
+            return true;
+        });
 
         if (!catalogSaved)
         {
-            if (catalogChangedInMemory)
-            {
-                _catalogStore.Mutate(settings =>
-                {
-                    var ps = EnsurePlatformSettings(settings, platform);
-                    ps.ActiveChannelId = previousActiveId;
-                    ps.PreselectedNextChannelId = previousPreselectedId;
-                    if (saveDraftEntry)
-                    {
-                        if (previousEntryB is null)
-                        {
-                            settings.Channels.RemoveAll(channel => channel.Key == entryB.Key);
-                        }
-                        else
-                        {
-                            SetCatalogEntry(settings, previousEntryB);
-                        }
-                    }
-                });
-            }
-
             if (isConnected && _connectionManager is not null && entryA is not null)
             {
                 try
@@ -945,6 +1040,26 @@ public sealed class ChannelSwitchCoordinator :
             mode);
 
         return new(ChannelSwitchOutcome.Switched, entryB.Key);
+    }
+
+    private bool TrySaveCatalogChange(StreamingPlatform platform, Func<ChannelsSettings, bool> change)
+    {
+        try
+        {
+            return _catalogStore.MutateIf(change);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogError(ex, "Ошибка записи каталога каналов {Platform}", platform);
+            return false;
+        }
+    }
+
+    private ChannelSwitchResult CatalogRemovalRefused(StreamingPlatform platform, ChannelKey? currentActiveKey)
+    {
+        _logger.LogWarning("Не удалось сохранить удаление активного канала {Platform}", platform);
+        return new(ChannelSwitchOutcome.FailedKeptPrevious, currentActiveKey,
+            "Не удалось удалить активный канал. Обновите список каналов и повторите попытку.");
     }
 
     private static void SetCatalogEntry(ChannelsSettings settings, ChannelCatalogEntry entry)

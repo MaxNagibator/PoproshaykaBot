@@ -12,6 +12,12 @@ internal sealed record HelixPagination(
     [property: JsonPropertyName("cursor")]
     string? Cursor);
 
+internal sealed record HelixArchiveDto(
+    [property: JsonPropertyName("id")]
+    string Id,
+    [property: JsonPropertyName("stream_id")]
+    string? StreamId);
+
 internal sealed record HelixUserDto(
     [property: JsonPropertyName("id")]
     string Id,

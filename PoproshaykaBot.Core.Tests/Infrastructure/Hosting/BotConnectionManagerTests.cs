@@ -159,6 +159,49 @@ public sealed class BotConnectionManagerTests
         });
     }
 
+    [Test]
+    public async Task Connect_PublishesShortConnectedStatusMessage()
+    {
+        var publishedStatuses = new List<string>();
+        var eventBus = Substitute.For<IEventBus>();
+        eventBus.PublishAsync(Arg.Any<BotConnectionStatusUpdated>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                publishedStatuses.Add(call.ArgAt<BotConnectionStatusUpdated>(0).Message);
+                return Task.CompletedTask;
+            });
+
+        var tokenService = Substitute.For<ITwitchOAuthService>();
+        tokenService.GetAccessTokenAsync(PlatformAuthRole.Bot, Arg.Any<CancellationToken>()).Returns("token");
+
+        var targetChannel = Substitute.For<ITargetChannelProvider>();
+        targetChannel.Current.Returns(new TargetChannelState("channel", "channel", false, true));
+
+        var twitchHost = new PlatformHost(StreamingPlatform.Twitch, [], NullLogger<PlatformHost>.Instance);
+        var twitchAdapter = new TwitchPlatformConnectionAdapter(
+            tokenService,
+            targetChannel,
+            twitchHost,
+            NullLogger<TwitchPlatformConnectionAdapter>.Instance);
+
+        await using var manager = new BotConnectionManager(
+            new([], NullLogger<AppHost>.Instance),
+            [twitchAdapter],
+            null,
+            eventBus,
+            NullLogger<BotConnectionManager>.Instance);
+
+        manager.StartConnection();
+        await manager.WaitForConnectionAsync();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(manager.CurrentPhase, Is.EqualTo(BotLifecyclePhase.Connected));
+            Assert.That(publishedStatuses, Does.Contain("Подключено"));
+            Assert.That(publishedStatuses, Does.Not.Contain("Подключение установлено успешно"));
+        }
+    }
+
     private sealed class BlockingStopComponent : IHostedComponent
     {
         private int _stopCalls;

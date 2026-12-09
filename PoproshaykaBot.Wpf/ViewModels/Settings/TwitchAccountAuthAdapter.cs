@@ -14,7 +14,7 @@ public sealed class TwitchAccountAuthAdapter :
     ITokenMaintenanceAccountAuthAdapter
 {
     private static readonly string[] BotDefaultScopes = [..TwitchScopes.BotRequired, ..TwitchScopes.BotOptional];
-    private static readonly string[] BroadcasterDefaultScopes = [..TwitchScopes.BroadcasterRequired];
+    private static readonly string[] BroadcasterDefaultScopes = [..TwitchScopes.BroadcasterRequired, ..TwitchScopes.BroadcasterOptional];
 
     private static readonly PlatformAccountDisplayOptions TwitchDisplayOptions = new(
         ShowsRolePurposeHint: false,

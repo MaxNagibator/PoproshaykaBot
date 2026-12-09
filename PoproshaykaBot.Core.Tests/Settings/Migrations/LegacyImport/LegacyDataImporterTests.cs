@@ -713,4 +713,106 @@ public sealed class LegacyDataImporterTests
             Assert.That(File.ReadAllText(Path.Combine(_target, "user_statistics_catalog.json")), Is.EqualTo(TargetCatalog));
         }
     }
+
+    [Test]
+    public void Import_WithDashboardMigration_BacksUpLegacyLayoutAndPreservesAllTypeIdsHidden()
+    {
+        const string LegacyLayout = """
+            {
+              "dashboard": {
+                "columnCount": 3,
+                "rowCount": 5,
+                "tiles": [
+                  { "id": "stream-info", "typeId": "stream-info", "order": 0, "row": 0, "column": 0, "columnSpan": 1, "rowSpan": 1, "isVisible": true },
+                  { "id": "logs", "typeId": "logs", "order": 1, "row": 1, "column": 0, "columnSpan": 1, "rowSpan": 1, "isVisible": true }
+                ]
+              },
+              "mainWindow": { "width": 1200, "height": 760 }
+            }
+            """;
+        LegacyDataFixture.Write(_source, "dashboard-layout.json", LegacyLayout);
+
+        var safePreset = new PoproshaykaBot.Core.Settings.Ui.DashboardLayoutSettings
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            Tiles =
+            [
+                new() { Id = "stream-channels", TypeId = "stream-channels", Order = 0, Row = 0, Column = 0, IsVisible = true },
+                new() { Id = "twitch-chat", TypeId = "twitch-chat", Order = 1, Row = 0, Column = 1, IsVisible = true },
+            ],
+        };
+        var markers = new HashSet<string>(StringComparer.Ordinal) { "stream-channels" };
+
+        var result = LegacyDataImporter.Import(
+            _source,
+            _target,
+            overwrite: false,
+            logger: null,
+            new DashboardLayoutMigrationOptions(safePreset, markers));
+
+        var store = new PoproshaykaBot.Core.Settings.Stores.DashboardLayoutStore(filePath: TargetSettings("dashboard-layout.json"));
+        var migrated = store.LoadDashboard()!;
+        var mainWindow = store.LoadMainWindow();
+        var backups = Directory.GetFiles(Path.Combine(_target, "settings"), "dashboard-layout.pre-migration-*.json");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Failures, Is.Empty);
+            Assert.That(backups, Has.Length.EqualTo(1));
+            Assert.That(File.ReadAllText(backups[0]), Is.EqualTo(LegacyLayout));
+            Assert.That(migrated.Tiles.Single(t => t.TypeId == "logs").IsVisible, Is.False);
+            Assert.That(migrated.Tiles.Single(t => t.TypeId == "stream-info").IsVisible, Is.False);
+            Assert.That(migrated.Tiles.Single(t => t.TypeId == "stream-channels").IsVisible, Is.True);
+            Assert.That(migrated.Tiles.Single(t => t.TypeId == "twitch-chat").IsVisible, Is.True);
+            Assert.That(migrated.Root, Is.Not.Null);
+            Assert.That(mainWindow?.Width, Is.EqualTo(1200));
+        }
+    }
+
+    [Test]
+    public void Import_InPlaceLegacyDashboardLayout_WhenTargetLocked_RecordsFailureInsteadOfThrowing()
+    {
+        const string LegacyLayout = """
+            {
+              "dashboard": {
+                "columnCount": 2,
+                "rowCount": 2,
+                "tiles": [
+                  { "id": "stream-info", "typeId": "stream-info", "order": 0, "row": 0, "column": 0, "columnSpan": 1, "rowSpan": 1, "isVisible": true }
+                ]
+              }
+            }
+            """;
+        var targetFile = TargetSettings("dashboard-layout.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetFile)!);
+        File.WriteAllText(targetFile, LegacyLayout);
+
+        var safePreset = new PoproshaykaBot.Core.Settings.Ui.DashboardLayoutSettings
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            Tiles =
+            [
+                new() { Id = "stream-channels", TypeId = "stream-channels", Order = 0, Row = 0, Column = 0, IsVisible = true },
+            ],
+        };
+        var markers = new HashSet<string>(StringComparer.Ordinal) { "stream-channels" };
+
+        using var lockStream = new FileStream(targetFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var result = LegacyDataImporter.Import(
+            _target,
+            _target,
+            overwrite: false,
+            logger: null,
+            new DashboardLayoutMigrationOptions(safePreset, markers));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(result.Failures, Has.Count.EqualTo(1));
+            Assert.That(result.Failures[0].RelativeTargetPath, Is.EqualTo("settings/dashboard-layout.json"));
+            Assert.That(result.MigratedSettingsFiles, Does.Not.Contain("dashboard-layout.json"));
+        }
+    }
 }

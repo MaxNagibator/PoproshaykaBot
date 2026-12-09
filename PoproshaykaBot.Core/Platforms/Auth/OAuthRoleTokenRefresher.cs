@@ -309,7 +309,7 @@ public sealed class OAuthRoleTokenRefresher<TAccount> : IDisposable
             switch (kind)
             {
                 case OAuthRefreshFailureKind.RefreshTokenRejected:
-                    await _strategy.OnRefreshTokenRejectedAsync(role, contextId, exception, ct);
+                    _strategy.OnRefreshTokenRejected(role, contextId, refreshToken, exception);
                     ResetRetryState(role, contextId);
                     break;
                 case OAuthRefreshFailureKind.CredentialsRejected:

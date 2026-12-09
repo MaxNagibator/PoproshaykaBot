@@ -278,11 +278,52 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <Border x:Name="UnattributedPointsBanner"
+                Grid.Row="0"
+                Margin="0,0,0,8"
+                Padding="12,8"
+                Background="{DynamicResource State.InfoSoft}"
+                BorderBrush="{DynamicResource State.Info}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource Radius.M}"
+                Visibility="{Binding HasUnattributedPlatforms, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <iconPacks:PackIconLucide Grid.Column="0"
+                                          Kind="{x:Static iconPacks:PackIconLucideKind.Info}"
+                                          Width="15"
+                                          Height="15"
+                                          Margin="0,0,8,0"
+                                          VerticalAlignment="Center"
+                                          Foreground="{DynamicResource State.InfoText}" />
+                <TextBlock Grid.Column="1"
+                           x:Name="UnattributedBannerMessage"
+                           Text="{Binding UnattributedBannerText}"
+                           Foreground="{DynamicResource Fg.Primary}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center" />
+                <Button Grid.Column="2"
+                        x:Name="TransferUnattributedPointsButton"
+                        Content="Перенести на канал…"
+                        Style="{StaticResource Button.Secondary}"
+                        Command="{Binding TransferUnattributedPointsCommand}"
+                        AutomationProperties.AutomationId="TransferUnattributedPointsButton"
+                        AutomationProperties.Name="Перенести на канал…"
+                        VerticalAlignment="Center"
+                        Margin="12,0,0,0" />
+            </Grid>
+        </Border>
+
         <Grid x:Name="FilterBar"
-              Grid.Row="0"
+              Grid.Row="1"
               Margin="0,0,0,8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -405,7 +446,7 @@
             </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="1">
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="3*" />
                 <ColumnDefinition Width="2*"
@@ -747,6 +788,12 @@
                                                Margin="0,2,0,0" />
                                 </StackPanel>
                             </Grid>
+
+                            <Button Content="Сообщения в чате"
+                                    Command="{Binding OpenChatHistoryCommand}"
+                                    Style="{StaticResource Button.Secondary}"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,8,0,0" />
 
                             <UniformGrid Columns="2"
                                          Margin="0,12,0,0">
@@ -1373,11 +1420,47 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
 
-                                <Button Style="{StaticResource Button.Secondary}"
-                                        Content="Привязать аккаунт…"
-                                        Command="{Binding LinkAccountCommand}"
-                                        HorizontalAlignment="Left"
-                                        Margin="0,4,0,0" />
+                                <Border Background="{DynamicResource Bg.SurfaceAlt}"
+                                        BorderBrush="{DynamicResource Border.Subtle}"
+                                        BorderThickness="1"
+                                        CornerRadius="{DynamicResource Radius.S}"
+                                        Padding="10,8"
+                                        Margin="0,6,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Ручная привязка стримером"
+                                                   FontSize="{DynamicResource Font.Size.Caption}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource Fg.Primary}" />
+                                        <TextBlock Text="Объединяет выбранные аккаунты сразу без подтверждения в чате."
+                                                   Style="{StaticResource TextBlock.Subtle}"
+                                                   FontSize="{DynamicResource Font.Size.Caption}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,6" />
+                                        <Button Style="{StaticResource Button.Secondary}"
+                                                Content="Привязать аккаунт…"
+                                                Command="{Binding LinkAccountCommand}"
+                                                HorizontalAlignment="Left" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Background="{DynamicResource Bg.SurfaceAlt}"
+                                        BorderBrush="{DynamicResource Border.Subtle}"
+                                        BorderThickness="1"
+                                        CornerRadius="{DynamicResource Radius.S}"
+                                        Padding="10,8"
+                                        Margin="0,6,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Самопривязка зрителем в чате"
+                                                   FontSize="{DynamicResource Font.Size.Caption}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource Fg.Primary}" />
+                                        <TextBlock Text="Зритель сам связывает свои аккаунты командой !привязать (или !link) – бот выдаёт код подтверждения."
+                                                   Style="{StaticResource TextBlock.Subtle}"
+                                                   FontSize="{DynamicResource Font.Size.Caption}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>

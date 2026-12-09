@@ -34,17 +34,18 @@ public sealed class SettingsPageSmokeTests
         Assert.That(settingsButton, Is.Not.Null, "Кнопка «Настройки» должна быть доступна.");
         settingsButton!.AsButton().Invoke();
 
-        var basicSection = WaitForDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByAutomationId("SettingsSection_basic")));
-        Assert.That(basicSection, Is.Not.Null, "Раздел настроек «Основные» должен отображаться в рейле.");
+        var obsSection = WaitForDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByAutomationId("SettingsSection_obs")));
+        Assert.That(obsSection, Is.Not.Null, "Раздел настроек «OBS» должен отображаться в рейле.");
+        obsSection!.AsButton().Invoke();
 
-        var messagesSubItem = WaitForDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByAutomationId("SettingsSubsection_basic_messages")));
-        Assert.That(messagesSubItem, Is.Not.Null, "Подпункт «Шаблоны сообщений» должен быть виден в рейле.");
+        var serverSubItem = WaitForDescendant(cf => cf.ByControlType(ControlType.Button).And(cf.ByAutomationId("SettingsSubsection_obs_server")));
+        Assert.That(serverSubItem, Is.Not.Null, "Подпункт «HTTP сервер оверлея» должен быть виден в рейле.");
 
         var sectionScroll = WaitForDescendant(cf => cf.ByAutomationId("SettingsSectionScroll"));
         Assert.That(sectionScroll, Is.Not.Null, "Контейнер прокрутки разделов настроек должен быть доступен.");
 
-        var messagesHeader = WaitForDescendant(cf => cf.ByAutomationId("SettingsBlockHeader_basic/messages"));
-        Assert.That(messagesHeader, Is.Not.Null, "Заголовок блока «Шаблоны сообщений» должен присутствовать в карточке.");
+        var serverHeader = WaitForDescendant(cf => cf.ByAutomationId("SettingsBlockHeader_obs/server"));
+        Assert.That(serverHeader, Is.Not.Null, "Заголовок блока «HTTP сервер оверлея» должен присутствовать в карточке.");
 
         var scrollPattern = sectionScroll!.Patterns.Scroll.Pattern;
         if (!scrollPattern.VerticallyScrollable.Value && _session!.MainWindow.Patterns.Transform.IsSupported)
@@ -54,22 +55,22 @@ public sealed class SettingsPageSmokeTests
         }
 
         Assert.That(scrollPattern.VerticallyScrollable.Value, Is.True,
-            "Карточка раздела «Основные» должна иметь вертикальную прокрутку.");
+            "Карточка раздела «OBS» должна иметь вертикальную прокрутку.");
 
         var scrollPercentBefore = scrollPattern.VerticalScrollPercent.Value;
         Assert.That(scrollPercentBefore, Is.LessThan(70),
-            "До нажатия подпункта «Шаблоны сообщений» прокрутка не должна уже стоять в конце раздела.");
+            "До нажатия подпункта «HTTP сервер оверлея» прокрутка не должна уже стоять в конце раздела.");
 
         var scrollBounds = sectionScroll.BoundingRectangle;
-        var headerBefore = messagesHeader!.BoundingRectangle;
+        var headerBefore = serverHeader!.BoundingRectangle;
 
-        messagesSubItem!.AsButton().Invoke();
+        serverSubItem!.AsButton().Invoke();
 
         var (scrollPercentAfter, headerAfter, contentBottomAfter) = WaitForScrollSettled(
             scrollPattern,
             sectionScroll,
             scrollBounds,
-            messagesHeader,
+            serverHeader,
             headerBefore);
 
         var reachedHeaderTop = headerAfter.Top >= scrollBounds.Top - 5
@@ -81,11 +82,11 @@ public sealed class SettingsPageSmokeTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(scrollPercentAfter, Is.GreaterThan(scrollPercentBefore + 20),
-                "После нажатия подпункта «Шаблоны сообщений» прокрутка должна заметно сдвинуться вниз.");
+                "После нажатия подпункта «HTTP сервер оверлея» прокрутка должна заметно сдвинуться вниз.");
             Assert.That(scrollPercentAfter, Is.GreaterThan(50),
-                "После нажатия подпункта «Шаблоны сообщений» процент прокрутки должен быть существенно больше нуля.");
+                "После нажатия подпункта «HTTP сервер оверлея» процент прокрутки должен быть существенно больше нуля.");
             Assert.That(headerAfter.Top, Is.LessThan(headerBefore.Top - 30),
-                "Заголовок блока «Шаблоны сообщений» должен сдвинуться вверх вместе с содержимым карточки.");
+                "Заголовок блока «HTTP сервер оверлея» должен сдвинуться вверх вместе с содержимым карточки.");
             Assert.That(headerAfter.Bottom, Is.LessThanOrEqualTo(scrollBounds.Bottom + 5),
                 "Заголовок целевого блока должен оказаться в видимой области скроллера.");
             Assert.That(reachedHeaderTop || reachedBottomWithWholeRemainderVisible, Is.True,
@@ -134,10 +135,12 @@ public sealed class SettingsPageSmokeTests
 
     private static int GetMaxButtonBottom(AutomationElement container, int fallbackBottom)
     {
-        var buttons = container.FindAllDescendants(cf => cf.ByControlType(ControlType.Button));
-        return buttons.Length > 0
-            ? buttons.Max(button => button.BoundingRectangle.Bottom)
-            : fallbackBottom;
+        var bottoms = container.FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
+            .Select(button => button.BoundingRectangle)
+            .Where(bounds => !bounds.IsEmpty && bounds.Width > 0 && bounds.Height > 0)
+            .Select(bounds => bounds.Bottom)
+            .ToArray();
+        return bottoms.Length > 0 ? bottoms.Max() : fallbackBottom;
     }
 
     private AutomationElement? WaitForDescendant(Func<ConditionFactory, ConditionBase> condition)

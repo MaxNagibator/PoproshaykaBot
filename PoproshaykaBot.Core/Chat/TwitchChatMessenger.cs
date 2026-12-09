@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Twitch;
 using PoproshaykaBot.Core.Twitch.Auth;
@@ -11,7 +12,7 @@ public sealed class TwitchChatMessenger(
     ChatSender chatSender,
     AccountsStore accountsStore,
     ILogger<TwitchChatMessenger> logger,
-    TwitchChannelAuthorization? authorization = null) : IPlatformMessenger
+    TwitchChannelAuthorization? authorization = null) : IPlatformMessenger, IChatAccountMessenger
 {
     private int _whisperScopeMissingReported;
 
@@ -36,6 +37,15 @@ public sealed class TwitchChatMessenger(
     }
 
     public TrackedChatSend SendTracked(string text, ChatSendCategory category) => chatSender.EnqueueTracked(text);
+
+    public bool CanSendAs(ChatSenderAccount account) => chatSender.CanSendAs(account);
+
+    public Task<ChatAccountSendResult> SendAsAsync(ChatSenderAccount account, string streamId, string text) =>
+        SendToAsync(account, new ChannelKey(StreamingPlatform.Twitch, streamId), null, text);
+
+    public Task<ChatAccountSendResult> SendToAsync(
+        ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null) =>
+        chatSender.SendToAsync(account, channel, text, replyToMessageId);
 
     public void Whisper(
         string toUserId,

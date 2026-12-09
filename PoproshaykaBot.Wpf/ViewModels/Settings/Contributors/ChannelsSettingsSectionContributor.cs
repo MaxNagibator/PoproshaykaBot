@@ -10,8 +10,6 @@ public sealed class ChannelsSettingsSectionContributor : ISettingsSectionContrib
     private readonly ChannelCatalogSettingsSectionViewModel _catalogViewModel;
     private readonly ChannelGroupsSettingsSectionViewModel _groupsViewModel;
     private readonly ChannelCatalogStore _catalogStore;
-    private readonly IChannelSwitchCoordinator? _switchCoordinator;
-    private bool _catalogEdited;
     private bool _groupsEdited;
 
     public ChannelsSettingsSectionContributor(
@@ -27,7 +25,7 @@ public sealed class ChannelsSettingsSectionContributor : ISettingsSectionContrib
         _catalogViewModel = catalogViewModel;
         _groupsViewModel = groupsViewModel;
         _catalogStore = catalogStore;
-        _switchCoordinator = switchCoordinator;
+        _ = switchCoordinator;
     }
 
     public int Order => 7;
@@ -70,7 +68,6 @@ public sealed class ChannelsSettingsSectionContributor : ISettingsSectionContrib
 
         _catalogViewModel.Load();
         _groupsViewModel.Load();
-        _catalogEdited = false;
         _groupsEdited = false;
     }
 
@@ -78,87 +75,53 @@ public sealed class ChannelsSettingsSectionContributor : ISettingsSectionContrib
     {
         ArgumentNullException.ThrowIfNull(markDirty);
 
-        void OnCatalogEdited(object? sender, EventArgs e)
-        {
-            _catalogEdited = true;
-            markDirty();
-        }
-
         void OnGroupsEdited(object? sender, EventArgs e)
         {
             _groupsEdited = true;
             markDirty();
         }
 
-        _catalogViewModel.Edited += OnCatalogEdited;
         _groupsViewModel.Edited += OnGroupsEdited;
 
         var subscription = new CompositeSettingsSubscription();
-        subscription.Add(() => _catalogViewModel.Edited -= OnCatalogEdited);
         subscription.Add(() => _groupsViewModel.Edited -= OnGroupsEdited);
         return subscription;
     }
 
     public string? ValidateBeforeSave()
     {
+        if (_catalogViewModel.ValidateAssignments() is { } assignmentWarning)
+        {
+            return assignmentWarning;
+        }
+
         return _groupsEdited && _groupsViewModel.HasErrors
             ? "Укажите название для каждой группы каналов перед сохранением."
-            : _catalogEdited ? _catalogViewModel.ValidateAssignments() : null;
+            : null;
     }
 
     public void BeginSave(AppSettings targetSettings)
     {
     }
 
-    public async Task<SettingsSectionSaveOutcome> SaveAsync(AppSettings targetSettings, bool appSettingsWritten)
+    public Task<SettingsSectionSaveOutcome> SaveAsync(AppSettings targetSettings, bool appSettingsWritten)
     {
-        if (!_catalogEdited && !_groupsEdited)
+        if (!_groupsEdited)
         {
-            return SettingsSectionSaveOutcome.Clean;
+            return Task.FromResult(SettingsSectionSaveOutcome.Clean);
         }
 
-        if (_catalogEdited && _switchCoordinator is not null)
-        {
-            foreach (var target in _catalogViewModel.GetPendingActiveChanges(_catalogStore.Load()))
-            {
-                var result = await _switchCoordinator.SwitchCatalogChannelAsync(target);
-                if (!result.Succeeded)
-                {
-                    return new(false, [], FailureMessage: result.ErrorMessage ?? "Не удалось переключить активный канал.");
-                }
-
-                _catalogViewModel.AcceptActiveSwitch(target.Key);
-            }
-        }
-
-        var written = _catalogStore.Mutate(settings =>
-        {
-            if (_catalogEdited)
-            {
-                _catalogViewModel.ApplyTo(settings, applyActive: _switchCoordinator is null);
-            }
-
-            if (_groupsEdited)
-            {
-                _groupsViewModel.ApplyTo(settings);
-            }
-        });
+        var written = _catalogStore.Mutate(settings => _groupsViewModel.ApplyTo(settings));
         if (written && !_catalogStore.VerifyPersisted())
         {
-            return new(false, [], FailureMessage: "Не удалось подтвердить запись каналов и назначений на диске.");
+            return Task.FromResult(new SettingsSectionSaveOutcome(false, [], FailureMessage: "Не удалось подтвердить запись каналов и назначений на диске."));
         }
 
         if (written)
         {
-            if (_catalogEdited)
-            {
-                _catalogViewModel.AcceptSavedCatalog(_catalogStore.Load());
-            }
-
-            _catalogEdited = false;
             _groupsEdited = false;
         }
 
-        return SettingsSectionSaveOutcome.FromWrite(written);
+        return Task.FromResult(SettingsSectionSaveOutcome.FromWrite(written));
     }
 }

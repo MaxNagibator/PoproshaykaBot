@@ -1,14 +1,19 @@
 ﻿using KeepShell.Services.Platform;
+using KeepShell.Updates.Wpf;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Broadcast.Profiles;
+using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Display;
+using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Polls;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Migrations.LegacyImport;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Wpf.ViewModels.Dialogs;
 using PoproshaykaBot.Wpf.ViewModels.Migration;
+using PoproshaykaBot.Wpf.ViewModels.Tiles;
 
 namespace PoproshaykaBot.Wpf.Bootstrap;
 
@@ -16,6 +21,7 @@ public sealed record GalleryDialogCase(
     string Key,
     string Page,
     string? SettingsSection,
+    Type ViewModelType,
     Func<IServiceProvider, IDialogViewModel> Create);
 
 public static class GalleryDialogs
@@ -26,9 +32,14 @@ public static class GalleryDialogs
     public const string BroadcastProfile = KeyPrefix + "broadcast-profile";
     public const string PollProfile = KeyPrefix + "poll-profile";
     public const string PollFromProfile = KeyPrefix + "poll-from-profile";
+    public const string YouTubePoll = KeyPrefix + "youtube-poll";
+    public const string UserChatHistory = KeyPrefix + "user-chat-history";
     public const string PointTerm = KeyPrefix + "point-term";
     public const string ChatBlockers = KeyPrefix + "chat-blockers";
     public const string ColorPicker = KeyPrefix + "color-picker";
+    public const string TransferPoints = KeyPrefix + "transfer-points";
+    public const string LinkAccount = KeyPrefix + "link-account";
+    public const string UpdateDetails = KeyPrefix + "update-details";
     public const string FirstRunChoice = KeyPrefix + "first-run-choice";
     public const string FirstRunInvalid = KeyPrefix + "first-run-invalid";
     public const string FirstRunSummary = KeyPrefix + "first-run-summary";
@@ -36,16 +47,26 @@ public static class GalleryDialogs
 
     public static IReadOnlyList<GalleryDialogCase> All { get; } =
     [
-        new(BroadcastProfile, SectionKeys.Overview, null, CreateBroadcastProfile),
-        new(PollProfile, SectionKeys.Overview, null, CreatePollProfile),
-        new(PollFromProfile, SectionKeys.Overview, null, CreatePollFromProfile),
-        new(PointTerm, SectionKeys.Users, null, CreatePointTerm),
-        new(ChatBlockers, SectionKeys.Overview, null, CreateChatBlockers),
-        new(ColorPicker, SectionKeys.Settings, "obs", CreateColorPicker),
-        new(FirstRunChoice, SectionKeys.Overview, null, CreateFirstRunChoice),
-        new(FirstRunInvalid, SectionKeys.Overview, null, CreateFirstRunInvalid),
-        new(FirstRunSummary, SectionKeys.Overview, null, CreateFirstRunSummary),
-        new(FirstRunPartial, SectionKeys.Overview, null, CreateFirstRunPartial),
+        new(BroadcastProfile, SectionKeys.Overview, null, typeof(BroadcastProfileEditDialogViewModel), CreateBroadcastProfile),
+        new(PollProfile, SectionKeys.Overview, null, typeof(PollProfileEditDialogViewModel), CreatePollProfile),
+        new(PollFromProfile, SectionKeys.Overview, null, typeof(PollFromProfileDialogViewModel), CreatePollFromProfile),
+        new(YouTubePoll, SectionKeys.Overview, null, typeof(YouTubePollDialogViewModel),
+            static _ => new YouTubePollDialogViewModel("Канал на YouTube")
+            {
+                Question = "Куда отправимся дальше?",
+                Options = "В город\nВ горы",
+            }),
+        new(UserChatHistory, SectionKeys.Users, null, typeof(UserChatHistoryDialogViewModel), CreateUserChatHistory),
+        new(PointTerm, SectionKeys.Users, null, typeof(PointTermDialogViewModel), CreatePointTerm),
+        new(ChatBlockers, SectionKeys.Overview, null, typeof(ChatBlockersDialogViewModel), CreateChatBlockers),
+        new(ColorPicker, SectionKeys.Settings, "obs", typeof(ColorPickerDialogViewModel), CreateColorPicker),
+        new(TransferPoints, SectionKeys.Users, null, typeof(TransferPointsDialogViewModel), GalleryFixtures.CreateTransferPointsDialog),
+        new(LinkAccount, SectionKeys.Users, null, typeof(LinkAccountDialogViewModel), static _ => GalleryFixtures.CreateLinkAccountDialog()),
+        new(UpdateDetails, SectionKeys.Settings, "update", typeof(UpdateDetailsDialogViewModel), static _ => GalleryFixtures.CreateUpdateDetailsDialog()),
+        new(FirstRunChoice, SectionKeys.Overview, null, typeof(FirstRunStartViewModel), CreateFirstRunChoice),
+        new(FirstRunInvalid, SectionKeys.Overview, null, typeof(FirstRunStartViewModel), CreateFirstRunInvalid),
+        new(FirstRunSummary, SectionKeys.Overview, null, typeof(FirstRunStartViewModel), CreateFirstRunSummary),
+        new(FirstRunPartial, SectionKeys.Overview, null, typeof(FirstRunStartViewModel), CreateFirstRunPartial),
     ];
 
     public static bool IsDialogKey(string key)
@@ -93,6 +114,30 @@ public static class GalleryDialogs
     private static IDialogViewModel CreatePointTerm(IServiceProvider services)
     {
         return new PointTermDialogViewModel(services.GetRequiredService<SettingsManager>().Current.Ranks.PointTerm);
+    }
+
+    private static IDialogViewModel CreateUserChatHistory(IServiceProvider services)
+    {
+        const string author = "Зритель";
+        const string userId = "gallery-viewer";
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var history = new ChatHistoryManager(services.GetRequiredService<SettingsManager>(), bus);
+        var now = DateTime.UtcNow;
+        history.AddMessage(new()
+        {
+            Platform = StreamingPlatform.Twitch, Channel = "Канал", ChannelId = "gallery-twitch",
+            MessageId = "twitch-message", UserId = userId, DisplayName = author,
+            Timestamp = now.AddSeconds(-30), Message = "Всем привет!",
+        });
+        history.AddMessage(new()
+        {
+            Platform = StreamingPlatform.YouTube, Channel = "Канал на YouTube", ChannelId = "gallery-youtube",
+            MessageId = "youtube-message", UserId = userId, DisplayName = author,
+            Timestamp = now, Message = "Спасибо за эфир!",
+        });
+        var feed = new MultiplatformChatTileViewModel(history, bus);
+        feed.OpenAuthorHistory([new(StreamingPlatform.Twitch, userId), new(StreamingPlatform.YouTube, userId)]);
+        return new UserChatHistoryDialogViewModel(author, feed);
     }
 
     private static IDialogViewModel CreateChatBlockers(IServiceProvider services)

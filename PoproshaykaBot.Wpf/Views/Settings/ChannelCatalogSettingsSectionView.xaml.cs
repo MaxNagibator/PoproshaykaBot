@@ -1,5 +1,6 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using KeepShell.Bootstrap;
 using KeepShell.Views;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
@@ -59,6 +60,14 @@ public partial class ChannelCatalogSettingsSectionView : UserControl, IView<Chan
     }
 
     private void OnFontScaleChanged(object? sender, double _) => UpdateResponsiveLayout();
+
+    private void OnObsOutputComboBoxDropDownClosed(object? sender, EventArgs e)
+    {
+        if (sender is ComboBox { SelectedItem: not null } comboBox)
+        {
+            BindingOperations.GetBindingExpression(comboBox, ComboBox.TextProperty)?.UpdateSource();
+        }
+    }
 
     internal void UpdateResponsiveLayout()
     {

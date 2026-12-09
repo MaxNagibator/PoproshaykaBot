@@ -217,6 +217,49 @@ public class GallerySmokeTests
         });
     }
 
+    [Test]
+    public void Gallery_ShouldCaptureMultistreamSettingsModesAndDialogsWithoutBindingErrors()
+    {
+        string[] cases =
+        [
+            SectionKeys.OverviewRailChats,
+            SectionKeys.BotMessages,
+            .. SectionKeys.MultistreamCases,
+            .. SectionKeys.SettingsSections,
+            GalleryDialogs.TransferPoints,
+            GalleryDialogs.LinkAccount,
+            GalleryDialogs.UpdateDetails,
+        ];
+
+        var (exitCode, output) = RunGallery(string.Join(',', cases), ThemeManager.DefaultLight.Key);
+
+        Assert.That(exitCode, Is.Zero, $"Прогон расширенных кейсов галереи должен завершиться кодом 0. Вывод процесса:{Environment.NewLine}{output}");
+
+        AssertNoBindingErrors();
+
+        using var index = JsonDocument.Parse(File.ReadAllText(Path.Combine(_outputDirectory, "index.json")));
+
+        var unknown = index.RootElement.GetProperty("unknown")
+            .EnumerateArray()
+            .Select(item => item.GetString())
+            .ToArray();
+
+        var frames = index.RootElement.GetProperty("frames")
+            .EnumerateArray()
+            .Select(frame => (Name: frame.GetProperty("name").GetString(), File: frame.GetProperty("file").GetString()))
+            .ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(unknown, Is.Empty, "Все кейсы расширенной матрицы должны быть распознаны");
+            Assert.That(frames.Select(frame => frame.Name), Is.EqualTo(cases));
+            foreach (var frame in frames)
+            {
+                Assert.That(ReadFrame(frame.File), Is.Not.Empty, $"Кадр {frame.Name} пуст");
+            }
+        });
+    }
+
     private void AssertNoBindingErrors()
     {
         var reportPath = Path.Combine(_outputDirectory, GalleryRunner.BindingErrorsFileName);

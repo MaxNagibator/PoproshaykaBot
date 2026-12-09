@@ -10,6 +10,7 @@ using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Streaming.Switching;
 using PoproshaykaBot.Core.Twitch;
+using PoproshaykaBot.Core.Twitch.Chat;
 using PoproshaykaBot.Core.Twitch.EventSub;
 
 namespace PoproshaykaBot.Core.Streaming;
@@ -54,6 +55,7 @@ public static class StreamingServiceCollectionExtensions
         services.AddKeyedSingleton<IStreamHostedComponent>(
             StreamingPlatform.Twitch,
             (sp, _) => sp.GetRequiredService<ChannelUpdateSubscriber>());
+        services.AddKeyedSingleton<IStreamHostedComponent, ChannelPointsSubscriber>(StreamingPlatform.Twitch);
         services.AddSingleton<IBotLifecycleAutomationSettingsProvider, BotLifecycleAutomationSettingsProvider>();
         return services;
     }

@@ -103,6 +103,17 @@ public sealed class MultistreamLayoutTests
 
         Assert.Multiple(() =>
         {
+            var masterInView = masterPane.TransformToAncestor(view).TransformBounds(new(masterPane.RenderSize));
+            var detailInView = detailScroll.TransformToAncestor(view).TransformBounds(new(detailScroll.RenderSize));
+            Assert.That(masterInView.Bottom, Is.LessThanOrEqualTo(detailInView.Top + 0.5),
+                $"MasterPane должен располагаться над DetailScroll при {width}x{height} @ {scale}: MasterBottom={masterInView.Bottom:F1}, DetailTop={detailInView.Top:F1}");
+            Assert.That(masterInView.Width, Is.EqualTo(view.ActualWidth).Within(0.5),
+                $"Верхняя полоса MasterPane должна занимать всю ширину при {width}x{height} @ {scale}");
+            Assert.That(Descendants<FrameworkElement>(view).Any(el =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(el) is "MultistreamSaveButton" or "MultistreamDiscardButton"),
+                Is.False,
+                "Нижняя панель ручного сохранения/отмены не должна присутствовать в MultistreamPageView");
+
             foreach (var card in harness.Page.Cards)
             {
                 var container = (ListBoxItem)platformCards.ItemContainerGenerator.ContainerFromItem(card);
@@ -131,16 +142,28 @@ public sealed class MultistreamLayoutTests
                         $"Название «{card.Status.DisplayName}» налезает на кнопку «{button.Content}» при {width}x{height} @ {scale}: TitleRight={titleBounds.Right:F1}, BtnLeft={btnBounds.Left:F1}");
                 }
 
-                if (!view.IsCompactLayout && card.Status.HasMultipleChannels)
+                if (card.Status.HasMultipleChannels)
                 {
-                    var countText = Descendants<TextBlock>(cardBorder).First(t => t.Text == card.Status.ChannelCountText);
+                    var countText = Descendants<TextBlock>(cardBorder)
+                        .First(t => t.Text == card.Status.ChannelCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     var countBounds = countText.TransformToAncestor(cardBorder).TransformBounds(new(countText.RenderSize));
                     Assert.That(countBounds.Right, Is.LessThanOrEqualTo(cardInnerRight + 0.5),
                         $"Счётчик каналов на карточке {card.Status.DisplayName} обрезан справа при {width}x{height} @ {scale}: Right={countBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
                 }
             }
 
+            var cardsBounds = platformCards.TransformToAncestor(masterPane).TransformBounds(new(platformCards.RenderSize));
             var autoBounds = automationButton.TransformToAncestor(masterPane).TransformBounds(new(automationButton.RenderSize));
+            if (view.IsAutomationButtonWrapped)
+            {
+                Assert.That(cardsBounds.Bottom, Is.LessThanOrEqualTo(autoBounds.Top + 0.5),
+                    $"При переносе кнопка «Профили и автоматика» пересекается с карточками при {width}x{height} @ {scale}");
+            }
+            else
+            {
+                Assert.That(cardsBounds.Right, Is.LessThanOrEqualTo(autoBounds.Left + 0.5),
+                    $"Кнопка «Профили и автоматика» пересекается с карточками при {width}x{height} @ {scale}");
+            }
             Assert.That(autoBounds.Right, Is.LessThanOrEqualTo(masterPane.ViewportWidth + 0.5),
                 $"Кнопка «Профили и автоматика» обрезана справа при {width}x{height} @ {scale}: Right={autoBounds.Right:F1}, ViewportWidth={masterPane.ViewportWidth:F1}");
             Assert.That(autoBounds.Bottom, Is.LessThanOrEqualTo(masterPane.ActualHeight + 0.5),
@@ -151,11 +174,19 @@ public sealed class MultistreamLayoutTests
                 harness.Page.SelectPlatformCommand.Execute(card);
                 ArrangeWithResponsivePass(host, view, new(width, height));
 
+                var stepTabsList = (ListBox)view.FindName("PlatformStepTabsList")!;
+                var stepTabsBounds = stepTabsList.TransformToAncestor(detailScroll).TransformBounds(new(stepTabsList.RenderSize));
+                Assert.That(stepTabsBounds.Right, Is.LessThanOrEqualTo(detailScroll.ViewportWidth + 0.5),
+                    $"Полоса табов шагов на {card.Status.DisplayName} обрезана справа при {width}x{height} @ {scale}: Right={stepTabsBounds.Right:F1}, Viewport={detailScroll.ViewportWidth:F1}");
+
+                harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
+                ArrangeWithResponsivePass(host, view, new(width, height));
+
                 var step3Section = Descendants<FrameworkElement>(detailScroll)
                     .First(el => System.Windows.Automation.AutomationProperties.GetAutomationId(el) == "MultistreamStep3Section");
                 var step3Bounds = step3Section.TransformToAncestor(detailScroll).TransformBounds(new(step3Section.RenderSize));
                 Assert.That(step3Bounds.Right, Is.LessThanOrEqualTo(detailScroll.ViewportWidth + 0.5),
-                    $"Шаг 3 на {card.Status.DisplayName} обрезан справа при {width}x{height} @ {scale}: Right={step3Bounds.Right:F1}, Viewport={detailScroll.ViewportWidth:F1}");
+                    $"Вкладка «Каналы» на {card.Status.DisplayName} обрезана справа при {width}x{height} @ {scale}: Right={step3Bounds.Right:F1}, Viewport={detailScroll.ViewportWidth:F1}");
 
                 var catalogView = Descendants<ChannelCatalogSettingsSectionView>(view).Single();
                 var channelList = Descendants<ListBox>(catalogView).Single();
@@ -314,11 +345,9 @@ public sealed class MultistreamLayoutTests
     [TestCase("Dark", 1190, 820)]
     public async Task Multistream_accounts_show_compact_permission_summaries_until_expanded(string theme, int width, int height)
     {
+        ApplyScale(1.0);
         await using var harness = CreateHarness();
-        if (!harness.Page.IsStep2Expanded)
-        {
-            harness.Page.ToggleStep2Command.Execute(null);
-        }
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Accounts);
         var view = new MultistreamPageView { DataContext = harness.Page };
         var host = HostWithMainWindowFont(view);
         host.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -329,6 +358,8 @@ public sealed class MultistreamLayoutTests
         var viewport = new Size(width, height);
         ArrangeWithResponsivePass(host, view, viewport);
         var accounts = (ContentControl)view.FindName("PlatformAccountsHost")!;
+        var cards = Descendants<System.Windows.Controls.Primitives.UniformGrid>(accounts).Single();
+        Assert.That(cards.Columns, Is.EqualTo(width >= 1000 ? 2 : 1));
         var grant = harness.Page.Accounts!.Accounts[0].Grants[0];
         var summary = Descendants<Button>(accounts).First(b => Equals(b.Content, grant.PermissionsLabel));
         Assert.That(IsEffectivelyVisible(summary), Is.True);
@@ -347,6 +378,7 @@ public sealed class MultistreamLayoutTests
     {
         ApplyScale(1.0);
         await using var harness = CreateHarness();
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
         var view = new MultistreamPageView { DataContext = harness.Page };
         var host = HostWithMainWindowFont(view);
         Size viewport = new(width, height);
@@ -356,6 +388,7 @@ public sealed class MultistreamLayoutTests
         var channelEditor = (ContentControl)view.FindName("ChannelEditor")!;
         var platformSettingsHost = (ItemsControl)view.FindName("PlatformSettingsHost")!;
         var automationSection = (FrameworkElement)view.FindName("AutomationSection")!;
+        var stepTabsList = (ListBox)view.FindName("PlatformStepTabsList")!;
         var step3Section = Descendants<FrameworkElement>(detailScroll)
             .First(el => System.Windows.Automation.AutomationProperties.GetAutomationId(el) == "MultistreamStep3Section");
 
@@ -371,7 +404,7 @@ public sealed class MultistreamLayoutTests
         Assert.That(row0HeightBefore, Is.EqualTo(row1HeightBefore).Within(0.5),
             $"Разная высота активной ({row1HeightBefore:F1}) и неактивной ({row0HeightBefore:F1}) строк канала при {width}x{height}");
 
-        harness.Editor.VisibleChannels[0].MakeActiveCommand.Execute(null);
+        await harness.Editor.VisibleChannels[0].MakeActiveCommand.ExecuteAsync(null);
         ArrangeWithResponsivePass(host, view, viewport);
         Assert.Multiple(() =>
         {
@@ -384,14 +417,12 @@ public sealed class MultistreamLayoutTests
         ArrangeWithResponsivePass(host, view, viewport);
 
         harness.Page.SelectPlatformCommand.Execute(harness.Page.Cards[1]);
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
         ArrangeWithResponsivePass(host, view, viewport);
         var ytDetailWidth = channelEditor.ActualWidth;
 
-        if (!harness.Page.IsStep2Expanded)
-        {
-            harness.Page.ToggleStep2Command.Execute(null);
-            ArrangeWithResponsivePass(host, view, viewport);
-        }
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Accounts);
+        ArrangeWithResponsivePass(host, view, viewport);
         var accountsHost = (ContentControl)view.FindName("PlatformAccountsHost")!;
         var ytAccountsWidth = accountsHost.ActualWidth;
 
@@ -400,12 +431,10 @@ public sealed class MultistreamLayoutTests
         var ytAccountsTechWidth = accountsHost.ActualWidth;
         harness.Page.Accounts.ToggleTechnicalModeCommand.Execute(null);
 
-        if (!harness.Page.IsStep1Expanded)
-        {
-            harness.Page.ToggleStep1Command.Execute(null);
-            ArrangeWithResponsivePass(host, view, viewport);
-        }
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Access);
+        ArrangeWithResponsivePass(host, view, viewport);
         var ytParamsWidth = platformSettingsHost.ActualWidth;
+        var stepTabsY = stepTabsList.TransformToAncestor(view).Transform(default).Y;
 
         harness.Page.OpenAutomationCommand.Execute(null);
         ArrangeWithResponsivePass(host, view, viewport);
@@ -415,7 +444,8 @@ public sealed class MultistreamLayoutTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(baseStep3Visible, Is.True, "Шаг 3 («Каналы») должен оставаться видимым на экране");
+            Assert.That(baseStep3Visible, Is.True, "Вкладка «Каналы» должна оставаться видимой на экране");
+            Assert.That(stepTabsY, Is.GreaterThanOrEqualTo(0), $"Вкладки шагов вышли за верх экрана ({width}x{height}): {stepTabsY:F1}");
             Assert.That(autoTabsY, Is.GreaterThanOrEqualTo(0), $"Вкладки в «Профили и автоматика» вышли за верх экрана ({width}x{height}): {autoTabsY:F1}");
             Assert.That(ytDetailWidth, Is.EqualTo(baseDetailWidth).Within(0.5), $"Ширина прыгнула при смене площадки ({width}x{height}): {ytDetailWidth:F1} vs {baseDetailWidth:F1}");
             Assert.That(ytAccountsWidth, Is.EqualTo(baseDetailWidth).Within(0.5), $"Ширина прыгнула на блоке аккаунтов ({width}x{height}): {ytAccountsWidth:F1} vs {baseDetailWidth:F1}");
@@ -469,6 +499,78 @@ public sealed class MultistreamLayoutTests
     }
 
     [Test]
+    public async Task Multistream_platform_step_tabs_sync_segmented_listbox_selection_indicators_and_scroll_reset()
+    {
+        ApplyScale(1.0);
+        await using var harness = CreateHarness();
+        var view = new MultistreamPageView { DataContext = harness.Page };
+        var host = HostWithMainWindowFont(view);
+        Size viewport = new(1180, 620);
+        ArrangeWithResponsivePass(host, view, viewport);
+
+        var detailScroll = (ScrollViewer)view.FindName("DetailScroll")!;
+        var tabsList = (ListBox)view.FindName("PlatformStepTabsList")!;
+        var items = Descendants<ListBoxItem>(tabsList).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(items, Has.Count.EqualTo(4));
+            Assert.That(items.Select(System.Windows.Automation.AutomationProperties.GetAutomationId),
+                Is.EqualTo(new[] { "MultistreamStepTabAccess", "MultistreamStepTabAccounts", "MultistreamStepTabChannels", "MultistreamStepTabSettings" }));
+            Assert.That(items.Select(System.Windows.Automation.AutomationProperties.GetName),
+                Is.EqualTo(new[] { "1. Доступ", "2. Аккаунты", "3. Каналы, каналов: 2, настроено", "4. Настройки" }));
+            Assert.That(tabsList.SelectedValue, Is.EqualTo(MultistreamPlatformStep.Access));
+        });
+
+        detailScroll.ScrollToVerticalOffset(80);
+        items[1].IsSelected = true;
+        ArrangeWithResponsivePass(host, view, viewport);
+        Assert.Multiple(() =>
+        {
+            Assert.That(harness.Page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Accounts));
+            Assert.That(harness.Page.IsAccountsTabSelected, Is.True);
+            Assert.That(detailScroll.VerticalOffset, Is.EqualTo(0).Within(0.5), "Переключение таба должно возвращать прокрутку к верху");
+        });
+
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
+        ArrangeWithResponsivePass(host, view, viewport);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tabsList.SelectedValue, Is.EqualTo(MultistreamPlatformStep.Channels));
+            Assert.That(items[2].IsSelected, Is.True);
+        });
+    }
+
+    [Test]
+    public async Task Switching_from_three_step_platform_on_channels_to_one_step_platform_keeps_segmented_selection()
+    {
+        ApplyScale(1.0);
+        await using var harness = CreateHarness(includeVkLive: true);
+        var view = new MultistreamPageView { DataContext = harness.Page };
+        var host = HostWithMainWindowFont(view);
+        Size viewport = new(1180, 620);
+
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
+        ArrangeWithResponsivePass(host, view, viewport);
+
+        var vkCard = harness.Page.Cards.Single(c => c.Status.Platform == StreamingPlatform.VkLive);
+        harness.Page.SelectPlatformCommand.Execute(vkCard);
+        ArrangeWithResponsivePass(host, view, viewport);
+
+        var tabsList = (ListBox)view.FindName("PlatformStepTabsList")!;
+        var items = Descendants<ListBoxItem>(tabsList).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(harness.Page.SelectedPlatformStep, Is.EqualTo(MultistreamPlatformStep.Channels));
+            Assert.That(tabsList.SelectedValue, Is.EqualTo(MultistreamPlatformStep.Channels));
+            Assert.That(tabsList.SelectedItem, Is.Not.Null);
+            Assert.That(items, Has.Count.EqualTo(1));
+            Assert.That(items[0].IsSelected, Is.True);
+        });
+    }
+
+    [Test]
     public async Task Multistream_reveal_section_for_channels_parameters_and_automation_keeps_header_visible()
     {
         ApplyScale(1.0);
@@ -509,6 +611,7 @@ public sealed class MultistreamLayoutTests
     {
         ApplyScale(scale);
         await using var harness = CreateHarness();
+        harness.Page.SelectPlatformCommand.Execute(harness.Page.Cards[1]);
         harness.Page.Cards[1].Status.ChannelName = "@VeryLongYouTubeChannelHandleForTestingClipping";
         harness.Page.Cards[1].Status.ConnectionActionLabel = "Отменить подключение";
 
@@ -517,28 +620,30 @@ public sealed class MultistreamLayoutTests
         ArrangeWithResponsivePass(host, view, new(width, height));
 
         var platformCards = (ListBox)view.FindName("PlatformCards")!;
+        var detailScroll = (ScrollViewer)view.FindName("DetailScroll")!;
         var container = (ListBoxItem)platformCards.ItemContainerGenerator.ContainerFromItem(harness.Page.Cards[1]);
         var cardBorder = Descendants<Border>(container).First(b => b.Name == "CardBorder");
         var cardInnerRight = cardBorder.ActualWidth - cardBorder.Padding.Right - cardBorder.BorderThickness.Right;
 
         var titleText = Descendants<TextBlock>(cardBorder).First(t => t.Text == "YouTube");
-        var titleBounds = titleText.TransformToAncestor(cardBorder).TransformBounds(new(titleText.RenderSize));
         var naturalTitle = MeasureUnconstrainedWidth(titleText);
-        var countText = Descendants<TextBlock>(cardBorder).First(t => t.Text == harness.Page.Cards[1].Status.ChannelCountText);
+        var countText = Descendants<TextBlock>(cardBorder)
+            .First(t => t.Text == harness.Page.Cards[1].Status.ChannelCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var countBounds = countText.TransformToAncestor(cardBorder).TransformBounds(new(countText.RenderSize));
-        var connectBtn = Descendants<Button>(cardBorder).Single(IsEffectivelyVisible);
-        var btnBounds = connectBtn.TransformToAncestor(cardBorder).TransformBounds(new(connectBtn.RenderSize));
+        var connectBtn = Descendants<Button>(detailScroll)
+            .Single(b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "MultistreamConnectYouTube" && IsEffectivelyVisible(b));
+        var btnBounds = connectBtn.TransformToAncestor(detailScroll).TransformBounds(new(connectBtn.RenderSize));
 
         Assert.Multiple(() =>
         {
+            Assert.That(Descendants<Button>(cardBorder).Where(IsEffectivelyVisible), Is.Empty,
+                $"Карточка площадки YouTube не должна содержать вложенных кнопок подключения (@ {scale})");
             Assert.That(titleText.ActualWidth, Is.GreaterThanOrEqualTo(naturalTitle - 1.0),
-                $"Название «YouTube» сжато при «Отменить подключение» (@ {scale}): Actual={titleText.ActualWidth:F1}, Natural={naturalTitle:F1}");
-            Assert.That(titleBounds.Right, Is.LessThanOrEqualTo(btnBounds.Left + 0.5),
-                $"Название «YouTube» налезает на «Отменить подключение» (@ {scale}): TitleRight={titleBounds.Right:F1}, BtnLeft={btnBounds.Left:F1}");
-            Assert.That(btnBounds.Right, Is.LessThanOrEqualTo(cardInnerRight + 0.5),
-                $"Кнопка «Отменить подключение» обрезана (@ {scale}): Right={btnBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
+                $"Название «YouTube» сжато при длинном имени канала (@ {scale}): Actual={titleText.ActualWidth:F1}, Natural={naturalTitle:F1}");
             Assert.That(countBounds.Right, Is.LessThanOrEqualTo(cardInnerRight + 0.5),
-                $"Бейдж «2 канала» вылез за карточку при длинном имени канала (@ {scale}): Right={countBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
+                $"Счётчик каналов вылез за карточку при длинном имени канала (@ {scale}): Right={countBounds.Right:F1}, InnerRight={cardInnerRight:F1}");
+            Assert.That(btnBounds.Right, Is.LessThanOrEqualTo(detailScroll.ViewportWidth + 0.5),
+                $"Кнопка «Отменить подключение» в заголовке площадки обрезана (@ {scale}): Right={btnBounds.Right:F1}, Viewport={detailScroll.ViewportWidth:F1}");
         });
     }
 
@@ -554,15 +659,64 @@ public sealed class MultistreamLayoutTests
         ArrangeWithResponsivePass(host, view, new(width, height));
 
         var detailScroll = (ScrollViewer)view.FindName("DetailScroll")!;
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Accounts);
+        ArrangeWithResponsivePass(host, view, new(width, height));
         var step2Banner = Descendants<Border>(detailScroll)
             .First(b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "PlatformAccountsStep1DependencyBanner");
+        AssertBannerTextFitsInsideContainer(step2Banner, detailScroll, "Шаг 2", "PlatformAccountsStep1DependencyText", width, height, scale);
+
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
+        ArrangeWithResponsivePass(host, view, new(width, height));
         var step3Banner = Descendants<Border>(detailScroll)
             .First(b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "ChannelCatalogStepDependencyBanner");
+        AssertBannerTextFitsInsideContainer(step3Banner, detailScroll, "Шаг 3", "ChannelCatalogStepDependencyText", width, height, scale);
+    }
 
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public async Task Channel_text_fields_commit_on_lost_focus_instead_of_every_keystroke()
+    {
+        await using var harness = CreateHarness();
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Channels);
+        var view = new MultistreamPageView { DataContext = harness.Page };
+        var host = HostWithMainWindowFont(view);
+        ArrangeWithResponsivePass(host, view, new(1180, 760));
+
+        var catalogView = Descendants<ChannelCatalogSettingsSectionView>(view).Single();
+        var nameBox = Descendants<TextBox>(catalogView)
+            .Single(box => System.Windows.Automation.AutomationProperties.GetName(box) == "Название канала");
+        var obsCombo = Descendants<ComboBox>(catalogView)
+            .Single(combo => System.Windows.Automation.AutomationProperties.GetName(combo) == "Выход OBS");
+
+        var editedCount = 0;
+        harness.Editor.Edited += (_, _) => editedCount++;
+
+        var nameBinding = System.Windows.Data.BindingOperations.GetBinding(nameBox, TextBox.TextProperty);
+        var obsBinding = System.Windows.Data.BindingOperations.GetBinding(obsCombo, ComboBox.TextProperty);
         Assert.Multiple(() =>
         {
-            AssertBannerTextFitsInsideContainer(step2Banner, detailScroll, "Шаг 2", width, height, scale);
-            AssertBannerTextFitsInsideContainer(step3Banner, detailScroll, "Шаг 3", width, height, scale);
+            Assert.That(nameBinding?.UpdateSourceTrigger, Is.EqualTo(System.Windows.Data.UpdateSourceTrigger.LostFocus));
+            Assert.That(obsBinding?.UpdateSourceTrigger, Is.EqualTo(System.Windows.Data.UpdateSourceTrigger.LostFocus));
+        });
+
+        nameBox.Text = "Новое имя";
+        obsCombo.Text = "YouTube Alt";
+        Assert.That(editedCount, Is.Zero, "Ввод символов не должен сохранять каталог до потери фокуса.");
+
+        System.Windows.Data.BindingOperations.GetBindingExpression(nameBox, TextBox.TextProperty)!.UpdateSource();
+        System.Windows.Data.BindingOperations.GetBindingExpression(obsCombo, ComboBox.TextProperty)!.UpdateSource();
+        Assert.Multiple(() =>
+        {
+            Assert.That(harness.Editor.HasPendingEdits, Is.True);
+            Assert.That(harness.Editor.SelectedChannel?.DisplayName, Is.EqualTo("Новое имя"));
+            Assert.That(harness.Editor.SelectedChannel?.ObsOutputName, Is.EqualTo("YouTube Alt"));
+        });
+
+        harness.Editor.FlushPendingEdits();
+        Assert.Multiple(() =>
+        {
+            Assert.That(editedCount, Is.EqualTo(1));
+            Assert.That(harness.Editor.HasPendingEdits, Is.False);
         });
     }
 
@@ -570,12 +724,14 @@ public sealed class MultistreamLayoutTests
         Border banner,
         ScrollViewer detailScroll,
         string stepName,
+        string textAutomationId,
         double width,
         double height,
         double scale)
     {
         Assert.That(IsEffectivelyVisible(banner), Is.True, $"Баннер зависимости {stepName} должен быть виден");
-        var warningText = Descendants<TextBlock>(banner).Single(IsEffectivelyVisible);
+        var warningText = Descendants<TextBlock>(banner)
+            .Single(t => IsEffectivelyVisible(t) && System.Windows.Automation.AutomationProperties.GetAutomationId(t) == textAutomationId);
         var bannerInnerRight = banner.ActualWidth - banner.Padding.Right - banner.BorderThickness.Right;
         var textBoundsInBanner = warningText.TransformToAncestor(banner).TransformBounds(new(warningText.RenderSize));
         var textBoundsInScroll = warningText.TransformToAncestor(detailScroll).TransformBounds(new(warningText.RenderSize));
@@ -584,13 +740,26 @@ public sealed class MultistreamLayoutTests
             $"Текст предупреждения {stepName} вылез за баннер при {width}x{height} @ {scale}: Right={textBoundsInBanner.Right:F1}, InnerRight={bannerInnerRight:F1}");
         Assert.That(textBoundsInScroll.Right, Is.LessThanOrEqualTo(detailScroll.ViewportWidth + 0.5),
             $"Текст предупреждения {stepName} обрезан справа при {width}x{height} @ {scale}: Right={textBoundsInScroll.Right:F1}, Viewport={detailScroll.ViewportWidth:F1}");
+
+        foreach (var button in Descendants<Button>(banner).Where(IsEffectivelyVisible))
+        {
+            var btnBoundsInBanner = button.TransformToAncestor(banner).TransformBounds(new(button.RenderSize));
+            Assert.That(btnBoundsInBanner.Right, Is.LessThanOrEqualTo(bannerInnerRight + 0.5),
+                $"Кнопка «{button.Content}» баннера {stepName} вылезла за баннер при {width}x{height} @ {scale}: Right={btnBoundsInBanner.Right:F1}, InnerRight={bannerInnerRight:F1}");
+        }
     }
 
-    private LayoutHarness CreateHarness(params IPlatformChannelMonitor[] monitors)
+    private LayoutHarness CreateHarness(params IPlatformChannelMonitor[] monitors) =>
+        CreateHarness(includeVkLive: false, monitors);
+
+    private LayoutHarness CreateHarness(bool includeVkLive, params IPlatformChannelMonitor[] monitors)
     {
         var twitch = new StubPlatform(StreamingPlatform.Twitch, "Twitch");
         var youtube = new StubPlatform(StreamingPlatform.YouTube, "YouTube");
-        var registry = new ChatPlatformRegistry([twitch, youtube]);
+        IChatPlatform[] platforms = includeVkLive
+            ? [twitch, youtube, new StubPlatform(StreamingPlatform.VkLive, "VK Видео Live")]
+            : [twitch, youtube];
+        var registry = new ChatPlatformRegistry(platforms);
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var catalog = new ChannelCatalogStore(filePath: Path.Combine(_directory, "channels.json"));
         var accounts = new AccountsStore(filePath: Path.Combine(_directory, "accounts.json"));
@@ -654,7 +823,7 @@ public sealed class MultistreamLayoutTests
                 new YouTubeConnectionSettingsContributor(ytVm, ytSettingsStore, ytAccountsStore),
                 new StreamSettingsSectionContributor(
                     new(),
-                    new(registry),
+                    new(new ChatPlatformRegistry([twitch, youtube])),
                     new(new(filePath: Path.Combine(_directory, "polls.json")), TimeProvider.System),
                     new(manager, filePath: Path.Combine(_directory, "platform-lifecycle.json"))),
                 new ChannelsSettingsSectionContributor(editor, groups, catalog),
@@ -690,7 +859,7 @@ public sealed class MultistreamLayoutTests
             host.Measure(size);
             host.Arrange(new(size));
             host.UpdateLayout();
-            view.UpdateResponsiveLayout();
+            view.UpdateTopStripLayout();
             foreach (var catalog in Descendants<ChannelCatalogSettingsSectionView>(view))
             {
                 catalog.UpdateResponsiveLayout();

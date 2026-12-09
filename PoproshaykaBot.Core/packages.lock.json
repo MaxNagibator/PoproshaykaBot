@@ -37,9 +37,9 @@
       },
       "KeepShell.Updates": {
         "type": "Direct",
-        "requested": "[0.1.343, )",
-        "resolved": "0.1.343",
-        "contentHash": "+YGdojk0PzNMDJPWyb6+kfN67zWGXa4QCf9Ki4otB4qN2Iz+RF7Qq+0/FnjgWZn6Brhm3zjp+hAxn9oukcAWZg=="
+        "requested": "[0.1.351, )",
+        "resolved": "0.1.351",
+        "contentHash": "MatwvKGDn3HE3bXOsfKfNvFwdUgQJxDbusIUA3+kI6RdrcXOOjwhzMOuT5oLUnCD2b1bsimGTylChK+Qq2OSYg=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",

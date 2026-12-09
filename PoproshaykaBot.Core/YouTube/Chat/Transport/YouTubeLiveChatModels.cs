@@ -125,7 +125,12 @@ internal sealed record YouTubeLiveChatAuthor(
     bool IsVerified,
     string? AvatarUrl = null,
     string? Handle = null,
-    string? MembershipBadgeLabel = null);
+    string? MembershipBadgeLabel = null,
+    string? MembershipBadgeImageUrl = null);
+
+internal sealed record YouTubeLiveChatPoll(string Question, IReadOnlyList<YouTubeLiveChatPollOption> Options, bool? IsClosed);
+
+internal sealed record YouTubeLiveChatPollOption(string Text, long? Tally);
 
 internal sealed record YouTubeLiveChatItem(
     string Id,
@@ -139,7 +144,11 @@ internal sealed record YouTubeLiveChatItem(
     YouTubeMonetaryDetails? Monetary = null,
     YouTubeMembershipDetails? Membership = null,
     YouTubeModerationDetails? Moderation = null,
-    string? RawPayloadJson = null);
+    string? RawPayloadJson = null,
+    YouTubeLiveChatPoll? Poll = null)
+{
+    public string FeedId => Poll?.IsClosed == true ? $"poll-closed-{Id}" : Id;
+}
 
 internal sealed record YouTubeLiveChatBatch(
     IReadOnlyList<YouTubeLiveChatItem> Items,

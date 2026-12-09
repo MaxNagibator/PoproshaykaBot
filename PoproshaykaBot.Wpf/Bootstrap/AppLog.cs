@@ -238,6 +238,9 @@ internal static partial class AppLog
     [LoggerMessage(EventId = 1222, Level = LogLevel.Information, Message = "Пользователь удалил роль {Role} аккаунта {AccountId} на площадке {Platform}")]
     public static partial void PlatformAccountRoleRemoved(this ILogger logger, StreamingPlatform platform, PlatformAuthRole role, string accountId);
 
+    [LoggerMessage(EventId = 1223, Level = LogLevel.Warning, Message = "Не удалось проверить вкладку {Step} площадки {Platform}")]
+    public static partial void MultistreamStepCheckFailed(this ILogger logger, Exception exception, StreamingPlatform platform, string step);
+
     [LoggerMessage(EventId = 1202, Level = LogLevel.Information, Message = "Порт HTTP сервера обновлён с {OldPort} на {NewPort} в соответствии с RedirectUri")]
     public static partial void SettingsHttpPortUpdated(this ILogger logger, int oldPort, int newPort);
 
@@ -459,4 +462,16 @@ internal static partial class AppLog
 
     [LoggerMessage(EventId = 1812, Level = LogLevel.Error, Message = "Ошибка переноса баллов между источниками")]
     public static partial void UserPointsTransferFailed(this ILogger logger, Exception? exception);
+
+    [LoggerMessage(EventId = 1813, Level = LogLevel.Warning, Message = "Не удалось проверить доступность записи эфира")]
+    public static partial void ChatRecordingLookupFailed(this ILogger logger, Exception? exception);
+
+    [LoggerMessage(EventId = 1814, Level = LogLevel.Warning, Message = "Не удалось подтвердить отправку сообщения из общей ленты")]
+    public static partial void ChatTileSendFailed(this ILogger logger, Exception? exception);
+
+    [LoggerMessage(EventId = 1815, Level = LogLevel.Warning, Message = "Не удалось выполнить операцию модерации из общей ленты")]
+    public static partial void ChatTileModerationFailed(this ILogger logger, Exception? exception);
+
+    [LoggerMessage(EventId = 1816, Level = LogLevel.Warning, Message = "Не удалось выполнить действие на площадке из общей ленты")]
+    public static partial void ChatTilePlatformActionFailed(this ILogger logger, Exception? exception);
 }

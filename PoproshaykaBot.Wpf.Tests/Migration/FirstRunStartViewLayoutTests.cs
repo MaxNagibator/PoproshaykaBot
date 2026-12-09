@@ -133,6 +133,83 @@ public sealed class FirstRunStartViewLayoutTests
         });
     }
 
+    [TestCase(false, "Button.Primary")]
+    [TestCase(true, "PickOtherFolderSecondaryStyle")]
+    public void FirstRunStartView_pick_folder_button_has_folder_icon_and_uses_primary_style_without_candidate(
+        bool hasCandidate, string expectedStyleKey)
+    {
+        PoproshaykaBot.Core.Settings.Migrations.LegacyImport.LegacyDataSummary[] candidates = hasCandidate
+            ?
+            [
+                new()
+                {
+                    SourcePath = @"C:\Old",
+                    Kind = PoproshaykaBot.Core.Settings.Migrations.LegacyImport.LegacyDataSourceKind.DefaultAppDataDirectory,
+                    HasMonolithicSettings = false,
+                    HasSettingsDirectory = true,
+                    HasOAuthTokens = false,
+                    Files = [],
+                },
+            ]
+            : [];
+        var vm = FirstRunStartViewModel.CreatePreview(candidates, new StubFilePicker(), NullLogger.Instance);
+        var view = new FirstRunStartView { DataContext = vm };
+        var host = new ContentControl { Content = view };
+        host.Measure(new(520, 640));
+        host.Arrange(new(new Size(520, 640)));
+        host.UpdateLayout();
+
+        var pickButton = FindButtonByAutomationId(view, "PickOtherFolderChoiceButton");
+        Assert.That(pickButton, Is.Not.Null);
+
+        var icon = FindVisualChild<MahApps.Metro.IconPacks.PackIconLucide>(pickButton!);
+        var expectedStyle = expectedStyleKey == "Button.Primary"
+            ? Application.Current!.TryFindResource("Button.Primary") as Style
+            : pickButton.TryFindResource("PickOtherFolderSecondaryStyle") as Style;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(icon?.Kind, Is.EqualTo(MahApps.Metro.IconPacks.PackIconLucideKind.FolderOpen));
+            Assert.That(pickButton.Style, Is.SameAs(expectedStyle));
+        }
+    }
+
+    private static Button? FindButtonByAutomationId(DependencyObject root, string automationId)
+    {
+        if (root is Button button && string.Equals(System.Windows.Automation.AutomationProperties.GetAutomationId(button), automationId, StringComparison.Ordinal))
+        {
+            return button;
+        }
+
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            if (FindButtonByAutomationId(VisualTreeHelper.GetChild(root, i), automationId) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T match)
+        {
+            return match;
+        }
+
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            if (FindVisualChild<T>(VisualTreeHelper.GetChild(root, i)) is { } child)
+            {
+                return child;
+            }
+        }
+
+        return null;
+    }
+
     private static void ApplyScale(double scale)
     {
         if (Application.Current is null)

@@ -17,6 +17,8 @@ public sealed partial class ChatMessageImageHandle : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasImage))]
     private ImageSource? _image;
 
+    public IReadOnlyList<(BitmapSource Image, TimeSpan Delay)> Animation { get; internal set; } = [];
+
     public bool HasImage => Image is not null;
 }
 
@@ -26,6 +28,7 @@ public sealed class ChatMessageImageProvider : IDisposable
     public const int MaxConcurrentFetches = 4;
 
     private readonly Func<Uri, ObsChatSettings, CancellationToken, Task<MessageImageContent?>> _fetchAsync;
+    private readonly Func<Uri, CancellationToken, Task<MessageImageContent?>>? _fetchPlatformAssetAsync;
     private readonly ILogger<ChatMessageImageProvider> _logger;
     private readonly int _maxLoadedImages;
     private readonly SemaphoreSlim _fetchGate;
@@ -41,7 +44,8 @@ public sealed class ChatMessageImageProvider : IDisposable
             (uri, settings, cancellationToken) => fetcher.FetchAsync(uri, settings, cancellationToken),
             logger,
             DefaultMaxLoadedImages,
-            MaxConcurrentFetches)
+            MaxConcurrentFetches,
+            (uri, cancellationToken) => fetcher.FetchPlatformAssetAsync(uri, cancellationToken))
     {
         ArgumentNullException.ThrowIfNull(fetcher);
     }
@@ -50,7 +54,8 @@ public sealed class ChatMessageImageProvider : IDisposable
         Func<Uri, ObsChatSettings, CancellationToken, Task<MessageImageContent?>> fetchAsync,
         ILogger<ChatMessageImageProvider> logger,
         int maxLoadedImages = DefaultMaxLoadedImages,
-        int maxConcurrentFetches = MaxConcurrentFetches)
+        int maxConcurrentFetches = MaxConcurrentFetches,
+        Func<Uri, CancellationToken, Task<MessageImageContent?>>? fetchPlatformAssetAsync = null)
     {
         ArgumentNullException.ThrowIfNull(fetchAsync);
         ArgumentNullException.ThrowIfNull(logger);
@@ -58,6 +63,7 @@ public sealed class ChatMessageImageProvider : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(maxConcurrentFetches, 1);
 
         _fetchAsync = fetchAsync;
+        _fetchPlatformAssetAsync = fetchPlatformAssetAsync;
         _logger = logger;
         _maxLoadedImages = maxLoadedImages;
         _fetchGate = new SemaphoreSlim(maxConcurrentFetches, maxConcurrentFetches);
@@ -79,7 +85,20 @@ public sealed class ChatMessageImageProvider : IDisposable
         ArgumentNullException.ThrowIfNull(uri);
         ArgumentNullException.ThrowIfNull(settings);
 
-        var key = new CacheKey(uri.AbsoluteUri, maxHeightPixels);
+        return RequestCore(uri, maxHeightPixels, settings, animate: false);
+    }
+
+    public ChatMessageImageHandle RequestPlatformAsset(Uri uri, int maxHeightPixels, bool animate = false)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        return _fetchPlatformAssetAsync is not null && MessageImageUrlValidator.IsPlatformAsset(uri)
+            ? RequestCore(uri, maxHeightPixels, settings: null, animate)
+            : ChatMessageImageHandle.None;
+    }
+
+    private ChatMessageImageHandle RequestCore(Uri uri, int maxHeightPixels, ObsChatSettings? settings, bool animate)
+    {
+        var key = new CacheKey(uri.AbsoluteUri, maxHeightPixels, settings is null, animate);
 
         lock (_sync)
         {
@@ -128,7 +147,7 @@ public sealed class ChatMessageImageProvider : IDisposable
         CacheKey key,
         Uri uri,
         int maxHeightPixels,
-        ObsChatSettings settings,
+        ObsChatSettings? settings,
         ChatMessageImageHandle handle)
     {
         var loaded = false;
@@ -139,7 +158,9 @@ public sealed class ChatMessageImageProvider : IDisposable
 
             try
             {
-                var content = await _fetchAsync(uri, settings, CancellationToken.None).ConfigureAwait(false);
+                var content = settings is not null
+                    ? await _fetchAsync(uri, settings, CancellationToken.None).ConfigureAwait(false)
+                    : await _fetchPlatformAssetAsync!(uri, CancellationToken.None).ConfigureAwait(false);
 
                 if (content is null)
                 {
@@ -153,6 +174,9 @@ public sealed class ChatMessageImageProvider : IDisposable
                     return;
                 }
 
+                var animation = key.Animate && string.Equals(content.MediaType, "image/gif", StringComparison.OrdinalIgnoreCase)
+                    ? DecodeAnimation(content.Content, uri)
+                    : [];
                 lock (_applyGate)
                 {
                     lock (_sync)
@@ -160,6 +184,7 @@ public sealed class ChatMessageImageProvider : IDisposable
                         TouchLruCore(key);
                     }
 
+                    handle.Animation = animation;
                     handle.Image = decoded;
                     loaded = true;
                     EvictExcessLocked();
@@ -221,6 +246,7 @@ public sealed class ChatMessageImageProvider : IDisposable
 
             if (victim is not null)
             {
+                victim.Animation = [];
                 victim.Image = null;
             }
         }
@@ -253,10 +279,38 @@ public sealed class ChatMessageImageProvider : IDisposable
         }
     }
 
+    private IReadOnlyList<(BitmapSource Image, TimeSpan Delay)> DecodeAnimation(byte[] bytes, Uri uri)
+    {
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var decoder = new GifBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            if (decoder.Frames.Count < 2)
+            {
+                return [];
+            }
+
+            var frames = new List<(BitmapSource Image, TimeSpan Delay)>(decoder.Frames.Count);
+            foreach (var frame in decoder.Frames)
+            {
+                var delay = (frame.Metadata as BitmapMetadata)?.GetQuery("/grctlext/Delay") as ushort?;
+                frame.Freeze();
+                frames.Add((frame, TimeSpan.FromMilliseconds(delay is > 0 ? delay.Value * 10 : 100)));
+            }
+
+            return frames;
+        }
+        catch (Exception exception)
+        {
+            _logger.ChatMessageImageDecodeFailed(exception, uri);
+            return [];
+        }
+    }
+
     public void Dispose()
     {
         _fetchGate.Dispose();
     }
 
-    private readonly record struct CacheKey(string AbsoluteUri, int MaxHeightPixels);
+    private readonly record struct CacheKey(string AbsoluteUri, int MaxHeightPixels, bool IsPlatformAsset, bool Animate);
 }

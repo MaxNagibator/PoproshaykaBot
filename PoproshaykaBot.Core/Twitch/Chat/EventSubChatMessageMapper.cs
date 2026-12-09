@@ -22,8 +22,7 @@ public static class EventSubChatMessageMapper
         var color = NormalizeColor(GetString(evt, "color"));
 
         var messageText = evt.TryGetProperty("message", out var msgEl)
-                          && msgEl.TryGetProperty("text", out var textEl)
-            ? textEl.GetString() ?? string.Empty
+            ? GetString(msgEl, "text")
             : string.Empty;
 
         var (badges, isBroadcaster, isModerator, isVip, isSubscriber) = ExtractBadges(evt);
@@ -48,7 +47,114 @@ public static class EventSubChatMessageMapper
             isSubscriber,
             isBot,
             color,
-            channelId);
+            channelId,
+            Reply: ReadReply(evt),
+            ActivityLabel: ReadMessageActivity(evt));
+    }
+
+    internal static ChatMessage? MapNotice(JsonElement payload, JsonElement evt)
+    {
+        var activity = GetString(evt, "notice_type") switch
+        {
+            "sub" or "shared_chat_sub" => "Подписка",
+            "resub" or "shared_chat_resub" => "Продление подписки",
+            "sub_gift" or "shared_chat_sub_gift" => "Подписка в подарок",
+            "community_sub_gift" or "shared_chat_community_sub_gift" => "Подарочные подписки",
+            "gift_paid_upgrade" or "shared_chat_gift_paid_upgrade" => "Продление подарочной подписки",
+            "prime_paid_upgrade" or "shared_chat_prime_paid_upgrade" => "Подписка после Prime",
+            "announcement" or "shared_chat_announcement" => "Объявление",
+            _ => null,
+        };
+        if (activity is null)
+        {
+            return null;
+        }
+
+        var notice = Map(payload);
+        if (string.IsNullOrWhiteSpace(notice.Id))
+        {
+            return null;
+        }
+
+        return notice with
+        {
+            ActivityLabel = activity,
+            IsStandaloneActivity = true,
+            DisplayName = string.IsNullOrWhiteSpace(notice.DisplayName) ? "Анонимный зритель" : notice.DisplayName,
+            Message = string.IsNullOrWhiteSpace(notice.Message) ? GetString(evt, "system_message") : notice.Message,
+        };
+    }
+
+    internal static ChatMessage? MapRedemption(JsonElement evt)
+    {
+        var id = GetString(evt, "id");
+        if (string.IsNullOrWhiteSpace(id) || !evt.TryGetProperty("reward", out var reward)
+            || reward.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var title = GetString(reward, "type") switch
+        {
+            // These redemptions appear in channel.chat.message with the user text.
+            "single_message_bypass_sub_mode" or "send_highlighted_message" => null,
+            "random_sub_emote_unlock" or "chosen_sub_emote_unlock" or "chosen_modified_sub_emote_unlock" =>
+                reward.TryGetProperty("emote", out var emote) && GetString(emote, "name") is { Length: > 0 } name
+                    ? $"Открыт эмот {name}"
+                    : "Открыт эмот",
+            _ => GetString(reward, "title"),
+        };
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return null;
+        }
+
+        var cost = ReadPositiveInt(reward, "cost") ?? ReadPositiveInt(reward, "channel_points");
+        var label = cost is { } points ? $"Баллы канала · {points}" : "Баллы канала";
+        var input = GetString(evt, "user_input");
+        var message = string.IsNullOrWhiteSpace(input) ? title : $"{title} — {input}";
+        return new(StreamingPlatform.Twitch, GetString(evt, "broadcaster_user_login"), $"reward-{id}",
+            GetString(evt, "user_id"), GetString(evt, "user_login"), GetString(evt, "user_name"), message,
+            [], [], false, false, false, false, ChannelId: GetString(evt, "broadcaster_user_id"),
+            ActivityLabel: label, IsStandaloneActivity: true);
+    }
+
+    private static string? ReadMessageActivity(JsonElement evt)
+    {
+        if (evt.TryGetProperty("cheer", out var cheer) && ReadPositiveInt(cheer, "bits") is { } bits)
+        {
+            return $"{bits} Bits";
+        }
+
+        return GetString(evt, "message_type") switch
+        {
+            "channel_points_highlighted" => "Выделено за баллы канала",
+            "channel_points_sub_only" => "Баллы канала",
+            "power_ups_message_effect" or "power_ups_gigantified_emote" => "Power-Up",
+            _ => null,
+        };
+    }
+
+    private static int? ReadPositiveInt(JsonElement el, string propertyName) =>
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(propertyName, out var value)
+        && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var result) && result > 0 ? result : null;
+
+    private static ChatReply? ReadReply(JsonElement evt)
+    {
+        if (!evt.TryGetProperty("reply", out var reply) || reply.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var parentId = GetString(reply, "parent_message_id");
+        if (string.IsNullOrWhiteSpace(parentId))
+        {
+            return null;
+        }
+
+        var threadId = GetString(reply, "thread_message_id");
+        return new(parentId, GetString(reply, "parent_user_name"), GetString(reply, "parent_message_body"),
+            string.IsNullOrWhiteSpace(threadId) ? parentId : threadId);
     }
 
     private static string NormalizeColor(string raw)
@@ -127,7 +233,7 @@ public static class EventSubChatMessageMapper
     {
         var emotes = new List<EmoteOccurrence>();
 
-        if (!evt.TryGetProperty("message", out var msgEl)
+        if (!evt.TryGetProperty("message", out var msgEl) || msgEl.ValueKind != JsonValueKind.Object
             || !msgEl.TryGetProperty("fragments", out var fragmentsEl)
             || fragmentsEl.ValueKind != JsonValueKind.Array)
         {
@@ -160,6 +266,7 @@ public static class EventSubChatMessageMapper
 
     private static string GetString(JsonElement el, string propertyName)
     {
-        return el.TryGetProperty(propertyName, out var prop) ? prop.GetString() ?? string.Empty : string.Empty;
+        return el.ValueKind == JsonValueKind.Object && el.TryGetProperty(propertyName, out var prop)
+            && prop.ValueKind == JsonValueKind.String ? prop.GetString() ?? string.Empty : string.Empty;
     }
 }

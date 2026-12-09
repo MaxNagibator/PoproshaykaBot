@@ -29,6 +29,51 @@ public sealed class DashboardLayoutCoordinator
         }
     }
 
+    public DashboardLayoutSettings? MigrateIfLegacyOrIncompatible(
+        Func<DashboardLayoutSettings> createSafeDefault,
+        IReadOnlySet<string>? hostTypeIds = null,
+        IReadOnlySet<string>? modernMarkerTypeIds = null,
+        Func<DashboardLayoutSettings, bool>? prepareMigrated = null)
+    {
+        ArgumentNullException.ThrowIfNull(createSafeDefault);
+
+        DashboardLayoutSnapshot snapshot;
+
+        lock (_gate)
+        {
+            var current = _store.LoadDashboard();
+
+            if (!DashboardLayoutReconciler.NeedsMigrationReset(current, hostTypeIds, modernMarkerTypeIds))
+            {
+                return null;
+            }
+
+            if (!_store.TryCreateBackup("pre-migration"))
+            {
+                _logger?.LogWarning("Миграция раскладки дашборда пропущена: не удалось создать резервную копию прежнего файла");
+                return null;
+            }
+
+            var target = DashboardLayoutReconciler.ResetToSafePreset(createSafeDefault(), current);
+
+            if (hostTypeIds is not null)
+            {
+                DashboardLayoutReconciler.AppendMissingTypes(target, hostTypeIds);
+            }
+
+            target.ColumnCount = Math.Clamp(target.ColumnCount, 1, 8);
+            target.RowCount = Math.Clamp(target.RowCount, 1, 8);
+            DashboardLayoutReconciler.SyncRoot(target);
+            prepareMigrated?.Invoke(target);
+
+            snapshot = Write(target);
+        }
+
+        LayoutChanged?.Invoke(this, new(snapshot));
+
+        return snapshot.Layout;
+    }
+
     public DashboardLayoutSettings? Mutate(Func<DashboardLayoutSettings?, DashboardLayoutSettings?> change)
     {
         ArgumentNullException.ThrowIfNull(change);
@@ -52,7 +97,11 @@ public sealed class DashboardLayoutCoordinator
         return snapshot.Layout;
     }
 
-    public DashboardLayoutCommitResult Commit(DashboardLayoutSettings layout, int baseRevision, bool keepDraftRoot = false)
+    public DashboardLayoutCommitResult Commit(
+        DashboardLayoutSettings layout,
+        int baseRevision,
+        bool keepDraftRoot = false,
+        bool keepDraftCollapsed = false)
     {
         ArgumentNullException.ThrowIfNull(layout);
 
@@ -63,7 +112,7 @@ public sealed class DashboardLayoutCoordinator
         {
             merged = baseRevision != _revision;
 
-            DashboardLayoutReconciler.MergeConcurrentEdits(layout, _store.LoadDashboard(), keepDraftRoot);
+            DashboardLayoutReconciler.MergeConcurrentEdits(layout, _store.LoadDashboard(), keepDraftRoot, keepDraftCollapsed);
 
             if (merged)
             {

@@ -32,6 +32,7 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
     private string? _editNotice;
     private bool _suppressCollapsePersist;
     private bool _stacked;
+    private bool _startupMigrationChecked;
     private DashboardLayoutPreset _activePreset = DashboardLayoutPreset.Compact;
 
     public DashboardViewModel(
@@ -71,6 +72,12 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
             if (tile is ChatDisplayTileViewModel chatDisplay)
             {
                 chatDisplay.SetupPlatformRequested += OnTilePlatformRequested;
+            }
+
+            if (tile is MultiplatformChatTileViewModel chatFeed)
+            {
+                chatFeed.ConnectionRequested += OnTileConnectionToggleRequested;
+                chatFeed.PlatformSetupRequested += OnTilePlatformRequested;
             }
         }
 
@@ -121,6 +128,7 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
             {
                 OnPropertyChanged(nameof(IsCompactPreset));
                 OnPropertyChanged(nameof(IsWidePreset));
+                OnPropertyChanged(nameof(IsRailAndChatsPreset));
                 OnPropertyChanged(nameof(ActivePresetShortLabel));
             }
         }
@@ -129,6 +137,8 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
     public bool IsCompactPreset => ActivePreset == DashboardLayoutPreset.Compact;
 
     public bool IsWidePreset => ActivePreset == DashboardLayoutPreset.Wide;
+
+    public bool IsRailAndChatsPreset => ActivePreset == DashboardLayoutPreset.RailAndChats;
 
     public string ActivePresetShortLabel => DashboardLayoutPresets.GetShortName(ActivePreset);
 
@@ -306,6 +316,24 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
 
     public void Reload()
     {
+        if (!_startupMigrationChecked)
+        {
+            _startupMigrationChecked = true;
+
+            var hostTypeIds = _tilesByTypeId.Keys.ToHashSet(StringComparer.Ordinal);
+            var migrated = _coordinator.MigrateIfLegacyOrIncompatible(
+                DashboardLayoutDefaults.Create,
+                hostTypeIds,
+                DashboardLayoutPresets.ModernMarkerTypeIds,
+                target => ClearFixedWeights(target));
+
+            if (migrated is not null)
+            {
+                ApplyLayout(migrated);
+                return;
+            }
+        }
+
         var layout = _coordinator.Mutate(current =>
         {
             var created = current is null || current.Tiles.Count == 0;
@@ -360,6 +388,12 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
             if (tile is ChatDisplayTileViewModel chatDisplay)
             {
                 chatDisplay.SetupPlatformRequested -= OnTilePlatformRequested;
+            }
+
+            if (tile is MultiplatformChatTileViewModel chatFeed)
+            {
+                chatFeed.ConnectionRequested -= OnTileConnectionToggleRequested;
+                chatFeed.PlatformSetupRequested -= OnTilePlatformRequested;
             }
         }
 

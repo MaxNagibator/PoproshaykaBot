@@ -115,10 +115,6 @@
             </HeaderedContentControl.Header>
 
             <StackPanel>
-                <TextBlock Text="Войдённые аккаунты сохраняются сразу после авторизации и доступны в выпадающих списках ролей всех каналов площадки."
-                           Style="{StaticResource Form.Hint}"
-                           Margin="0,0,0,12" />
-
                 <Border Background="{DynamicResource State.WarningSoft}"
                         BorderBrush="{DynamicResource State.Warning}"
                         BorderThickness="1"
@@ -131,6 +127,7 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <iconPacks:PackIconLucide Grid.Column="0"
                                                   Kind="{x:Static iconPacks:PackIconLucideKind.TriangleAlert}"
@@ -144,57 +141,88 @@
                                    Foreground="{DynamicResource State.WarningText}"
                                    FontSize="{DynamicResource Font.Size.S}"
                                    TextWrapping="Wrap"
-                                   VerticalAlignment="Center" />
+                                   VerticalAlignment="Center"
+                                   AutomationProperties.AutomationId="PlatformAccountsStep1DependencyText" />
+                        <WrapPanel Grid.Column="2"
+                                   Orientation="Horizontal"
+                                   VerticalAlignment="Center"
+                                   Margin="10,0,0,0">
+                            <Button Content="{Binding OpenStep1Label}"
+                                    Style="{StaticResource Button.Secondary}"
+                                    Command="{Binding OpenStep1Command}"
+                                    Visibility="{Binding CanOpenStep1, Converter={StaticResource BoolToVisibility}}"
+                                    AutomationProperties.AutomationId="PlatformAccountsOpenStep1"
+                                    MinHeight="28"
+                                    Padding="10,3"
+                                    FontSize="{DynamicResource Font.Size.S}" />
+                        </WrapPanel>
                     </Grid>
                 </Border>
 
                 <WrapPanel Margin="0,0,0,10"
+                           IsEnabled="{Binding CanEditAccountCards}"
                            Visibility="{Binding CanAuthorize, Converter={StaticResource BoolToVisibility}}">
-                    <Button Content="Войти (бот + стример)"
+                    <Button Content="Войти ▾"
                             Style="{StaticResource Button.Primary}"
-                            Command="{Binding AuthorizeCombinedCommand}"
-                            AutomationProperties.AutomationId="PlatformAccountsAuthorizeCombined"
-                            ToolTip="Единый вход сразу с правами бота и стримера, чтобы использовать один аккаунт в обеих ролях."
-                            Margin="0,0,8,6" />
-                    <Button Content="Войти как бот"
-                            Style="{StaticResource Button.Secondary}"
-                            Command="{Binding AuthorizeBotCommand}"
-                            AutomationProperties.AutomationId="PlatformAccountsAuthorizeBot"
-                            Margin="0,0,8,6" />
-                    <Button Content="Войти как стример"
-                            Style="{StaticResource Button.Secondary}"
-                            Command="{Binding AuthorizeBroadcasterCommand}"
-                            AutomationProperties.AutomationId="PlatformAccountsAuthorizeBroadcaster"
-                            Margin="0,0,8,6" />
+                            Click="OnLoginMenuClick"
+                            AutomationProperties.AutomationId="PlatformAccountsAuthorize"
+                            AutomationProperties.Name="Выбрать роль для входа"
+                            Margin="0,0,8,4">
+                        <Button.ContextMenu>
+                            <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                <MenuItem Header="Бот и стример"
+                                          Command="{Binding AuthorizeCombinedCommand}"
+                                          AutomationProperties.AutomationId="PlatformAccountsAuthorizeCombined" />
+                                <MenuItem Header="Только бот"
+                                          Command="{Binding AuthorizeBotCommand}"
+                                          AutomationProperties.AutomationId="PlatformAccountsAuthorizeBot" />
+                                <MenuItem Header="Только стример"
+                                          Command="{Binding AuthorizeBroadcasterCommand}"
+                                          AutomationProperties.AutomationId="PlatformAccountsAuthorizeBroadcaster" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                 </WrapPanel>
 
-                <StackPanel Margin="0,0,0,10"
-                            Visibility="{Binding CanAuthorize, Converter={StaticResource BoolToVisibility}}">
-                    <CheckBox Content="Сразу выполнить вход для чата в окне после авторизации"
-                              Style="{StaticResource CheckBox.Default}"
-                              IsChecked="{Binding ConnectWebChatAfterLogin, Mode=TwoWay}"
-                              AutomationProperties.AutomationId="PlatformAccountsConnectWebChatAfterLogin"
-                              ToolTip="Чтобы сразу отправлять сообщения во встроенном чате в окне без повторного входа."
-                              Visibility="{Binding SupportsWebChatAfterLogin, Converter={StaticResource BoolToVisibility}}"
-                              Margin="0,0,0,6" />
-
-                    <StackPanel Visibility="{Binding SupportsBrowserToggle, Converter={StaticResource BoolToVisibility}}"
-                                Margin="0,0,0,4">
-                        <CheckBox Content="Открывать вход в системном браузере вместо встроенного окна"
+                <Expander x:Name="LoginOptions"
+                          Header="Параметры входа"
+                          Style="{StaticResource Expander.Section}"
+                          Margin="0,0,0,10"
+                          IsEnabled="{Binding CanEditAccountCards}"
+                          Visibility="{Binding CanAuthorize, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel Margin="0,6,0,0">
+                        <CheckBox Content="Сразу выполнить вход для чата в окне после авторизации"
                                   Style="{StaticResource CheckBox.Default}"
-                                  IsChecked="{Binding UseSystemBrowser, Mode=TwoWay}"
-                                  AutomationProperties.AutomationId="PlatformAccountsUseSystemBrowser"
-                                  Margin="0,0,0,2" />
-                        <TextBlock Text="{Binding BrowserToggleHint}"
-                                   Style="{StaticResource Form.Hint}"
-                                   Margin="24,0,0,0" />
-                    </StackPanel>
+                                  IsChecked="{Binding ConnectWebChatAfterLogin, Mode=TwoWay}"
+                                  AutomationProperties.AutomationId="PlatformAccountsConnectWebChatAfterLogin"
+                                  ToolTip="Чтобы сразу отправлять сообщения во встроенном чате в окне без повторного входа."
+                                  Visibility="{Binding SupportsWebChatAfterLogin, Converter={StaticResource BoolToVisibility}}"
+                                  Margin="0,0,0,6" />
 
-                    <TextBlock Text="{Binding OAuthMethodHint}"
-                               Style="{StaticResource Form.Hint}"
-                               Visibility="{Binding HasOAuthMethodHint, Converter={StaticResource BoolToVisibility}}"
-                               Margin="0,0,0,2" />
-                </StackPanel>
+                        <StackPanel Visibility="{Binding SupportsBrowserToggle, Converter={StaticResource BoolToVisibility}}"
+                                    Margin="0,0,0,4">
+                            <CheckBox Content="Открывать вход в системном браузере вместо встроенного окна"
+                                      Style="{StaticResource CheckBox.Default}"
+                                      IsChecked="{Binding UseSystemBrowser, Mode=TwoWay}"
+                                      AutomationProperties.AutomationId="PlatformAccountsUseSystemBrowser"
+                                      Margin="0,0,0,2" />
+                            <TextBlock Text="{Binding BrowserToggleHint}"
+                                       Style="{StaticResource Form.Hint}"
+                                       Margin="24,0,0,0" />
+                        </StackPanel>
+
+                        <TextBlock Text="{Binding OAuthMethodHint}"
+                                   Style="{StaticResource Form.Hint}"
+                                   Visibility="{Binding HasOAuthMethodHint, Converter={StaticResource BoolToVisibility}}"
+                                  Margin="0,0,0,2" />
+                    </StackPanel>
+                </Expander>
+
+                <ProgressBar Height="6"
+                             IsIndeterminate="True"
+                             Margin="0,0,0,6"
+                             AutomationProperties.Name="Вход на площадке"
+                             Visibility="{Binding IsAuthorizing, Converter={StaticResource BoolToVisibility}}" />
 
                 <WrapPanel Margin="0,0,0,12"
                            VerticalAlignment="Center"
@@ -221,17 +249,40 @@
                                       Description="Войдите в аккаунт выше, чтобы назначать его ботом или стримером на каналах площадки."
                                       Visibility="{Binding HasAccounts, Converter={StaticResource InverseBoolToVisibility}}" />
 
-                <ItemsControl ItemsSource="{Binding Accounts}"
+                <ItemsControl x:Name="AccountCards" ItemsSource="{Binding Accounts}"
+                              IsEnabled="{Binding CanEditAccountCards}"
                               Focusable="False"
                               Visibility="{Binding HasAccounts, Converter={StaticResource BoolToVisibility}}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid>
+                                <UniformGrid.Style>
+                                    <Style TargetType="UniformGrid">
+                                        <Setter Property="Columns" Value="1" />
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding CanFitTwoColumns, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True" />
+                                                    <Condition Binding="{Binding DataContext.HasMultipleAccounts, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="True" />
+                                                    <Condition Binding="{Binding DataContext.IsTechnicalMode, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="False" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Columns" Value="2" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </UniformGrid.Style>
+                            </UniformGrid>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:PlatformAccountCardViewModel}">
                             <Border Background="{DynamicResource Bg.Surface}"
                                     BorderBrush="{DynamicResource Border.Subtle}"
                                     BorderThickness="1"
                                     CornerRadius="{DynamicResource Radius.M}"
-                                    Padding="14,12"
-                                    Margin="0,0,0,10">
+                                    Padding="12,10"
+                                    VerticalAlignment="Top"
+                                    Margin="0,0,8,10">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,4">
                                         <WrapPanel DockPanel.Dock="Right"
@@ -267,6 +318,7 @@
 
                                         <WrapPanel VerticalAlignment="Center">
                                             <TextBlock Text="{Binding DisplayName}"
+                                                       TextWrapping="Wrap"
                                                        Foreground="{DynamicResource Fg.Primary}"
                                                        FontSize="{DynamicResource Font.Size.M}"
                                                        FontWeight="{DynamicResource Font.Weight.SemiBold}"
@@ -288,6 +340,35 @@
                                                FontSize="{DynamicResource Font.Size.S}"
                                                TextWrapping="Wrap"
                                                Margin="0,0,0,8" />
+
+                                    <Border Background="{DynamicResource State.WarningSoft}"
+                                            BorderBrush="{DynamicResource State.Warning}"
+                                            BorderThickness="1"
+                                            CornerRadius="{DynamicResource Radius.S}"
+                                            Padding="10,8"
+                                            Margin="0,0,0,10"
+                                            AutomationProperties.AutomationId="PlatformAccountTestingOAuthBanner"
+                                            Visibility="{Binding HasTestingOAuthWarning, Converter={StaticResource BoolToVisibility}}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <iconPacks:PackIconLucide Grid.Column="0"
+                                                                      Kind="{x:Static iconPacks:PackIconLucideKind.TriangleAlert}"
+                                                                      Width="15"
+                                                                      Height="15"
+                                                                      Foreground="{DynamicResource State.WarningText}"
+                                                                      VerticalAlignment="Top"
+                                                                      Margin="0,2,8,0" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding TestingOAuthNotice}"
+                                                       Foreground="{DynamicResource State.WarningText}"
+                                                       FontSize="{DynamicResource Font.Size.S}"
+                                                       TextWrapping="Wrap"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
 
                                     <Border Style="{StaticResource WebChatBannerStyle}"
                                             Visibility="{Binding SupportsWebChat, Converter={StaticResource BoolToVisibility}}"
@@ -323,7 +404,7 @@
                                                         Visibility="{Binding CanResetWebChat, Converter={StaticResource BoolToVisibility}}" />
                                             </WrapPanel>
 
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <WrapPanel VerticalAlignment="Center">
                                                 <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.TriangleAlert}"
                                                                           Width="15"
                                                                           Height="15"
@@ -341,7 +422,7 @@
                                                            Style="{StaticResource WebChatStatusLabelStyle}"
                                                            TextWrapping="Wrap"
                                                            VerticalAlignment="Center" />
-                                            </StackPanel>
+                                            </WrapPanel>
                                         </DockPanel>
                                     </Border>
 
@@ -356,13 +437,6 @@
                                                             <WrapPanel DockPanel.Dock="Right"
                                                                        VerticalAlignment="Center"
                                                                        Margin="12,0,0,0">
-                                                                <Button Content="Обновить"
-                                                                        Style="{StaticResource Button.Secondary}"
-                                                                        Command="{Binding RefreshTokenCommand}"
-                                                                        MinHeight="26"
-                                                                        Padding="10,2"
-                                                                        FontSize="{DynamicResource Font.Size.S}"
-                                                                        Margin="0,0,6,0" />
                                                                 <Button Content="Переавторизовать"
                                                                         Style="{StaticResource Button.Secondary}"
                                                                         Command="{Binding ReauthorizeCommand}"
@@ -380,7 +454,7 @@
                                                                         FontSize="{DynamicResource Font.Size.S}" />
                                                             </WrapPanel>
 
-                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <WrapPanel VerticalAlignment="Center">
                                                                 <Ellipse Width="7"
                                                                          Height="7"
                                                                          VerticalAlignment="Center"
@@ -396,7 +470,7 @@
                                                                            keepshell:SeverityBrushBehavior.Foreground="{Binding TokenStatusSeverity}"
                                                                            FontSize="{DynamicResource Font.Size.S}"
                                                                            VerticalAlignment="Center" />
-                                                            </StackPanel>
+                                                            </WrapPanel>
                                                         </DockPanel>
 
                                                         <Button Content="{Binding PermissionsLabel}" Command="{Binding TogglePermissionsCommand}"
@@ -496,16 +570,15 @@
                                                                                          Margin="0,0,0,8" />
 
                                                             <WrapPanel>
+                                                                <Button Content="Обновить токен роли"
+                                                                        Style="{StaticResource Button.Secondary}"
+                                                                        Command="{Binding RefreshTokenCommand}"
+                                                                        Margin="0,0,8,4" />
                                                                 <Button Content="Проверить токен"
                                                                         Style="{StaticResource Button.Secondary}"
                                                                         Command="{Binding ValidateTokenCommand}"
                                                                         Margin="0,0,8,4"
                                                                         Visibility="{Binding SupportsTokenValidation, Converter={StaticResource BoolToVisibility}}" />
-                                                                <Button Content="Сохранить правки"
-                                                                        Style="{StaticResource Button.Primary}"
-                                                                        Command="{Binding SaveManualEditsCommand}"
-                                                                        Margin="0,0,8,4"
-                                                                        Visibility="{Binding HasManualEdits, Converter={StaticResource BoolToVisibility}}" />
                                                             </WrapPanel>
                                                         </StackPanel>
                                                     </StackPanel>

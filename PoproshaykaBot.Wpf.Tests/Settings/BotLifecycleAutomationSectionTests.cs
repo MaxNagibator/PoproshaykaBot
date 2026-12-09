@@ -108,7 +108,7 @@ public sealed class BotLifecycleAutomationSectionTests
         var summaryVm = (BotLifecycleAutomationSectionViewModel)summaryBlock.Content;
 
         multistream.OpenPlatform(StreamingPlatform.YouTube);
-        var youtubeBlock = multistream.PlatformSettings.Single(b => b.Key == "stream/lifecycle/youtube");
+        var youtubeBlock = multistream.PlatformLifecycleSettings.Single(b => b.Key == "stream/lifecycle/youtube");
         var youtubePlatformItem = (PlatformLifecycleItemViewModel)youtubeBlock.Content;
         var summaryYouTubeItem = summaryVm.Platforms.Single(p => p.Platform == StreamingPlatform.YouTube);
         var summaryTwitchItem = summaryVm.Platforms.Single(p => p.Platform == StreamingPlatform.Twitch);

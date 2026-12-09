@@ -9,15 +9,13 @@ internal enum YouTubeChatMapKind
 {
     None = 0,
     ChatMessage = 1,
-    IgnoredMonetizationOrMembership = 2,
-    IgnoredControlEvent = 3,
+    IgnoredControlEvent = 2,
 }
 
 internal sealed record YouTubeChatMapResult(
     YouTubeChatMapKind Kind,
     ChatMessage? Message = null,
-    string? DiagnosticEventType = null,
-    string? DiagnosticSummary = null);
+    string? DiagnosticEventType = null);
 
 internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentMessageTracker = null)
 {
@@ -33,41 +31,38 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
     {
         ArgumentNullException.ThrowIfNull(item);
 
-        if (IsMonetizationOrMembership(item.Kind))
-        {
-            return new(
-                YouTubeChatMapKind.IgnoredMonetizationOrMembership,
-                DiagnosticEventType: item.RawEventType,
-                DiagnosticSummary: string.IsNullOrWhiteSpace(item.Author.ChannelId)
-                    ? item.RawEventType
-                    : $"{item.RawEventType}:{item.Author.ChannelId}");
-        }
-
-        if (item.Kind != YouTubeLiveChatItemKind.TextMessage)
+        var activityLabel = ReadActivityLabel(item);
+        if (item.Kind != YouTubeLiveChatItemKind.TextMessage && activityLabel is null)
         {
             return new(
                 YouTubeChatMapKind.IgnoredControlEvent,
                 DiagnosticEventType: item.RawEventType);
         }
 
-        if (string.IsNullOrWhiteSpace(item.Author.ChannelId))
+        if (string.IsNullOrWhiteSpace(item.Author.ChannelId) && activityLabel is null)
         {
             return new(YouTubeChatMapKind.IgnoredControlEvent, DiagnosticEventType: "missingAuthorChannelId");
         }
 
-        var rawText = string.IsNullOrWhiteSpace(item.MessageText)
-            ? item.DisplayMessage
-            : item.MessageText;
+        var rawText = item.Kind switch
+        {
+            YouTubeLiveChatItemKind.Poll when item.Poll is { } poll => FormatPoll(poll),
+            YouTubeLiveChatItemKind.SuperSticker => FirstText(item.Monetary?.StickerAltText, item.DisplayMessage),
+            YouTubeLiveChatItemKind.Gift => FirstText(item.MessageText, item.Monetary?.StickerAltText, item.DisplayMessage),
+            YouTubeLiveChatItemKind.NewSponsor or YouTubeLiveChatItemKind.MembershipGifting or YouTubeLiveChatItemKind.GiftMembershipReceived =>
+                FirstText(item.Membership?.HeaderText, item.Membership?.LevelName, item.DisplayMessage),
+            _ => FirstText(item.MessageText, item.DisplayMessage),
+        };
 
         var normalizedText = NormalizeMessageText(rawText);
 
-        if (string.IsNullOrEmpty(normalizedText))
+        if (string.IsNullOrEmpty(normalizedText) && activityLabel is null)
         {
             return new(YouTubeChatMapKind.IgnoredControlEvent, DiagnosticEventType: "emptyTextMessage");
         }
 
         var displayName = string.IsNullOrWhiteSpace(item.Author.DisplayName)
-            ? item.Author.ChannelId
+            ? FirstText(item.Author.ChannelId, "YouTube") ?? "YouTube"
             : item.Author.DisplayName.Trim();
 
         var username = NormalizeUsername(displayName);
@@ -88,27 +83,34 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
         var message = new ChatMessage(
             StreamingPlatform.YouTube,
             channel,
-            item.Id,
+            item.FeedId,
             item.Author.ChannelId,
             username,
             displayName,
             normalizedText,
             badges,
-            [],
+            BuildEmotes(item.Runs, normalizedText),
             item.Author.IsChatOwner,
             item.Author.IsChatModerator,
             false,
             item.Author.IsChatSponsor,
             isBot,
             ChannelId: resolvedChannelId,
-            ChatSessionId: liveChatId);
+            ChatSessionId: liveChatId,
+            AvatarUrl: item.Author.AvatarUrl,
+            MembershipBadgeImageUrl: item.Author.MembershipBadgeImageUrl,
+            ActivityLabel: activityLabel,
+            IsStandaloneActivity: activityLabel is not null,
+            ActivePollId: item.Poll is { IsClosed: false } ? item.Id : null);
 
         return new(YouTubeChatMapKind.ChatMessage, message);
     }
 
-    internal static string NormalizeMessageText(string? rawText)
+    internal static string NormalizeMessageText(string? rawText) => CleanMessageText(rawText).Trim();
+
+    private static string CleanMessageText(string? rawText)
     {
-        if (string.IsNullOrWhiteSpace(rawText))
+        if (string.IsNullOrEmpty(rawText))
         {
             return string.Empty;
         }
@@ -136,19 +138,81 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
             builder.Append(ch);
         }
 
-        return builder.ToString().Trim();
+        return builder.ToString();
     }
 
-    private static bool IsMonetizationOrMembership(YouTubeLiveChatItemKind kind)
+    private static IReadOnlyList<EmoteOccurrence> BuildEmotes(IReadOnlyList<YouTubeChatRun>? runs, string normalizedText)
     {
-        return kind is YouTubeLiveChatItemKind.SuperChat
-            or YouTubeLiveChatItemKind.SuperSticker
-            or YouTubeLiveChatItemKind.FanFunding
-            or YouTubeLiveChatItemKind.NewSponsor
-            or YouTubeLiveChatItemKind.MemberMilestoneChat
-            or YouTubeLiveChatItemKind.MembershipGifting
-            or YouTubeLiveChatItemKind.GiftMembershipReceived
-            or YouTubeLiveChatItemKind.Gift;
+        if (runs is null || !runs.Any(static run => run.Kind == YouTubeChatRunKind.Emoji && !string.IsNullOrWhiteSpace(run.ImageUrl)))
+        {
+            return [];
+        }
+
+        var parts = runs.Select(run => CleanMessageText(run.Text)).ToArray();
+        var untrimmed = string.Concat(parts);
+        if (!string.Equals(untrimmed.Trim(), normalizedText, StringComparison.Ordinal))
+        {
+            return [];
+        }
+
+        var offset = untrimmed.TrimStart().Length - untrimmed.Length;
+        var emotes = new List<EmoteOccurrence>();
+        for (var index = 0; index < runs.Count; index++)
+        {
+            var run = runs[index];
+            var text = parts[index];
+            if (run.Kind == YouTubeChatRunKind.Emoji && run.ImageUrl is { Length: > 0 } url && text.Length > 0
+                && offset >= 0 && offset + text.Length <= normalizedText.Length)
+            {
+                emotes.Add(new(run.EmojiId ?? text, text, offset, offset + text.Length - 1, url));
+            }
+
+            offset += text.Length;
+        }
+
+        return emotes;
+    }
+
+    private static string? ReadActivityLabel(YouTubeLiveChatItem item)
+    {
+        var label = item.Kind switch
+        {
+            YouTubeLiveChatItemKind.SuperChat => "Super Chat",
+            YouTubeLiveChatItemKind.SuperSticker => "Super Sticker",
+            YouTubeLiveChatItemKind.FanFunding => "Поддержка канала",
+            YouTubeLiveChatItemKind.NewSponsor when item.Membership?.EventKind == YouTubeMembershipEventKind.Upgraded => "Новый уровень участника",
+            YouTubeLiveChatItemKind.NewSponsor => "Новый участник",
+            YouTubeLiveChatItemKind.MemberMilestoneChat => "Стаж участия",
+            YouTubeLiveChatItemKind.MembershipGifting => "Подарочные подписки",
+            YouTubeLiveChatItemKind.GiftMembershipReceived => "Получена подписка в подарок",
+            YouTubeLiveChatItemKind.Gift => "Подарок",
+            YouTubeLiveChatItemKind.Poll when item.Poll is { IsClosed: true } => "Опрос завершён",
+            YouTubeLiveChatItemKind.Poll when item.Poll is not null => "Опрос YouTube",
+            _ => null,
+        };
+
+        if (label is null)
+        {
+            return null;
+        }
+
+        return FirstText(item.Monetary?.AmountDisplayString,
+            item.Membership?.GiftCount is > 0 and var count ? count.ToString(System.Globalization.CultureInfo.CurrentCulture) : null,
+            item.Membership?.MilestoneMonths is > 0 and var months ? $"{months} мес." : null)
+            is { } detail
+            ? $"{label} · {detail}"
+            : item.Monetary?.JewelsAmount is > 0 and var jewels ? $"{label} · {jewels} Jewels" : label;
+    }
+
+    private static string? FirstText(string? first, string? second, string? third = null) =>
+        !string.IsNullOrWhiteSpace(first) ? first.Trim() :
+        !string.IsNullOrWhiteSpace(second) ? second.Trim() : third?.Trim();
+
+    private static string FormatPoll(YouTubeLiveChatPoll poll)
+    {
+        var options = poll.Options.Where(option => !string.IsNullOrWhiteSpace(option.Text))
+            .Select(option => poll.IsClosed == true && option.Tally is { } votes ? $"{option.Text} ({votes})" : option.Text);
+        return $"{poll.Question} · {string.Join(" / ", options)}";
     }
 
     private static string NormalizeUsername(string displayName)
@@ -179,6 +243,11 @@ internal sealed class YouTubeChatMessageMapper(IYouTubeSentMessageTracker? sentM
         if (author.IsChatSponsor)
         {
             badges.Add(("subscriber", "1"));
+        }
+
+        if (author.IsVerified)
+        {
+            badges.Add(("verified", "1"));
         }
 
         return badges;

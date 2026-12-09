@@ -34,6 +34,7 @@ public sealed class ChannelCatalogEntry
     public string? BotAccountId { get; set; }
     public string? BotContextId { get; set; }
     public string? BotVerifiedSubjectId { get; set; }
+    public string? ObsOutputName { get; set; }
 
     [JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
     public Dictionary<string, string> Parameters { get; set; } = new(StringComparer.Ordinal);

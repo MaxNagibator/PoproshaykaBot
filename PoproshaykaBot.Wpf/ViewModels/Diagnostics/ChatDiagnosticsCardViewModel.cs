@@ -61,6 +61,12 @@ public sealed class ChatDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher pu
                 YouTubeChatTransport.RestPolling => "Data API (REST)",
                 _ => "не подключён",
             };
+            if (youtubeChat.Transport != YouTubeChatTransport.None
+                && YouTubeQuotaStatusViewModel.FormatPollingInterval(youtubeChat.PollingInterval) is { } chatPolling)
+            {
+                shortChat = $"{shortChat} – {chatPolling}";
+            }
+
             rows.Add(new("Транспорт чата YouTube", shortChat)
             {
                 Hint = YouTubeQuotaStatusViewModel.FormatChatReadTransport(youtubeChat),
@@ -78,6 +84,13 @@ public sealed class ChatDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher pu
                     YouTubeMonitoringTransport.DataApi => "YouTube Data API",
                     _ => "не запущен",
                 };
+            if (youtubeMonitoring.Enabled
+                && youtubeMonitoring.Transport != YouTubeMonitoringTransport.None
+                && YouTubeQuotaStatusViewModel.FormatPollingInterval(youtubeMonitoring.PollingInterval) is { } monitorPolling)
+            {
+                shortMonitor = $"{shortMonitor} – {monitorPolling}";
+            }
+
             rows.Add(new("Мониторинг YouTube", shortMonitor)
             {
                 Hint = YouTubeQuotaStatusViewModel.FormatMonitoringTransport(youtubeMonitoring),

@@ -10,11 +10,12 @@ public sealed class DashboardLayoutDraft
     private const int MaxDepth = 32;
     private const double MinimumShare = 0.05;
 
-    private readonly List<DashboardLayoutSettings> _undo = [];
+    private readonly List<DraftSnapshot> _undo = [];
 
     private DashboardLayoutSettings _layout;
     private DashboardLayoutSettings? _gestureBase;
     private bool _gestureRemembered;
+    private bool _ownsCollapsedState;
 
     public DashboardLayoutDraft(DashboardLayoutSettings? layout)
     {
@@ -27,6 +28,13 @@ public sealed class DashboardLayoutDraft
 
     public int Version { get; private set; }
 
+    public bool OwnsCollapsedState => _ownsCollapsedState;
+
+    public void AcceptSaved()
+    {
+        _ownsCollapsedState = false;
+    }
+
     public static DashboardLayoutSettings? Clone(DashboardLayoutSettings? layout)
     {
         return layout is null ? null : JsonStoreClone.DeepClone(layout);
@@ -38,6 +46,7 @@ public sealed class DashboardLayoutDraft
 
         EndGridGesture();
         _layout = layout;
+        _ownsCollapsedState = false;
         _undo.Clear();
         Version++;
     }
@@ -51,7 +60,9 @@ public sealed class DashboardLayoutDraft
             return false;
         }
 
-        _layout = _undo[^1];
+        var previous = _undo[^1];
+        _layout = previous.Layout;
+        _ownsCollapsedState = previous.OwnsCollapsedState;
         _undo.RemoveAt(_undo.Count - 1);
         Version++;
 
@@ -60,21 +71,33 @@ public sealed class DashboardLayoutDraft
 
     public void ResetToDefaults()
     {
-        ResetToPreset(DashboardLayoutPreset.Compact);
+        ResetToPreset(DashboardLayoutPreset.Compact, preserveCollapsedState: true);
     }
 
     public void ResetToPreset(DashboardLayoutPreset preset)
     {
+        ResetToPreset(preset, preserveCollapsedState: preset != DashboardLayoutPreset.RailAndChats);
+    }
+
+    private void ResetToPreset(DashboardLayoutPreset preset, bool preserveCollapsedState)
+    {
         EndGridGesture();
-        Remember(Clone(_layout)!);
+        Remember(Clone(_layout)!, _ownsCollapsedState);
 
         var previous = _layout;
 
         _layout = DashboardLayoutReconciler.ResetToDefaults(DashboardLayoutPresets.Create(preset), previous);
 
-        foreach (var tile in previous.Tiles)
+        if (preserveCollapsedState)
         {
-            Collapse(_layout, tile.TypeId, tile.IsCollapsed);
+            foreach (var tile in previous.Tiles)
+            {
+                Collapse(_layout, tile.TypeId, tile.IsCollapsed);
+            }
+        }
+        else
+        {
+            _ownsCollapsedState = true;
         }
 
         DashboardLayoutReconciler.SyncRoot(_layout);
@@ -90,9 +113,9 @@ public sealed class DashboardLayoutDraft
             return false;
         }
 
-        foreach (var layout in _undo)
+        foreach (var snapshot in _undo)
         {
-            Collapse(layout, typeId, isCollapsed);
+            Collapse(snapshot.Layout, typeId, isCollapsed);
         }
 
         if (_gestureBase is not null)
@@ -133,11 +156,11 @@ public sealed class DashboardLayoutDraft
 
         if (previous is not null)
         {
-            Remember(previous);
+            Remember(previous, _ownsCollapsedState);
         }
         else if (!_gestureRemembered)
         {
-            Remember(Clone(_gestureBase)!);
+            Remember(Clone(_gestureBase)!, _ownsCollapsedState);
             _gestureRemembered = true;
         }
 
@@ -231,7 +254,7 @@ public sealed class DashboardLayoutDraft
         }
 
         EndGridGesture();
-        Remember(previous);
+        Remember(previous, _ownsCollapsedState);
         Version++;
 
         return DashboardEditStatus.Applied;
@@ -835,13 +858,15 @@ public sealed class DashboardLayoutDraft
         return status == DashboardRemoveStatus.LastTile ? DashboardRemoveStatus.LastTile : DashboardRemoveStatus.Rejected;
     }
 
-    private void Remember(DashboardLayoutSettings previous)
+    private void Remember(DashboardLayoutSettings previous, bool ownsCollapsedState)
     {
-        _undo.Add(previous);
+        _undo.Add(new(previous, ownsCollapsedState));
 
         if (_undo.Count > UndoDepth)
         {
             _undo.RemoveAt(0);
         }
     }
+
+    private sealed record DraftSnapshot(DashboardLayoutSettings Layout, bool OwnsCollapsedState);
 }

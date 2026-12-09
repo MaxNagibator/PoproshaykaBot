@@ -81,6 +81,31 @@ public abstract class TwitchHelixClient(IHttpClientFactory httpClientFactory, IL
         return results;
     }
 
+    public async Task<string?> GetArchiveVideoIdAsync(string broadcasterId, string streamId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(broadcasterId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
+        var uri = $"{TwitchEndpoints.HelixVideos}?user_id={Uri.EscapeDataString(broadcasterId)}&type=archive&first=100";
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
+        string? cursor = null;
+
+        do
+        {
+            var request = cursor is null ? uri : $"{uri}&after={Uri.EscapeDataString(cursor)}";
+            var page = await GetRawAsync<HelixEnvelope<HelixArchiveDto>>(request, cancellationToken).ConfigureAwait(false);
+            var archive = page?.Data?.FirstOrDefault(video => string.Equals(video.StreamId, streamId, StringComparison.Ordinal));
+            if (archive is not null)
+            {
+                return archive.Id;
+            }
+
+            cursor = page?.Pagination?.Cursor;
+        }
+        while (!string.IsNullOrEmpty(cursor) && cursors.Add(cursor));
+
+        return null;
+    }
+
     public async Task<ChannelInfo?> GetChannelInfoAsync(string broadcasterId, CancellationToken cancellationToken = default)
     {
         var dto = await GetSingleAsync<HelixChannelDto>($"{TwitchEndpoints.HelixChannels}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}",
@@ -209,9 +234,87 @@ public abstract class TwitchHelixClient(IHttpClientFactory httpClientFactory, IL
         await EnsureSuccessAsync(httpRequest, response, cancellationToken);
     }
 
-    public async Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetGlobalChatBadgesAsync(CancellationToken cancellationToken = default)
+    public async Task DeleteChatMessageAsync(string broadcasterId, string moderatorId, string messageId, CancellationToken cancellationToken)
     {
-        var envelope = await GetRawAsync<HelixGlobalBadgesResponse>(TwitchEndpoints.HelixChatBadgesGlobal, cancellationToken);
+        var uri = $"{TwitchEndpoints.HelixModerationChat}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}"
+            + $"&moderator_id={Uri.EscapeDataString(moderatorId)}&message_id={Uri.EscapeDataString(messageId)}";
+        using var client = httpClientFactory.CreateClient(HttpClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Delete, uri);
+        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(request, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task BanChatUserAsync(string broadcasterId, string moderatorId, string userId, int? durationSeconds, CancellationToken cancellationToken)
+    {
+        var uri = $"{TwitchEndpoints.HelixModerationBans}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}"
+            + $"&moderator_id={Uri.EscapeDataString(moderatorId)}";
+        var data = new Dictionary<string, object>(StringComparer.Ordinal) { ["user_id"] = userId };
+        if (durationSeconds is { } duration)
+        {
+            data["duration"] = duration;
+        }
+
+        using var client = httpClientFactory.CreateClient(HttpClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = JsonContent.Create(new { data }) };
+        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(request, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task SetChatPinAsync(string broadcasterId, string moderatorId, string messageId, bool pin, CancellationToken cancellationToken)
+    {
+        var uri = $"{ForModerator(TwitchEndpoints.HelixChatPins, broadcasterId, moderatorId)}&message_id={Uri.EscapeDataString(messageId)}";
+        using var client = httpClientFactory.CreateClient(HttpClientName);
+        using var request = new HttpRequestMessage(pin ? HttpMethod.Put : HttpMethod.Delete, uri);
+        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(request, response, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<HelixChatSettings?> GetChatSettingsAsync(string broadcasterId, CancellationToken cancellationToken) =>
+        GetSingleAsync<HelixChatSettings>($"{TwitchEndpoints.HelixChatSettings}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}", cancellationToken);
+
+    public async Task<HelixChatSettings?> UpdateChatModeAsync(string broadcasterId, string moderatorId, HelixChatMode mode, bool enabled,
+        CancellationToken cancellationToken)
+    {
+        var field = mode switch
+        {
+            HelixChatMode.EmoteOnly => "emote_mode",
+            HelixChatMode.FollowersOnly => "follower_mode",
+            HelixChatMode.SubscribersOnly => "subscriber_mode",
+            HelixChatMode.Slow => "slow_mode",
+            HelixChatMode.Unique => "unique_chat_mode",
+            _ => throw new ArgumentOutOfRangeException(nameof(mode)),
+        };
+        using var client = httpClientFactory.CreateClient(HttpClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Patch, ForModerator(TwitchEndpoints.HelixChatSettings, broadcasterId, moderatorId))
+        {
+            Content = JsonContent.Create(new Dictionary<string, bool>(StringComparer.Ordinal) { [field] = enabled }),
+        };
+        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        await EnsureSuccessAsync(request, response, cancellationToken).ConfigureAwait(false);
+        var envelope = await response.Content.ReadFromJsonAsync<HelixEnvelope<HelixChatSettings>>(JsonOptions, cancellationToken).ConfigureAwait(false);
+        return envelope?.Data is [var first, ..] ? first : null;
+    }
+
+    public Task<HelixAutoModSettings?> GetAutoModSettingsAsync(string broadcasterId, string moderatorId,
+        CancellationToken cancellationToken) =>
+        GetSingleAsync<HelixAutoModSettings>(ForModerator(TwitchEndpoints.HelixAutoModSettings, broadcasterId, moderatorId), cancellationToken);
+
+    public Task<HelixPredictionSummary?> GetLatestPredictionAsync(string broadcasterId, CancellationToken cancellationToken) =>
+        GetSingleAsync<HelixPredictionSummary>($"{TwitchEndpoints.HelixPredictions}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}&first=1",
+            cancellationToken);
+
+    private static string ForModerator(string path, string broadcasterId, string moderatorId) =>
+        $"{path}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}&moderator_id={Uri.EscapeDataString(moderatorId)}";
+
+    public Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetGlobalChatBadgesAsync(CancellationToken cancellationToken = default) =>
+        GetChatBadgesAsync(TwitchEndpoints.HelixChatBadgesGlobal, cancellationToken);
+
+    public Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetChannelChatBadgesAsync(string broadcasterId, CancellationToken cancellationToken = default) =>
+        GetChatBadgesAsync($"{TwitchEndpoints.HelixChatBadges}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}", cancellationToken);
+
+    private async Task<IReadOnlyDictionary<string, GlobalBadgeInfo>> GetChatBadgesAsync(string uri, CancellationToken cancellationToken)
+    {
+        var envelope = await GetRawAsync<HelixGlobalBadgesResponse>(uri, cancellationToken);
         return (envelope?.Data ?? [])
             .ToDictionary(b => b.SetId,
                 b => new GlobalBadgeInfo(b.SetId,
@@ -221,9 +324,15 @@ public abstract class TwitchHelixClient(IHttpClientFactory httpClientFactory, IL
                 StringComparer.Ordinal);
     }
 
-    public async Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetGlobalChatEmotesAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetGlobalChatEmotesAsync(CancellationToken cancellationToken = default) =>
+        GetChatEmotesAsync(TwitchEndpoints.HelixChatEmotesGlobal, cancellationToken);
+
+    public Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetChannelChatEmotesAsync(string broadcasterId, CancellationToken cancellationToken = default) =>
+        GetChatEmotesAsync($"{TwitchEndpoints.HelixChatEmotes}?broadcaster_id={Uri.EscapeDataString(broadcasterId)}", cancellationToken);
+
+    private async Task<IReadOnlyDictionary<string, GlobalEmoteInfo>> GetChatEmotesAsync(string uri, CancellationToken cancellationToken)
     {
-        var envelope = await GetRawAsync<HelixGlobalEmotesResponse>(TwitchEndpoints.HelixChatEmotesGlobal, cancellationToken);
+        var envelope = await GetRawAsync<HelixGlobalEmotesResponse>(uri, cancellationToken);
         return (envelope?.Data ?? [])
             .ToDictionary(e => e.Id,
                 e => new GlobalEmoteInfo(e.Id,

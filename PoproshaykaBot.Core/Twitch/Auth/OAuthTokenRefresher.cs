@@ -235,6 +235,7 @@ public sealed class OAuthTokenRefresher : IDisposable
             CancellationToken ct)
         {
             statusReporter.Report(role, "Обновление токена доступа...");
+            var account = accountsStore.Load(role, contextId);
 
             var formData = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -252,12 +253,19 @@ public sealed class OAuthTokenRefresher : IDisposable
                 throw new InvalidOperationException("Twitch вернул токен, но Validate-эндпойнт его не подтвердил.");
             }
 
-            OAuthRoleHelpers.VerifyLoginMatchesRole(
-                role,
-                validation,
-                settingsManager,
-                logger,
-                checkBroadcasterChannel: AuthContextIds.IsDefault(contextId));
+            if (string.IsNullOrWhiteSpace(account.UserId) && string.IsNullOrWhiteSpace(account.Login))
+            {
+                OAuthRoleHelpers.VerifyLoginMatchesRole(
+                    role,
+                    validation,
+                    settingsManager,
+                    logger,
+                    checkBroadcasterChannel: AuthContextIds.IsDefault(contextId));
+            }
+            else if (!MatchesAccount(account, validation))
+            {
+                throw new InvalidOperationException("Twitch вернул токен другого аккаунта. Войдите в назначенный аккаунт заново.");
+            }
 
             var persisted = accountWriter.UpdateSettings(
                 role,
@@ -281,6 +289,11 @@ public sealed class OAuthTokenRefresher : IDisposable
             return new(tokenResponse.AccessToken, persisted);
         }
 
+        private static bool MatchesAccount(TwitchAccountSettings account, TokenValidationInfo validation) =>
+            !string.IsNullOrWhiteSpace(account.UserId)
+                ? string.Equals(account.UserId, validation.UserId, StringComparison.Ordinal)
+                : string.Equals(account.Login, validation.Login, StringComparison.OrdinalIgnoreCase);
+
         public OAuthRefreshFailureKind ClassifyFailure(Exception exception)
         {
             return exception switch
@@ -291,26 +304,30 @@ public sealed class OAuthTokenRefresher : IDisposable
             };
         }
 
-        public Task OnRefreshTokenRejectedAsync(PlatformAuthRole role, Exception exception, CancellationToken ct)
+        public void OnRefreshTokenRejected(PlatformAuthRole role, string contextId, string refreshToken, Exception exception)
         {
-            return OnRefreshTokenRejectedAsync(role, AuthContextIds.Default, exception, ct);
-        }
+            var sync = accountsStore.MutateAndSyncSharedRefreshToken(
+                role, contextId, refreshToken,
+                OAuthRoleHelpers.ClearCredentials, OAuthRoleHelpers.ClearCredentials);
 
-        public Task OnRefreshTokenRejectedAsync(PlatformAuthRole role, string contextId, Exception exception, CancellationToken ct)
-        {
             var rejected = (OAuthRefreshRejectedException)exception;
-            logger.LogWarning("Refresh-токен роли {Role} (контекст {ContextId}) отвергнут Twitch (HTTP {Status}, code={ErrorCode}) – токены сброшены, требуется повторная авторизация",
+            logger.LogWarning("Refresh-токен роли {Role} (контекст {ContextId}) отвергнут Twitch (HTTP {Status}, code={ErrorCode})",
                 role,
                 contextId,
                 rejected.HttpStatus,
                 rejected.ErrorCode ?? "–");
 
-            var msg = $"Требуется повторная авторизация Twitch ({PlatformAuthRoles.Describe(role)}): refresh-токен отвергнут сервером.";
-            statusReporter.Report(role, msg);
-            _ = eventBus.PublishAsync(new BotConnectionStatusUpdated(msg), ct);
-
-            accountsStore.Mutate(role, contextId, OAuthRoleHelpers.ClearAccountInPlace);
-            return Task.CompletedTask;
+            if (sync.Applied)
+            {
+                var msg = $"Требуется повторная авторизация Twitch ({PlatformAuthRoles.Describe(role)}): refresh-токен отвергнут сервером.";
+                statusReporter.Report(role, msg);
+                _ = eventBus.PublishAsync(new BotConnectionStatusUpdated(msg));
+                _ = eventBus.PublishAsync(new PlatformAuthorizationRefreshed(StreamingPlatform.Twitch, role, contextId));
+                foreach (var sibling in sync.SyncedSiblings)
+                {
+                    _ = eventBus.PublishAsync(new PlatformAuthorizationRefreshed(StreamingPlatform.Twitch, sibling.Role, sibling.ContextId));
+                }
+            }
         }
 
         public void OnCredentialsRejected(PlatformAuthRole role, Exception exception, DateTimeOffset pausedUntil)

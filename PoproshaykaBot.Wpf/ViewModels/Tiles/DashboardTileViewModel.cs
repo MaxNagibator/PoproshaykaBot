@@ -10,6 +10,7 @@ namespace PoproshaykaBot.Wpf.ViewModels.Tiles;
 public abstract partial class DashboardTileViewModel : ObservableObject
 {
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompactTitle))]
     private string _title;
 
     [ObservableProperty]
@@ -81,6 +82,8 @@ public abstract partial class DashboardTileViewModel : ObservableObject
     public double ScaledMinHeight => MinHeight * FontScaleManager.Current;
 
     public virtual PackIconLucideKind Icon => PackIconLucideKind.LayoutDashboard;
+
+    public virtual string CompactTitle => Title;
 
     public virtual bool FillsAvailableSpace => false;
 

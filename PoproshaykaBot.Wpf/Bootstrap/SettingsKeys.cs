@@ -15,6 +15,7 @@ public static class SettingsKeys
     public const string ChatFeedShowTimestamps = "ui.chat_feed.show_timestamps";
     public const string ChatFeedShowPlatformIcons = "ui.chat_feed.show_platform_icons";
     public const string ChatFeedShowRoleBadges = "ui.chat_feed.show_role_badges";
+    public const string ChatFeedAnimateEmotes = "ui.chat_feed.animate_emotes";
     public const string LegacyImportDismissed = "ui.migration.legacy_import_dismissed";
 
     public const string StreamTrendMetric = "ui.streams.trend_metric";

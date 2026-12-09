@@ -32,9 +32,10 @@ public sealed class ChatModerationHandler : IEventHandler<RawChatModerationRecei
                 ? [action.TargetMessageId]
                 : [];
 
-        if (idsToNotify.Count > 0 || action.Kind == ChatModerationActionKind.AuthorMessagesDeleted)
+        var isAuthorModeration = action.Kind == ChatModerationActionKind.AuthorMessagesDeleted;
+        var isChatClear = action.Kind == ChatModerationActionKind.ChatCleared;
+        if (idsToNotify.Count > 0 || isAuthorModeration || isChatClear)
         {
-            var isAuthorModeration = action.Kind == ChatModerationActionKind.AuthorMessagesDeleted;
             var allowReplacement = action.Kind == ChatModerationActionKind.MessageReplaced
                 && string.Equals(action.TargetMessageId, action.ReplacementMessageId, StringComparison.Ordinal);
 
@@ -43,8 +44,9 @@ public sealed class ChatModerationHandler : IEventHandler<RawChatModerationRecei
                     @event.Scope,
                     idsToNotify,
                     isAuthorModeration ? action.TargetUserId : null,
-                    isAuthorModeration && action.CutoffUtc != default ? action.CutoffUtc : null,
-                    allowReplacement),
+                    (isAuthorModeration || isChatClear) && action.CutoffUtc != default ? action.CutoffUtc : null,
+                    allowReplacement,
+                    ClearScope: isChatClear),
                 cancellationToken).ConfigureAwait(false);
         }
     }

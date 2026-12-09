@@ -66,13 +66,17 @@ public sealed class YouTubeOAuthAccountWriter(
         IReadOnlyList<string> scopes,
         int expiresInSeconds,
         bool publishAuthorizationRefreshed = true,
-        string? previousRefreshToken = null)
+        string? previousRefreshToken = null,
+        int? refreshTokenExpiresInSeconds = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(accessToken);
 
         var normalized = AuthContextIds.Normalize(contextId);
         var now = timeProvider.GetUtcNow();
         DateTimeOffset? expiresAt = expiresInSeconds > 0 ? now.AddSeconds(expiresInSeconds) : null;
+        DateTimeOffset? refreshExpiresAt = refreshTokenExpiresInSeconds is > 0
+            ? now.AddSeconds(refreshTokenExpiresInSeconds.Value)
+            : null;
 
         void ApplyFields(YouTubeAccountSettings account)
         {
@@ -89,6 +93,10 @@ public sealed class YouTubeOAuthAccountWriter(
             }
 
             account.AccessTokenExpiresAt = expiresAt;
+            if (refreshExpiresAt is not null)
+            {
+                account.RefreshTokenExpiresAtUtc = refreshExpiresAt;
+            }
         }
 
         bool applied;

@@ -20,14 +20,37 @@ public sealed class PointsTransferService(
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var result = repository.ExecuteTransfer(request);
+        return await CompleteTransferAsync(repository.ExecuteTransfer(request), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<(PointsTransferExecutionResult? Execution, PointsTransferPreview? UpdatedPreview)> TransferConfirmedAsync(
+        PointsTransferPreview confirmedPreview,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var result = repository.TryExecuteTransfer(confirmedPreview, out var updatedPreview);
+        if (result is null)
+        {
+            return (null, updatedPreview);
+        }
+
+        var execution = await CompleteTransferAsync(result, cancellationToken).ConfigureAwait(false);
+        return (execution, null);
+    }
+
+    private async Task<PointsTransferExecutionResult> CompleteTransferAsync(
+        PointsTransferResult result,
+        CancellationToken cancellationToken)
+    {
         if (result.TransferredCount == 0)
         {
             return new(result, PersistedToDisk: true);
         }
 
         await eventBus.PublishAsync(
-                new UserPointsTransferred(request.Source, request.Target, request.Mode, result),
+                new UserPointsTransferred(result.Source, result.Target, result.Mode, result),
                 cancellationToken)
             .ConfigureAwait(false);
 

@@ -125,6 +125,7 @@ public sealed class ChatHistoryManager : IDisposable
                 foreach (var entry in buffer.GetSnapshot())
                 {
                     if (entry.IsBot
+                        || entry.MessageType == ChatMessageType.ChannelActivity
                         || !string.Equals(entry.UserId, userId, StringComparison.Ordinal))
                     {
                         continue;
@@ -258,7 +259,6 @@ public sealed class ChatHistoryManager : IDisposable
         {
             var buffer = GetOrCreateBuffer(scope);
             buffer.UpdateChannelName(scope.ChannelName);
-            MarkActiveScopeUnderLock(scope);
             changed = buffer.ApplyModeration(action, nowUtc, out removedMessageIds);
         }
 
@@ -268,6 +268,14 @@ public sealed class ChatHistoryManager : IDisposable
         }
 
         return removedMessageIds;
+    }
+
+    internal bool IsBlockedByModeration(ChatHistoryScope scope, string messageId, string userId, DateTimeOffset timestampUtc)
+    {
+        lock (_sync)
+        {
+            return _buffers.TryGetValue(scope, out var buffer) && buffer.IsBlockedByTombstone(messageId, userId, timestampUtc);
+        }
     }
 
     public IReadOnlyList<ChatMessageData> GetHistory()

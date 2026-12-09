@@ -27,7 +27,12 @@ public sealed partial class EmbeddedPlatformChatLoginDialogViewModel(
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ConfirmCommand))]
+    [NotifyPropertyChangedFor(nameof(HasTopHint))]
     private bool _hasError;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTopHint))]
+    private string _topHint = "Войдите в существующий аккаунт (не создавайте новый)";
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ConfirmCommand))]
@@ -38,6 +43,7 @@ public sealed partial class EmbeddedPlatformChatLoginDialogViewModel(
     private bool _isSignedIn;
 
     private string _accountDisplayLabel = string.Empty;
+    private bool _reuseBrowserProfile;
 
     [ObservableProperty]
     private bool _canDownloadRuntime;
@@ -48,11 +54,18 @@ public sealed partial class EmbeddedPlatformChatLoginDialogViewModel(
     [ObservableProperty]
     private string _errorDescription = string.Empty;
 
+    public bool HasTopHint => !HasError && !string.IsNullOrEmpty(TopHint);
+
     public ILogger Logger { get; } = logger;
 
     public PlatformWebChatLoginDescriptor Descriptor { get; private set; } = PlatformWebChatDescriptors.YouTube;
 
     public string BrowserProfileName { get; private set; } = Guid.NewGuid().ToString("N");
+
+    public string StartUrl => _reuseBrowserProfile ? Descriptor.CookieTargetUrl : Descriptor.StartUrl;
+
+    public bool ShouldKeepBrowserProfile =>
+        _reuseBrowserProfile || Result.Outcome == PlatformWebChatLoginOutcome.Completed;
 
     public PlatformWebChatLoginResult Result { get; private set; } = PlatformWebChatLoginResult.Canceled();
 
@@ -64,7 +77,9 @@ public sealed partial class EmbeddedPlatformChatLoginDialogViewModel(
         ArgumentNullException.ThrowIfNull(request.Descriptor);
 
         Descriptor = request.Descriptor;
-        BrowserProfileName = Guid.NewGuid().ToString("N");
+        var savedProfile = request.BrowserProfileName;
+        _reuseBrowserProfile = savedProfile == "Default" || Guid.TryParseExact(savedProfile, "N", out _);
+        BrowserProfileName = _reuseBrowserProfile ? savedProfile! : Guid.NewGuid().ToString("N");
         Result = PlatformWebChatLoginResult.Canceled();
         HasError = false;
         IsBrowserReady = false;

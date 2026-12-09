@@ -499,7 +499,7 @@ public sealed class BotConnectionManager : IBotConnectionController, IAsyncDispo
                 transition = TransitionSlotLocked(slot, BotLifecyclePhase.Connected, null, null);
             }
 
-            ReportProgress("Подключение установлено успешно");
+            ReportProgress("Подключено");
             _logger.LogInformation("Подключение площадки {Platform} успешно завершено (канал {Channel})", platform, channel);
             PublishTransitionFireAndForget(transition);
         }

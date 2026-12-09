@@ -253,6 +253,190 @@ public sealed class TransferPointsDialogTests
         }
     }
 
+    [TestCase("source", 5UL)]
+    [TestCase("link", 4UL)]
+    [TestCase("capacity", 1UL)]
+    public async Task Dialog_requires_confirmation_again_when_transfer_plan_changes(string change, ulong refreshedMessages)
+    {
+        var repo = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var alice = new PlatformUserKey(StreamingPlatform.Twitch, "alice");
+        var aliceTarget = new PlatformUserKey(StreamingPlatform.YouTube, "alice-yt");
+        var otherTarget = new PlatformUserKey(StreamingPlatform.YouTube, "other-yt");
+        var author = new AccountLinkAuthor(AccountLinkAuthorKind.Streamer, ActorDisplayName: "host");
+        repo.SeedChannel(TwitchMain,
+        [
+            new() { UserId = alice.UserId, Name = "Alice", MessageCount = 3 },
+            new() { UserId = "bob", Name = "Bob", MessageCount = 1 },
+        ]);
+        repo.SeedChannel(YouTubeMain,
+        [
+            new() { UserId = aliceTarget.UserId, Name = "Alice YT", MessageCount = change == "capacity" ? ulong.MaxValue - 1 : 1 },
+            new() { UserId = "bob-yt", Name = "Bob YT", MessageCount = 1 },
+            new() { UserId = otherTarget.UserId, Name = "Other YT", MessageCount = 1 },
+        ]);
+        repo.LinkAccounts([alice, aliceTarget], AccountLinkOrigin.StreamerManual, author, true, out _);
+        repo.LinkAccounts([new(StreamingPlatform.Twitch, "bob"), new(StreamingPlatform.YouTube, "bob-yt")],
+            AccountLinkOrigin.StreamerManual, author, true, out _);
+
+        var previewShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var update = UpdateStatisticsAsync();
+        var confirmations = 0;
+        var dialogs = new StubDialogService
+        {
+            OnConfirmWarning = () =>
+            {
+                if (++confirmations == 1)
+                {
+                    previewShown.SetResult();
+                    update.GetAwaiter().GetResult();
+                }
+
+                return true;
+            },
+        };
+        var vm = new TransferPointsDialogViewModel(repo, new PointsTransferService(repo, bus), null,
+            new PointTerm(), dialogs, PointsTransferSource.ForChannel(TwitchMain));
+        vm.SelectedTarget = vm.TargetOptions.Single(t => t.Channel == YouTubeMain);
+        if (change == "link")
+        {
+            vm.IsScopeSelected = true;
+            vm.SelectAllUsersCommand.Execute(null);
+        }
+
+        await vm.ExecuteTransferCommand.ExecuteAsync(null);
+        Assert.That(confirmations, Is.EqualTo(1));
+        var (sourceBefore, targetBefore) = await update;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(vm.HasCompleted, Is.False);
+            Assert.That(vm.ExecutionResult, Is.Null);
+            Assert.That(CountersIn(TwitchMain), Is.EqualTo(sourceBefore));
+            Assert.That(CountersIn(YouTubeMain), Is.EqualTo(targetBefore));
+            Assert.That(vm.PreviewSummaryText, Does.StartWith("Данные изменились."));
+            Assert.That(vm.PreviewDetailsText, Does.StartWith($"Сообщений: {refreshedMessages} ·"));
+            if (change == "capacity")
+            {
+                Assert.That(vm.PreviewUsers.Single(row => row.SourceUserKey == alice).StatusText,
+                    Is.EqualTo("Пропущен: счётчики цели заполнены"));
+            }
+            else if (change == "link")
+            {
+                Assert.That(vm.PreviewUsers.Single(row => row.SourceUserKey == alice).DisplayName,
+                    Does.Contain("Other YT"));
+            }
+        }
+
+        await vm.ExecuteTransferCommand.ExecuteAsync(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(vm.ExecutionResult?.Result.TotalMessages, Is.EqualTo(refreshedMessages));
+            Assert.That(vm.ExecutionResult?.Result.SkippedCount, Is.EqualTo(change == "capacity" ? 1 : 0));
+            Assert.That(repo.QuerySlice(StatisticsSlice.ForChannel(TwitchMain)).Select(static user => user.MessageCount),
+                Is.EqualTo(change == "capacity" ? new[] { 3UL } : []));
+            Assert.That(repo.FindViewerById(StatisticsSlice.ForChannel(YouTubeMain), otherTarget)?.MessageCount,
+                Is.EqualTo(change == "link" ? 4UL : 1UL));
+            Assert.That(confirmations, Is.EqualTo(change == "capacity" ? 1 : 2));
+        }
+
+        (string UserId, ulong Messages, ulong Bonus, ulong Penalty)[] CountersIn(ChannelKey channel) =>
+            repo.QuerySlice(StatisticsSlice.ForChannel(channel))
+                .OrderBy(static user => user.PrimaryKey.UserId, StringComparer.Ordinal)
+                .Select(static user => (user.PrimaryKey.UserId, user.MessageCount, user.BonusPoints, user.PenaltyPoints))
+                .ToArray();
+
+        async Task<((string, ulong, ulong, ulong)[] Source, (string, ulong, ulong, ulong)[] Target)> UpdateStatisticsAsync()
+        {
+            await previewShown.Task.ConfigureAwait(false);
+            switch (change)
+            {
+                case "source":
+                    repo.TrackMessage(TwitchMain, alice, "Alice");
+                    break;
+                case "link":
+                    repo.UnlinkAccount(alice, author);
+                    repo.LinkAccounts([alice, otherTarget], AccountLinkOrigin.StreamerManual, author, true, out _);
+                    break;
+                case "capacity":
+                    repo.TrackMessage(YouTubeMain, aliceTarget, "Alice YT");
+                    break;
+            }
+
+            return (CountersIn(TwitchMain), CountersIn(YouTubeMain));
+        }
+    }
+
+    [Test]
+    public async Task Users_page_unattributed_banner_shows_only_when_needed_and_prefills_transfer_source()
+    {
+        var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "banner-settings.json"));
+        var catalog = new ChannelCatalogStore(null, Path.Combine(_root, "banner-channels.json"));
+        catalog.Save(new ChannelsSettings
+        {
+            Channels =
+            [
+                new() { Platform = TwitchMain.Platform, ChannelId = TwitchMain.ChannelId, DisplayName = "Основной Twitch" },
+            ],
+        });
+
+        var repo = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var transferService = new PointsTransferService(repo, bus);
+        var dialogs = new StubDialogService
+        {
+            ConfirmWarningResult = true,
+            OnShowAsync = async vm =>
+            {
+                if (vm is TransferPointsDialogViewModel transferVm)
+                {
+                    Assert.That(transferVm.SelectedSource?.Source, Is.EqualTo(PointsTransferSource.ForUnattributed(StreamingPlatform.Twitch)));
+                    transferVm.SelectedTarget = transferVm.TargetOptions.Single(t => t.Channel == TwitchMain);
+                    await transferVm.ExecuteTransferCommand.ExecuteAsync(null);
+                    transferVm.CloseCommand.Execute(null);
+                    return true;
+                }
+
+                return false;
+            },
+        };
+
+        using var page = new UserStatisticsPageViewModel(
+            repo,
+            null!,
+            new UserRankService(settingsManager),
+            new UserPointsManagementService(repo, settingsManager, bus, NullLogger<UserPointsManagementService>.Instance),
+            new FakeChannelProvider(),
+            settingsManager,
+            dialogs,
+            bus,
+            new MemorySettings(),
+            FakeAvatarCache.CreateProvider(),
+            channelCatalog: catalog,
+            accountLinking: new AccountLinkingService(repo, bus),
+            pointsTransfer: transferService);
+
+        Assert.That(page.HasUnattributedPlatforms, Is.False);
+        Assert.That(page.UnattributedBannerText, Is.Empty);
+
+        repo.SeedPlatform(StreamingPlatform.Twitch,
+        [
+            new() { UserId = "legacy_banner", Name = "LegacyViewer", MessageCount = 2, BonusPoints = 5 },
+        ]);
+        page.RefreshCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.HasUnattributedPlatforms, Is.True);
+            Assert.That(page.UnattributedBannerText, Does.Contain("Twitch"));
+            Assert.That(page.SelectedSliceOption.Slice.Kind, Is.EqualTo(StatisticsSliceKind.AllChannels));
+        }
+
+        await page.TransferUnattributedPointsCommand.ExecuteAsync(null);
+
+        Assert.That(page.HasUnattributedPlatforms, Is.False);
+    }
+
     private sealed class FakeChannelProvider : IChannelProvider
     {
         public string? Channel => "tw_main";

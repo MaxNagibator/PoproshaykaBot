@@ -82,6 +82,35 @@
             <wv2:WebView2 x:Name="WebView"
                           Visibility="{Binding HasError, Converter={StaticResource InverseBoolToVisibility}}" />
 
+            <ContentControl x:Name="YouTubeProfilePicker"
+                            Margin="24"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Visibility="Collapsed">
+                <ContentControl.ContentTemplate>
+                    <DataTemplate DataType="{x:Type vm:EmbeddedYouTubeAuthDialogViewModel}">
+                        <StackPanel Width="350">
+                            <TextBlock Text="Профиль браузера YouTube"
+                                       Style="{StaticResource Form.Label}"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Text="Выберите сохранённый профиль, чтобы открыть браузер с прежним сеансом."
+                                       Style="{StaticResource Form.Hint}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,6,0,12" />
+                            <ComboBox ItemsSource="{Binding BrowserProfiles}"
+                                      SelectedItem="{Binding SelectedBrowserProfile, Mode=TwoWay}"
+                                      DisplayMemberPath="Label"
+                                      AutomationProperties.Name="Профиль браузера YouTube" />
+                            <Button Content="Продолжить"
+                                    Command="{Binding ContinueWithBrowserProfileCommand}"
+                                    Style="{StaticResource Button.Primary}"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,16,0,0" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ContentControl.ContentTemplate>
+            </ContentControl>
+
             <controls:EmptyState Icon="{x:Static iconPacks:PackIconLucideKind.TriangleAlert}"
                                  Heading="{Binding ErrorHeading}"
                                  Description="{Binding ErrorDescription}"

@@ -103,7 +103,11 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
 
     public bool NeedsVerification => HasAssignedAccount && (_verifiedId != AccountId || !_hasRoleGrant);
 
-    internal bool IsEdited => _saved != (AccountId, ContextId, _verifiedId);
+    private bool HasAssignmentEdits => (_saved.Account, _saved.Context) != (AccountId, ContextId);
+
+    internal bool IsEdited => HasAssignmentEdits || (_verifiedId is not null && _saved.Verified != _verifiedId);
+
+    internal bool IsPendingVerification => HasAssignmentEdits && NeedsVerification;
 
     internal void AcceptEdits()
     {
@@ -308,7 +312,10 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
             OnPropertyChanged(nameof(NeedsVerification));
             OnPropertyChanged(nameof(AccountDisplayName));
             OnPropertyChanged(nameof(SelectedAccount));
-            _onEdited();
+            if (verified && IsEdited)
+            {
+                _onEdited();
+            }
         }
     }
 

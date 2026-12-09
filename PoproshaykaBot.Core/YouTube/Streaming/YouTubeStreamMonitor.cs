@@ -77,6 +77,7 @@ internal sealed class YouTubeStreamMonitor
     private PlatformAuthRole? _lastMonitoringRole;
     private PlatformAuthRole? _activeDiscoveryRole;
     private YouTubeMonitoringTransport _transport;
+    private TimeSpan? _pollingInterval;
     private StreamMonitoringStatus? _lastMonitoringStatus;
     private string? _lastMonitoringDetail;
 
@@ -320,6 +321,7 @@ internal sealed class YouTubeStreamMonitor
         {
             disconnectRole = _lastMonitoringRole ?? PlatformAuthRole.Broadcaster;
             _transport = YouTubeMonitoringTransport.None;
+            _pollingInterval = null;
         }
 
         await PublishMonitoringStatusIfChangedAsync(StreamMonitoringStatus.Disconnected, null, disconnectRole).ConfigureAwait(false);
@@ -371,7 +373,8 @@ internal sealed class YouTubeStreamMonitor
                 _activeCandidates.Count,
                 _lastPollAt,
                 _consecutiveFailures,
-                _transport);
+                _transport,
+                _transport == YouTubeMonitoringTransport.None ? null : _pollingInterval);
         }
     }
 
@@ -468,6 +471,24 @@ internal sealed class YouTubeStreamMonitor
     }
 
     private async Task<TimeSpan> PollOnceAsync(bool forceActiveSample, CancellationToken ct)
+    {
+        var delay = await PollOnceCoreAsync(forceActiveSample, ct).ConfigureAwait(false);
+        lock (_sync)
+        {
+            if (!_enabled || _transport == YouTubeMonitoringTransport.None)
+            {
+                _pollingInterval = null;
+            }
+            else if (delay > TimeSpan.Zero)
+            {
+                _pollingInterval = delay;
+            }
+        }
+
+        return delay;
+    }
+
+    private async Task<TimeSpan> PollOnceCoreAsync(bool forceActiveSample, CancellationToken ct)
     {
         var settingsRevision = Volatile.Read(ref _settingsRevision);
         var settings = settingsStore.Load();
@@ -1531,6 +1552,23 @@ internal sealed class YouTubeStreamMonitor
                     ? PlatformAuthRole.Broadcaster
                     : PlatformAuthRole.Bot));
 
+        if (quotaHit && quotaDelay < nextDelay)
+        {
+            nextDelay = quotaDelay;
+        }
+
+        lock (_sync)
+        {
+            if (!_enabled || _transport == YouTubeMonitoringTransport.None)
+            {
+                _pollingInterval = null;
+            }
+            else if (nextDelay > TimeSpan.Zero)
+            {
+                _pollingInterval = nextDelay;
+            }
+        }
+
         if (quotaHit)
         {
             if (activeQuotaRole is not null || !anyActiveHealthy)
@@ -1543,11 +1581,6 @@ internal sealed class YouTubeStreamMonitor
             else
             {
                 await PublishMonitoringStatusIfChangedAsync(StreamMonitoringStatus.Connected, null, statusRole).ConfigureAwait(false);
-            }
-
-            if (quotaDelay < nextDelay)
-            {
-                nextDelay = quotaDelay;
             }
         }
         else if ((lastTransientError is not null || activeInTransientBackoff) && !anyActiveHealthy)
@@ -2348,6 +2381,7 @@ internal sealed class YouTubeStreamMonitor
                 _activeCandidates = [];
                 _issue = YouTubeMonitorIssue.None;
                 _transport = ResolveMonitoringTransport(role, isActiveBroadcast: false);
+                _pollingInterval = OfflinePollInterval;
                 _lastLoggedMultiSetKey = null;
             }
 
@@ -2410,6 +2444,7 @@ internal sealed class YouTubeStreamMonitor
 
             _issue = YouTubeMonitorIssue.None;
             _transport = ResolveMonitoringTransport(role, isActiveBroadcast: true);
+            _pollingInterval = OnlinePollInterval;
             onlineTransition = sample.ConcurrentViewers.HasValue
                 ? _stateMachine.ApplyOnlineSnapshot(streamInfo)
                 : _stateMachine.ApplyOnlineWithoutViewerSample(streamInfo);
@@ -2514,6 +2549,10 @@ internal sealed class YouTubeStreamMonitor
                 _activeCandidates = matches;
                 _issue = YouTubeMonitorIssue.None;
                 _transport = ResolveMonitoringTransport(statusRole, isActiveBroadcast: true);
+                if (publishStatus)
+                {
+                    _pollingInterval = OnlinePollInterval;
+                }
                 _lastLoggedMultiSetKey = null;
             }
 
@@ -2644,6 +2683,8 @@ internal sealed class YouTubeStreamMonitor
                 {
                     return;
                 }
+
+                _pollingInterval = OnlinePollInterval;
             }
 
             await PublishMonitoringStatusIfChangedAsync(StreamMonitoringStatus.Connected, null, statusRole).ConfigureAwait(false);
@@ -2671,6 +2712,7 @@ internal sealed class YouTubeStreamMonitor
             _activeCandidates = [];
             _issue = YouTubeMonitorIssue.None;
             _transport = ResolveMonitoringTransport(statusRole, isActiveBroadcast: false);
+            _pollingInterval = OfflinePollInterval;
             _lastLoggedMultiSetKey = null;
         }
 

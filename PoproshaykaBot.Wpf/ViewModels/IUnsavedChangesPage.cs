@@ -10,3 +10,8 @@ public interface IUnsavedChangesPage
 
     void DiscardUnsavedChanges();
 }
+
+public interface IPageLeaveAware
+{
+    Task TryFlushBeforeLeaveAsync();
+}

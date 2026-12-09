@@ -57,6 +57,71 @@ public sealed class MultiplatformChatTileImagesTests
     }
 
     [Test]
+    public async Task RestoredYouTubeHistory_ResolvesUnicodeEmojiWithoutReplacingTextOrNativeArtwork()
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_directory.FullName, "settings.json"));
+        var historySettings = new StaticChatHistorySettingsProvider(new ChatSettings { ShowHistoryInApp = true });
+        var cachePath = Path.Combine(_directory.FullName, "chat-history");
+        const string text = "🤣 👩‍💻 1️⃣ ♥︎ :канал:";
+        const string suppliedImage = "https://yt3.ggpht.com/channel-emoji";
+        const string youtubeSvg = "https://fonts.gstatic.com/s/e/notoemoji/latest/1f923/emoji.svg";
+        const string imageBase = "https://fonts.gstatic.com/s/e/notoemoji/latest/";
+        var shortcutIndex = text.IndexOf(":канал:", StringComparison.Ordinal);
+        using (var originalStore = new ChatHistoryCacheStore(cacheDirectory: cachePath))
+        using (var originalHistory = new ChatHistoryManager(settings, bus, historySettings, originalStore))
+        {
+            originalHistory.AddMessage(new()
+            {
+                Platform = StreamingPlatform.YouTube,
+                Channel = "Канал", ChannelId = "UCchannel", ChatSessionId = "live",
+                MessageId = "saved", UserId = "author", DisplayName = "Зритель",
+                Message = text, Timestamp = DateTime.UtcNow,
+                Emotes =
+                [
+                    new() { Id = "🤣", Name = "🤣", ImageUrl = youtubeSvg, StartIndex = 0, EndIndex = 1 },
+                    new() { Id = "custom", Name = ":канал:", ImageUrl = suppliedImage, StartIndex = shortcutIndex, EndIndex = text.Length - 1 },
+                ],
+            });
+            await originalStore.FlushDirtyAsync(originalHistory, CancellationToken.None);
+        }
+
+        using var store = new ChatHistoryCacheStore(cacheDirectory: cachePath);
+        using var history = new ChatHistoryManager(settings, bus, historySettings, store);
+        await store.LoadAndRestoreAsync(history, CancellationToken.None);
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var pngBytes = CreatePngBytes();
+        var provider = new ChatMessageImageProvider(
+            (_, _, _) => Task.FromResult<MessageImageContent?>(null),
+            NullLogger<ChatMessageImageProvider>.Instance,
+            fetchPlatformAssetAsync: (uri, _) =>
+            {
+                requests.Enqueue(uri.AbsoluteUri);
+                return Task.FromResult<MessageImageContent?>(new(pngBytes, "image/png"));
+            });
+        using var tile = new MultiplatformChatTileViewModel(history, bus, historySettings, imageProvider: provider);
+        var item = tile.Items.OfType<ChatFeedMessageItemViewModel>().Single();
+        var view = new MultiplatformChatTileView { DataContext = tile };
+        view.Measure(new(380, 420));
+        view.Arrange(new(0, 0, 380, 420));
+        view.UpdateLayout();
+        await provider.WaitForPendingAsync();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(item.IsHistorical, Is.True);
+            Assert.That(item.MessageText, Is.EqualTo(text));
+            Assert.That(requests, Is.EquivalentTo(new[]
+            {
+                imageBase + "1f923/128.png",
+                imageBase + "1f469_200d_1f4bb/128.png",
+                imageBase + "0031_20e3/128.png",
+                suppliedImage,
+            }));
+        }
+    }
+
+    [Test]
     public async Task Messages_RespectObsChatSettings_LoadImagesAndReactToStoreChangesUntilDisposed()
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);

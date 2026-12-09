@@ -98,7 +98,7 @@
             </Style>
 
             <Style x:Key="PlatformCardItemStyle" TargetType="ListBoxItem">
-                <Setter Property="Padding" Value="14,11" />
+                <Setter Property="Padding" Value="11,8" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
                 <Setter Property="Cursor" Value="Hand" />
@@ -128,11 +128,6 @@
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
-                <Style.Triggers>
-                    <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                        <Setter Property="Padding" Value="11,8" />
-                    </DataTrigger>
-                </Style.Triggers>
             </Style>
 
             <Style x:Key="PlatformBadgeStyle" TargetType="Border" BasedOn="{StaticResource Badge.Info}">
@@ -143,522 +138,309 @@
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <DockPanel>
-        <Border DockPanel.Dock="Bottom"
-                Background="{DynamicResource Bg.Surface}"
-                BorderBrush="{DynamicResource Border.Subtle}"
-                BorderThickness="0,1,0,0"
-                Padding="20,6"
-                Margin="-20,12,-20,-20"
-                Visibility="{Binding Settings.HasChanges, Converter={StaticResource BoolToVisibility}}">
-            <DockPanel LastChildFill="False">
-                <StackPanel DockPanel.Dock="Left"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center">
-                    <Ellipse Width="8"
-                             Height="8"
-                             VerticalAlignment="Center"
-                             Fill="{DynamicResource State.Warning}" />
-                    <TextBlock Text="Есть несохранённые изменения"
-                               Margin="8,0,0,0"
-                               VerticalAlignment="Center"
-                               Foreground="{DynamicResource State.WarningText}" />
-                </StackPanel>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-                <Button DockPanel.Dock="Right"
-                        Content="Сохранить"
-                        Style="{StaticResource Button.Primary}"
-                        Command="{Binding Settings.SaveCommand}"
-                        MinWidth="104" />
-                <Button DockPanel.Dock="Right"
-                        Content="Отменить изменения"
-                        Command="{Binding DiscardUnsavedChangesCommand}"
-                        MinWidth="104"
-                        Margin="0,0,8,0">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource Button.Secondary}">
-                            <Setter Property="IsEnabled" Value="True" />
+        <ScrollViewer x:Name="MasterPane"
+                      Grid.Row="0"
+                      Style="{StaticResource OverlayScrollViewerStyle}"
+                      AutomationProperties.Name="Список площадок"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Disabled"
+                      Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <ListBox x:Name="PlatformCards"
+                         Grid.Row="0"
+                         Grid.Column="0"
+                         ItemsSource="{Binding Cards}"
+                         SelectedItem="{Binding SelectedPlatformCard, Mode=TwoWay}"
+                         ItemContainerStyle="{StaticResource PlatformCardItemStyle}"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Padding="0"
+                         HorizontalContentAlignment="Stretch"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                         AutomationProperties.Name="Площадки">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <keepshell:CardColumnsPanel MinColumnWidth="{Binding TopStripCardMinWidth, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        Spacing="8" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.Style>
+                        <Style TargetType="ListBox">
+                            <Setter Property="Grid.ColumnSpan" Value="1" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBox">
+                                        <ItemsPresenter />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding Settings.IsSaving}" Value="True">
-                                    <Setter Property="IsEnabled" Value="False" />
+                                <DataTrigger Binding="{Binding IsAutomationButtonWrapped, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                    <Setter Property="Grid.ColumnSpan" Value="2" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ListBox.Style>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate DataType="{x:Type localVm:MultistreamPlatformCard}">
+                            <StackPanel>
+                                <Grid MinHeight="28">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <controls:PlatformIconView Grid.Column="0"
+                                                               Platform="{Binding Status.Platform}"
+                                                               ToolTip="{Binding Status.DisplayName}"
+                                                               Width="18"
+                                                               Height="18"
+                                                               Margin="0,0,8,0"
+                                                               VerticalAlignment="Center" />
+                                    <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Status.DisplayName}"
+                                                   ToolTip="{Binding Status.DisplayName}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   TextWrapping="NoWrap"
+                                                   Foreground="{DynamicResource Fg.Primary}"
+                                                   FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                                   VerticalAlignment="Center" />
+                                        <Border Grid.Column="1"
+                                                Style="{StaticResource Badge.Count}"
+                                                Margin="6,0,0,0"
+                                                Padding="5,0"
+                                                VerticalAlignment="Center"
+                                                Visibility="{Binding Status.HasMultipleChannels, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="{Binding Status.ChannelCount}"
+                                                       FontSize="{DynamicResource Font.Size.Caption}" />
+                                        </Border>
+                                    </Grid>
+                                    <Border Grid.Column="2"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center">
+                                        <Border.Style>
+                                            <Style TargetType="Border" BasedOn="{StaticResource PlatformBadgeStyle}">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Status.StatusBadgeText}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding Status.StatusBadgeText}"
+                                                   FontSize="{DynamicResource Font.Size.Caption}" />
+                                    </Border>
+                                </Grid>
+
+                                <Grid Margin="0,6,0,0" HorizontalAlignment="Stretch">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <StackPanel Orientation="Horizontal"
+                                                    VerticalAlignment="Center"
+                                                    Margin="0,0,8,0"
+                                                    ToolTip="{Binding Status.BroadcastText}">
+                                            <Ellipse Width="6"
+                                                     Height="6"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,4,0"
+                                                     keepshell:SeverityBrushBehavior.Fill="{Binding Status.BroadcastSeverity}" />
+                                            <TextBlock Text="Эфир"
+                                                       FontSize="{DynamicResource Font.Size.Caption}"
+                                                       Foreground="{DynamicResource Fg.Muted}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal"
+                                                    VerticalAlignment="Center"
+                                                    ToolTip="{Binding Status.ChatText}">
+                                            <Ellipse Width="6"
+                                                     Height="6"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,4,0"
+                                                     keepshell:SeverityBrushBehavior.Fill="{Binding Status.ChatSeverity}" />
+                                            <TextBlock Text="Чат"
+                                                       FontSize="{DynamicResource Font.Size.Caption}"
+                                                       Foreground="{DynamicResource Fg.Muted}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding Status.ChannelName}"
+                                               ToolTip="{Binding Status.ChannelName}"
+                                               TextTrimming="CharacterEllipsis"
+                                               TextWrapping="NoWrap"
+                                               Foreground="{DynamicResource Fg.Secondary}"
+                                               FontSize="{DynamicResource Font.Size.S}"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <Button x:Name="AutomationNavigationButton"
+                        Command="{Binding OpenAutomationCommand}"
+                        AutomationProperties.AutomationId="MultistreamOpenAutomation"
+                        AutomationProperties.Name="Профили и автоматика"
+                        Cursor="Hand"
+                        HorizontalContentAlignment="Stretch">
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="Grid.Row" Value="0" />
+                            <Setter Property="Grid.Column" Value="1" />
+                            <Setter Property="Grid.ColumnSpan" Value="1" />
+                            <Setter Property="Padding" Value="12,10" />
+                            <Setter Property="Margin" Value="8,0,0,0" />
+                            <Setter Property="VerticalAlignment" Value="Stretch" />
+                            <Setter Property="HorizontalAlignment" Value="Right" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsAutomationButtonWrapped, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                    <Setter Property="Grid.Row" Value="1" />
+                                    <Setter Property="Grid.Column" Value="0" />
+                                    <Setter Property="Grid.ColumnSpan" Value="2" />
+                                    <Setter Property="Margin" Value="0,8,0,0" />
+                                    <Setter Property="VerticalAlignment" Value="Top" />
+                                    <Setter Property="HorizontalAlignment" Value="Left" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="CardBorder"
+                                    Background="{DynamicResource Bg.Surface}"
+                                    BorderBrush="{DynamicResource Border.Subtle}"
+                                    BorderThickness="1"
+                                    CornerRadius="{DynamicResource Radius.L}"
+                                    Padding="{TemplateBinding Padding}">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.Layers}"
+                                                              Width="16"
+                                                              Height="16"
+                                                              Foreground="{DynamicResource Fg.Secondary}"
+                                                              VerticalAlignment="Center"
+                                                              Margin="0,0,8,0" />
+                                    <TextBlock Text="Профили и автоматика"
+                                               Foreground="{DynamicResource Fg.Primary}"
+                                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                               TextWrapping="NoWrap"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource Bg.SurfaceAlt}" />
+                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+                                </Trigger>
+                                <DataTrigger Binding="{Binding IsAutomationSelected}" Value="True">
+                                    <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource Accent.Soft}" />
+                                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource Accent.Primary}" />
+                                </DataTrigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
                 </Button>
-            </DockPanel>
-        </Border>
+            </Grid>
+        </ScrollViewer>
 
-        <Grid>
-            <Grid.Style>
-                <Style TargetType="Grid">
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding Settings.IsSaving}" Value="True">
-                            <Setter Property="IsEnabled" Value="False" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Grid.Style>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="MasterColumn" Width="312" />
-                <ColumnDefinition x:Name="MasterGapColumn" Width="12" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
+        <ScrollViewer x:Name="DetailScroll"
+                      Grid.Row="1"
+                      Style="{StaticResource OverlayScrollViewerStyle}"
+                      AutomationProperties.Name="Параметры площадки"
+                      RequestBringIntoView="SuppressNavigationAutoScroll"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto"
+                      Padding="0,0,12,0"
+                      MaxHeight="{x:Static sys:Double.PositiveInfinity}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MaxWidth="1480" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-            <ScrollViewer x:Name="MasterPane"
-                          AutomationProperties.Name="Список площадок"
-                          HorizontalScrollBarVisibility="Disabled">
-                <ScrollViewer.Style>
-                    <Style TargetType="ScrollViewer" BasedOn="{StaticResource OverlayScrollViewerStyle}">
-                        <Setter Property="Grid.Column" Value="0" />
-                        <Setter Property="Grid.Row" Value="0" />
-                        <Setter Property="Grid.ColumnSpan" Value="1" />
-                        <Setter Property="Grid.RowSpan" Value="2" />
-                        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
-                        <Setter Property="Padding" Value="0,0,8,0" />
-                        <Setter Property="Margin" Value="0" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                <Setter Property="Grid.Column" Value="0" />
-                                <Setter Property="Grid.Row" Value="0" />
-                                <Setter Property="Grid.ColumnSpan" Value="3" />
-                                <Setter Property="Grid.RowSpan" Value="1" />
-                                <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
-                                <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0,0,0,6" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </ScrollViewer.Style>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Площадки не зарегистрированы."
+                               Style="{StaticResource Form.Hint}"
+                               Margin="0,0,0,10"
+                               Visibility="{Binding HasSelectedPlatform, Converter={StaticResource InverseBoolToVisibility}}" />
 
-                    <TextBlock Grid.Row="0"
-                               Grid.Column="0"
-                               Grid.ColumnSpan="2"
-                               Text="ПЛОЩАДКИ"
-                               FontSize="{DynamicResource Font.Size.Caption}"
-                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                               Foreground="{DynamicResource Fg.Muted}"
-                               Margin="4,0,0,6">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-
-                    <ListBox x:Name="PlatformCards"
-                             ItemsSource="{Binding Cards}"
-                             SelectedItem="{Binding SelectedPlatformCard, Mode=TwoWay}"
-                             ItemContainerStyle="{StaticResource PlatformCardItemStyle}"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Padding="0"
-                             HorizontalContentAlignment="Stretch"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                             AutomationProperties.Name="Площадки">
-                        <ListBox.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <keepshell:CardColumnsPanel MinColumnWidth="204" Spacing="8" />
-                            </ItemsPanelTemplate>
-                        </ListBox.ItemsPanel>
-                        <ListBox.Style>
-                            <Style TargetType="ListBox">
-                                <Setter Property="Grid.Row" Value="1" />
-                                <Setter Property="Grid.Column" Value="0" />
-                                <Setter Property="Grid.ColumnSpan" Value="2" />
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="ListBox">
-                                            <ItemsPresenter />
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                        <Setter Property="Grid.ColumnSpan" Value="1" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </ListBox.Style>
-                        <ListBox.ItemTemplate>
-                            <DataTemplate DataType="{x:Type localVm:MultistreamPlatformCard}">
-                                <StackPanel>
-                                    <Grid MinHeight="28">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <controls:PlatformIconView Grid.Column="0"
-                                                                   Platform="{Binding Status.Platform}"
-                                                                   ToolTip="{Binding Status.DisplayName}"
-                                                                   Width="18"
-                                                                   Height="18"
-                                                                   Margin="0,0,8,0"
-                                                                   VerticalAlignment="Center" />
-                                        <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0"
-                                                       Text="{Binding Status.DisplayName}"
-                                                       ToolTip="{Binding Status.DisplayName}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       TextWrapping="NoWrap"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                       VerticalAlignment="Center" />
-                                            <Border Grid.Column="1"
-                                                    Margin="6,0,0,0"
-                                                    Padding="5,0"
-                                                    VerticalAlignment="Center">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource Badge.Count}">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <MultiDataTrigger>
-                                                                <MultiDataTrigger.Conditions>
-                                                                    <Condition Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True" />
-                                                                    <Condition Binding="{Binding Status.HasMultipleChannels}" Value="True" />
-                                                                </MultiDataTrigger.Conditions>
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </MultiDataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="{Binding Status.ChannelCount}"
-                                                           FontSize="{DynamicResource Font.Size.Caption}" />
+                    <StackPanel Visibility="{Binding IsPlatformSelected, Converter={StaticResource BoolToVisibility}}">
+                        <ContentControl Content="{Binding SelectedCard}" Focusable="False" Margin="0,0,0,10">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate DataType="{x:Type localVm:MultistreamPlatformCard}">
+                                    <DockPanel>
+                                        <WrapPanel DockPanel.Dock="Right"
+                                                   Orientation="Horizontal"
+                                                   VerticalAlignment="Center"
+                                                   Margin="12,0,0,0">
+                                            <Border CornerRadius="{DynamicResource Radius.S}"
+                                                    BorderThickness="1"
+                                                    Padding="8,4"
+                                                    VerticalAlignment="Center"
+                                                    Margin="0,0,8,0"
+                                                    AutomationProperties.AutomationId="MultistreamAutosaveStatus"
+                                                    Visibility="{Binding DataContext.HasAutosaveStatus, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}"
+                                                    keepshell:SeverityBrushBehavior.SoftBackground="{Binding DataContext.AutosaveSeverity, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    keepshell:SeverityBrushBehavior.BorderBrush="{Binding DataContext.AutosaveSeverity, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="6"
+                                                             Height="6"
+                                                             VerticalAlignment="Center"
+                                                             Margin="0,0,6,0"
+                                                             keepshell:SeverityBrushBehavior.Fill="{Binding DataContext.AutosaveSeverity, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                                    <TextBlock Text="{Binding DataContext.AutosaveStatusText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                               FontSize="{DynamicResource Font.Size.S}"
+                                                               TextWrapping="NoWrap"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               MaxWidth="320"
+                                                               VerticalAlignment="Center"
+                                                               keepshell:SeverityBrushBehavior.Foreground="{Binding DataContext.AutosaveSeverity, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                                </StackPanel>
                                             </Border>
-                                        </Grid>
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+
                                             <Button Content="{Binding Status.ConnectionActionLabel}"
                                                     Style="{StaticResource Button.Secondary}"
                                                     Visibility="{Binding Status.ShowConnectionAction, Converter={StaticResource BoolToVisibility}}"
                                                     Command="{Binding Status.ToggleConnectionCommand}"
                                                     AutomationProperties.AutomationId="{Binding Status.Platform, StringFormat='MultistreamConnect{0}'}"
                                                     AutomationProperties.Name="{Binding Status.ConnectionActionName}"
-                                                    MinHeight="26"
-                                                    Padding="10,2"
-                                                    FontSize="{DynamicResource Font.Size.S}"
-                                                    Margin="8,0,0,0"
                                                     VerticalAlignment="Center" />
-                                            <Border Margin="8,0,0,0"
-                                                    VerticalAlignment="Center">
-                                                <Border.Style>
-                                                    <Style TargetType="Border" BasedOn="{StaticResource PlatformBadgeStyle}">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding Status.ShowConnectionAction}" Value="True">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding Status.StatusBadgeText}" Value="{x:Null}">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="{Binding Status.StatusBadgeText}"
-                                                           FontSize="{DynamicResource Font.Size.Caption}" />
-                                            </Border>
-                                        </StackPanel>
-                                    </Grid>
+                                            <Button Content="{Binding DataContext.HeaderSetupActionLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Style="{StaticResource Button.Primary}"
+                                                    Command="{Binding DataContext.OpenSelectedPlatformParametersCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Visibility="{Binding DataContext.ShowParametersButtonInHeader, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}" />
+                                            <Button Content="Войти как бот"
+                                                    Style="{StaticResource Button.Primary}"
+                                                    Command="{Binding DataContext.OpenSelectedPlatformBotAuthCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Visibility="{Binding DataContext.ShowBotAuthButtonInHeader, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}" />
+                                        </WrapPanel>
 
-                                    <Grid Margin="0,6,0,0" HorizontalAlignment="Left">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
-                                            <StackPanel.Style>
-                                                <Style TargetType="StackPanel">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </StackPanel.Style>
-                                            <Ellipse Width="6"
-                                                     Height="6"
-                                                     VerticalAlignment="Center"
-                                                     Margin="0,0,4,0"
-                                                     ToolTip="{Binding Status.BroadcastText}"
-                                                     keepshell:SeverityBrushBehavior.Fill="{Binding Status.BroadcastSeverity}" />
-                                            <Ellipse Width="6"
-                                                     Height="6"
-                                                     VerticalAlignment="Center"
-                                                     ToolTip="{Binding Status.ChatText}"
-                                                     keepshell:SeverityBrushBehavior.Fill="{Binding Status.ChatSeverity}" />
-                                        </StackPanel>
-                                        <TextBlock Grid.Column="1"
-                                                   Text="{Binding Status.ChannelName}"
-                                                   ToolTip="{Binding Status.ChannelName}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   TextWrapping="NoWrap"
-                                                   Foreground="{DynamicResource Fg.Secondary}"
-                                                   FontSize="{DynamicResource Font.Size.S}"
-                                                   VerticalAlignment="Center">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                            <Setter Property="MaxWidth" Value="220" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                        <Border Grid.Column="2"
-                                                Padding="7,1"
-                                                Margin="6,0,0,0"
-                                                VerticalAlignment="Center">
-                                            <Border.Style>
-                                                <Style TargetType="Border" BasedOn="{StaticResource Badge}">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <MultiDataTrigger>
-                                                            <MultiDataTrigger.Conditions>
-                                                                <Condition Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
-                                                                <Condition Binding="{Binding Status.HasMultipleChannels}" Value="True" />
-                                                            </MultiDataTrigger.Conditions>
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </MultiDataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <TextBlock Text="{Binding Status.ChannelCountText}"
-                                                       Foreground="{DynamicResource Fg.Secondary}"
-                                                       FontSize="{DynamicResource Font.Size.Caption}" />
-                                        </Border>
-                                    </Grid>
-
-                                    <StackPanel Margin="0,6,0,0">
-                                        <StackPanel.Style>
-                                            <Style TargetType="StackPanel">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </StackPanel.Style>
-                                        <DockPanel Margin="0,0,0,2">
-                                            <Ellipse DockPanel.Dock="Left"
-                                                     Width="6"
-                                                     Height="6"
-                                                     VerticalAlignment="Center"
-                                                     Margin="0,0,5,0"
-                                                     keepshell:SeverityBrushBehavior.Fill="{Binding Status.BroadcastSeverity}" />
-                                            <TextBlock Text="{Binding Status.BroadcastText}"
-                                                       ToolTip="{Binding Status.BroadcastText}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       TextWrapping="NoWrap"
-                                                       FontSize="{DynamicResource Font.Size.S}"
-                                                       keepshell:SeverityBrushBehavior.Foreground="{Binding Status.BroadcastSeverity}" />
-                                        </DockPanel>
-                                        <DockPanel>
-                                            <Ellipse DockPanel.Dock="Left"
-                                                     Width="6"
-                                                     Height="6"
-                                                     VerticalAlignment="Center"
-                                                     Margin="0,0,5,0"
-                                                     keepshell:SeverityBrushBehavior.Fill="{Binding Status.ChatSeverity}" />
-                                            <TextBlock Text="{Binding Status.ChatText}"
-                                                       ToolTip="{Binding Status.ChatText}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       TextWrapping="NoWrap"
-                                                       FontSize="{DynamicResource Font.Size.S}"
-                                                       keepshell:SeverityBrushBehavior.Foreground="{Binding Status.ChatSeverity}" />
-                                        </DockPanel>
-                                    </StackPanel>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-
-                    <TextBlock Grid.Row="2"
-                               Grid.Column="0"
-                               Grid.ColumnSpan="2"
-                               Text="ОБЩЕЕ"
-                               FontSize="{DynamicResource Font.Size.Caption}"
-                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                               Foreground="{DynamicResource Fg.Muted}"
-                               Margin="4,18,0,6">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-
-                    <Button Command="{Binding OpenAutomationCommand}"
-                            AutomationProperties.AutomationId="MultistreamOpenAutomation"
-                            AutomationProperties.Name="Профили и автоматика"
-                            Cursor="Hand"
-                            HorizontalContentAlignment="Stretch">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Grid.Row" Value="3" />
-                                <Setter Property="Grid.Column" Value="0" />
-                                <Setter Property="Grid.ColumnSpan" Value="2" />
-                                <Setter Property="Padding" Value="14,11" />
-                                <Setter Property="Margin" Value="0" />
-                                <Setter Property="VerticalAlignment" Value="Top" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                        <Setter Property="Grid.Row" Value="1" />
-                                        <Setter Property="Grid.Column" Value="1" />
-                                        <Setter Property="Grid.ColumnSpan" Value="1" />
-                                        <Setter Property="Padding" Value="12,10" />
-                                        <Setter Property="Margin" Value="8,0,0,0" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border x:Name="CardBorder"
-                                        Background="{DynamicResource Bg.Surface}"
-                                        BorderBrush="{DynamicResource Border.Subtle}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource Radius.L}"
-                                        Padding="{TemplateBinding Padding}">
-                                    <StackPanel VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal">
-                                            <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.Layers}"
-                                                                      Width="16"
-                                                                      Height="16"
-                                                                      Foreground="{DynamicResource Fg.Secondary}"
-                                                                      VerticalAlignment="Center"
-                                                                      Margin="0,0,8,0" />
-                                            <TextBlock Text="Профили и автоматика"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                       VerticalAlignment="Center" />
-                                        </StackPanel>
-                                        <TextBlock Text="Профили трансляции, рассылка, автоподключение и группы каналов"
-                                                   Margin="0,4,0,0">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Form.Hint}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource Bg.SurfaceAlt}" />
-                                        <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource Border.Default}" />
-                                    </Trigger>
-                                    <DataTrigger Binding="{Binding IsAutomationSelected}" Value="True">
-                                        <Setter TargetName="CardBorder" Property="Background" Value="{DynamicResource Accent.Soft}" />
-                                        <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource Accent.Primary}" />
-                                    </DataTrigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
-                </Grid>
-            </ScrollViewer>
-
-            <ScrollViewer x:Name="DetailScroll"
-                          AutomationProperties.Name="Параметры площадки"
-                          RequestBringIntoView="SuppressNavigationAutoScroll"
-                          HorizontalScrollBarVisibility="Disabled">
-                <ScrollViewer.Style>
-                    <Style TargetType="ScrollViewer" BasedOn="{StaticResource OverlayScrollViewerStyle}">
-                        <Setter Property="Grid.Column" Value="2" />
-                        <Setter Property="Grid.Row" Value="0" />
-                        <Setter Property="Grid.ColumnSpan" Value="1" />
-                        <Setter Property="Grid.RowSpan" Value="2" />
-                        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
-                        <Setter Property="Padding" Value="0,0,12,0" />
-                        <Setter Property="MaxHeight" Value="{x:Static sys:Double.PositiveInfinity}" />
-                        <Setter Property="Margin" Value="0" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                <Setter Property="Grid.Column" Value="0" />
-                                <Setter Property="Grid.Row" Value="1" />
-                                <Setter Property="Grid.ColumnSpan" Value="3" />
-                                <Setter Property="Grid.RowSpan" Value="1" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </ScrollViewer.Style>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" MaxWidth="1480" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="0">
-                        <TextBlock Text="Площадки не зарегистрированы."
-                                   Style="{StaticResource Form.Hint}"
-                                   Margin="0,0,0,10"
-                                   Visibility="{Binding HasSelectedPlatform, Converter={StaticResource InverseBoolToVisibility}}" />
-
-                        <StackPanel Visibility="{Binding IsPlatformSelected, Converter={StaticResource BoolToVisibility}}">
-                            <ContentControl Content="{Binding SelectedCard}" Focusable="False">
-                                <ContentControl.Style>
-                                    <Style TargetType="ContentControl">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </ContentControl.Style>
-                                <ContentControl.ContentTemplate>
-                                    <DataTemplate DataType="{x:Type localVm:MultistreamPlatformCard}">
-                                        <DockPanel MinHeight="36" Margin="0,0,0,12">
-                                            <StackPanel DockPanel.Dock="Right"
-                                                        Orientation="Horizontal"
-                                                        VerticalAlignment="Center"
-                                                        Margin="12,0,0,0">
-                                                <Button Content="{Binding DataContext.HeaderSetupActionLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        Style="{StaticResource Button.Primary}"
-                                                        Command="{Binding DataContext.OpenSelectedPlatformParametersCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        Visibility="{Binding DataContext.ShowParametersButtonInHeader, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}" />
-                                                <Button Content="Войти как бот"
-                                                        Style="{StaticResource Button.Primary}"
-                                                        Command="{Binding DataContext.OpenSelectedPlatformBotAuthCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        Visibility="{Binding DataContext.ShowBotAuthButtonInHeader, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}" />
-                                            </StackPanel>
-
-                                            <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <StackPanel VerticalAlignment="Center">
+                                            <Grid HorizontalAlignment="Left">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
@@ -702,295 +484,339 @@
                                                                FontSize="{DynamicResource Font.Size.Caption}" />
                                                 </Border>
                                             </Grid>
-                                        </DockPanel>
-                                    </DataTemplate>
-                                </ContentControl.ContentTemplate>
-                            </ContentControl>
 
-                            <ContentControl Content="{Binding SelectedCard}" Focusable="False" Margin="0,0,0,10">
-                                <ContentControl.Style>
-                                    <Style TargetType="ContentControl">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </ContentControl.Style>
-                                <ContentControl.ContentTemplate>
-                                    <DataTemplate DataType="{x:Type localVm:MultistreamPlatformCard}">
-                                        <WrapPanel VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,12,4">
-                                                <Ellipse Width="6"
-                                                         Height="6"
-                                                         VerticalAlignment="Center"
-                                                         Margin="0,0,5,0"
-                                                         keepshell:SeverityBrushBehavior.Fill="{Binding Status.BroadcastSeverity}" />
-                                                <TextBlock Text="{Binding Status.BroadcastText}"
-                                                           FontSize="{DynamicResource Font.Size.S}"
-                                                           keepshell:SeverityBrushBehavior.Foreground="{Binding Status.BroadcastSeverity}"
-                                                           VerticalAlignment="Center" />
-                                            </StackPanel>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4,12,4">
-                                                <Ellipse Width="6"
-                                                         Height="6"
-                                                         VerticalAlignment="Center"
-                                                         Margin="0,0,5,0"
-                                                         keepshell:SeverityBrushBehavior.Fill="{Binding Status.ChatSeverity}" />
-                                                <TextBlock Text="{Binding Status.ChatText}"
-                                                           FontSize="{DynamicResource Font.Size.S}"
-                                                           keepshell:SeverityBrushBehavior.Foreground="{Binding Status.ChatSeverity}"
-                                                           VerticalAlignment="Center" />
-                                            </StackPanel>
-                                            <Button Content="{Binding DataContext.HeaderSetupActionLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    Style="{StaticResource Button.Primary}"
-                                                    MinHeight="30"
-                                                    Padding="10,4"
-                                                    Command="{Binding DataContext.OpenSelectedPlatformParametersCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    Visibility="{Binding DataContext.ShowParametersButtonInHeader, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}" />
-                                            <Button Content="Войти как бот"
-                                                    Style="{StaticResource Button.Primary}"
-                                                    MinHeight="30"
-                                                    Padding="10,4"
-                                                    Command="{Binding DataContext.OpenSelectedPlatformBotAuthCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    Visibility="{Binding DataContext.ShowBotAuthButtonInHeader, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}" />
-                                        </WrapPanel>
-                                    </DataTemplate>
-                                </ContentControl.ContentTemplate>
-                            </ContentControl>
-
-                            <!-- Шаг 1. Доступ площадки -->
-                            <StackPanel Visibility="{Binding HasStep1, Converter={StaticResource BoolToVisibility}}">
-                                <Border Background="{DynamicResource State.SuccessSoft}"
-                                        BorderBrush="{DynamicResource State.Success}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource Radius.L}"
-                                        Padding="14,10"
-                                        Margin="0,0,0,12"
-                                        AutomationProperties.AutomationId="MultistreamStep1Summary"
-                                        Visibility="{Binding IsStep1CollapsedSummaryVisible, Converter={StaticResource BoolToVisibility}}">
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right"
-                                                Content="Изменить"
-                                                Style="{StaticResource Button.Secondary}"
-                                                Command="{Binding ToggleStep1Command}"
-                                                AutomationProperties.AutomationId="MultistreamStep1Edit"
-                                                MinHeight="28"
-                                                Padding="10,3"
-                                                FontSize="{DynamicResource Font.Size.S}"
-                                                Margin="12,0,0,0"
-                                                VerticalAlignment="Center" />
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.CircleCheck}"
-                                                                      Width="16"
-                                                                      Height="16"
-                                                                      Foreground="{DynamicResource State.SuccessText}"
-                                                                      VerticalAlignment="Center"
-                                                                      Margin="0,0,8,0" />
-                                            <TextBlock Text="Шаг 1. Доступ площадки"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,6,0" />
-                                            <TextBlock Text="·"
-                                                       Foreground="{DynamicResource Fg.Muted}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding Step1SummaryText}"
-                                                       Foreground="{DynamicResource State.SuccessText}"
-                                                       FontSize="{DynamicResource Font.Size.S}"
-                                                       TextWrapping="Wrap"
-                                                       VerticalAlignment="Center" />
+                                            <WrapPanel Margin="0,4,0,0" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                    <Ellipse Width="6"
+                                                             Height="6"
+                                                             VerticalAlignment="Center"
+                                                             Margin="0,0,5,0"
+                                                             keepshell:SeverityBrushBehavior.Fill="{Binding Status.BroadcastSeverity}" />
+                                                    <TextBlock Text="{Binding Status.BroadcastText}"
+                                                               FontSize="{DynamicResource Font.Size.S}"
+                                                               keepshell:SeverityBrushBehavior.Foreground="{Binding Status.BroadcastSeverity}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="6"
+                                                             Height="6"
+                                                             VerticalAlignment="Center"
+                                                             Margin="0,0,5,0"
+                                                             keepshell:SeverityBrushBehavior.Fill="{Binding Status.ChatSeverity}" />
+                                                    <TextBlock Text="{Binding Status.ChatText}"
+                                                               FontSize="{DynamicResource Font.Size.S}"
+                                                               keepshell:SeverityBrushBehavior.Foreground="{Binding Status.ChatSeverity}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </WrapPanel>
                                         </StackPanel>
                                     </DockPanel>
-                                </Border>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
 
-                                <StackPanel Visibility="{Binding IsStep1BodyVisible, Converter={StaticResource BoolToVisibility}}"
-                                            AutomationProperties.AutomationId="MultistreamStep1Expanded">
-                                    <DockPanel Margin="0,2,0,8">
-                                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0">
-                                            <Button Content="Сохранить"
-                                                    Style="{StaticResource Button.Primary}"
-                                                    Command="{Binding Settings.SaveCommand}"
-                                                    Visibility="{Binding Settings.HasChanges, Converter={StaticResource BoolToVisibility}}"
-                                                    AutomationProperties.AutomationId="MultistreamStep1Save"
-                                                    MinHeight="28"
-                                                    Padding="10,3"
-                                                    FontSize="{DynamicResource Font.Size.S}"
-                                                    Margin="0,0,8,0" />
-                                            <Button Content="Свернуть"
-                                                    Style="{StaticResource Button.Secondary}"
-                                                    Command="{Binding ToggleStep1Command}"
-                                                    Visibility="{Binding IsStep1Complete, Converter={StaticResource BoolToVisibility}}"
-                                                    AutomationProperties.AutomationId="MultistreamStep1Collapse"
-                                                    MinHeight="28"
-                                                    Padding="10,3"
-                                                    FontSize="{DynamicResource Font.Size.S}" />
-                                        </WrapPanel>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Border Style="{StaticResource Badge.Info}"
-                                                    Padding="7,1"
-                                                    Margin="0,0,8,0"
-                                                    VerticalAlignment="Center">
-                                                <TextBlock Text="1"
-                                                           FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                           FontSize="{DynamicResource Font.Size.Caption}" />
-                                            </Border>
-                                            <TextBlock Text="Шаг 1. Доступ площадки"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontSize="{DynamicResource Font.Size.M}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                       VerticalAlignment="Center"
-                                                       AutomationProperties.HeadingLevel="Level3" />
-                                        </StackPanel>
-                                    </DockPanel>
+                        <ListBox x:Name="PlatformStepTabsList"
+                                 Style="{StaticResource ListBox.Segmented}"
+                                 HorizontalAlignment="Left"
+                                 Margin="0,0,0,12"
+                                 IsEnabled="{Binding CanSwitchPlatformStep}"
+                                 ItemsSource="{Binding PlatformStepTabs}"
+                                 SelectedValuePath="Step"
+                                 SelectedValue="{Binding SelectedPlatformStep, Mode=TwoWay}"
+                                 AutomationProperties.AutomationId="MultistreamPlatformStepTabs"
+                                 AutomationProperties.Name="Шаги настройки площадки">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem.Base}">
+                                    <Setter Property="AutomationProperties.AutomationId" Value="{Binding AutomationId}" />
+                                    <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                                    <Setter Property="ToolTip" Value="{Binding Tooltip}" />
+                                    <Setter Property="Padding" Value="{DynamicResource Padding.Control.Compact}" />
+                                    <Setter Property="MinHeight" Value="{DynamicResource Control.Height.Compact}" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="Bd"
+                                                        Background="Transparent"
+                                                        BorderBrush="Transparent"
+                                                        BorderThickness="1"
+                                                        CornerRadius="{DynamicResource Radius.S}"
+                                                        SnapsToDevicePixels="True">
+                                                    <Grid>
+                                                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                                          HorizontalAlignment="Center"
+                                                                          VerticalAlignment="Center" />
+                                                        <Border x:Name="ActiveUnderline"
+                                                                Height="2"
+                                                                Margin="8,0,8,0"
+                                                                VerticalAlignment="Bottom"
+                                                                CornerRadius="1"
+                                                                Background="{DynamicResource Accent.Primary}"
+                                                                Visibility="Collapsed"
+                                                                IsHitTestVisible="False" />
+                                                    </Grid>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg.SurfaceMute}" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Bg.SurfaceMute}" />
+                                                        <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Border.Strong}" />
+                                                        <Setter TargetName="ActiveUnderline" Property="Visibility" Value="Visible" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+                                                        <Setter Property="FontWeight" Value="{DynamicResource Font.Weight.SemiBold}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45" />
+                                                        <Setter Property="Cursor" Value="Arrow" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Tooltip}" Value="">
+                                            <Setter Property="ToolTip" Value="{x:Null}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tooltip}" Value="{x:Null}">
+                                            <Setter Property="ToolTip" Value="{x:Null}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate DataType="{x:Type localVm:MultistreamPlatformStepOption}">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.CircleCheck}"
+                                                                  Width="14"
+                                                                  Height="14"
+                                                                  Foreground="{DynamicResource State.SuccessText}"
+                                                                  VerticalAlignment="Center"
+                                                                  Margin="0,0,6,0"
+                                                                  Visibility="{Binding IsComplete, Converter={StaticResource BoolToVisibility}}" />
+                                        <TextBlock Text="{Binding Title}"
+                                                   VerticalAlignment="Center"
+                                                   TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <Ellipse Width="7"
+                                                 Height="7"
+                                                 Fill="{DynamicResource State.Warning}"
+                                                 VerticalAlignment="Center"
+                                                 Margin="6,0,0,0"
+                                                 ToolTip="Есть ошибки ввода – изменения не сохранены"
+                                                 Visibility="{Binding HasValidationError, Converter={StaticResource BoolToVisibility}}" />
+                                        <Border Style="{StaticResource Badge.Count}"
+                                                Padding="5,0"
+                                                Margin="6,0,0,0"
+                                                VerticalAlignment="Center"
+                                                Visibility="{Binding HasBadgeCount, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="{Binding BadgeCount}"
+                                                       FontSize="{DynamicResource Font.Size.Caption}" />
+                                        </Border>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
 
-                                    <ItemsControl x:Name="PlatformSettingsHost"
-                                                  ItemsSource="{Binding PlatformSettings}"
-                                                  ItemTemplate="{StaticResource SettingsBlockTemplate}"
-                                                  Focusable="False" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <!-- Шаг 2. Аккаунты и проверка прав -->
-                            <StackPanel Visibility="{Binding HasStep2, Converter={StaticResource BoolToVisibility}}">
-                                <Border Background="{DynamicResource State.SuccessSoft}"
-                                        BorderBrush="{DynamicResource State.Success}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource Radius.L}"
-                                        Padding="14,10"
-                                        Margin="0,0,0,12"
-                                        AutomationProperties.AutomationId="MultistreamStep2Summary"
-                                        Visibility="{Binding IsStep2CollapsedSummaryVisible, Converter={StaticResource BoolToVisibility}}">
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right"
-                                                Content="Изменить"
-                                                Style="{StaticResource Button.Secondary}"
-                                                Command="{Binding ToggleStep2Command}"
-                                                AutomationProperties.AutomationId="MultistreamStep2Edit"
-                                                MinHeight="28"
-                                                Padding="10,3"
-                                                FontSize="{DynamicResource Font.Size.S}"
-                                                Margin="12,0,0,0"
-                                                VerticalAlignment="Center" />
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.CircleCheck}"
-                                                                      Width="16"
-                                                                      Height="16"
-                                                                      Foreground="{DynamicResource State.SuccessText}"
-                                                                      VerticalAlignment="Center"
-                                                                      Margin="0,0,8,0" />
-                                            <TextBlock Text="Шаг 2. Аккаунты и проверка прав"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,6,0" />
-                                            <TextBlock Text="·"
-                                                       Foreground="{DynamicResource Fg.Muted}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,6,0" />
-                                            <TextBlock Text="{Binding Step2SummaryText}"
-                                                       Foreground="{DynamicResource State.SuccessText}"
-                                                       FontSize="{DynamicResource Font.Size.S}"
-                                                       TextWrapping="Wrap"
-                                                       VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </DockPanel>
-                                </Border>
-
-                                <StackPanel Visibility="{Binding IsStep2BodyVisible, Converter={StaticResource BoolToVisibility}}"
-                                            AutomationProperties.AutomationId="MultistreamStep2Expanded">
-                                    <DockPanel Margin="0,2,0,8">
-                                        <Button DockPanel.Dock="Right"
-                                                Content="Свернуть"
-                                                Style="{StaticResource Button.Secondary}"
-                                                Command="{Binding ToggleStep2Command}"
-                                                Visibility="{Binding IsStep2Complete, Converter={StaticResource BoolToVisibility}}"
-                                                AutomationProperties.AutomationId="MultistreamStep2Collapse"
-                                                MinHeight="28"
-                                                Padding="10,3"
-                                                FontSize="{DynamicResource Font.Size.S}"
-                                                Margin="12,0,0,0"
-                                                VerticalAlignment="Center" />
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Border Style="{StaticResource Badge.Info}"
-                                                    Padding="7,1"
-                                                    Margin="0,0,8,0"
-                                                    VerticalAlignment="Center">
-                                                <TextBlock Text="2"
-                                                           FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                           FontSize="{DynamicResource Font.Size.Caption}" />
-                                            </Border>
-                                            <TextBlock Text="Шаг 2. Аккаунты и проверка прав"
-                                                       Foreground="{DynamicResource Fg.Primary}"
-                                                       FontSize="{DynamicResource Font.Size.M}"
-                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                       VerticalAlignment="Center"
-                                                       AutomationProperties.HeadingLevel="Level3" />
-                                        </StackPanel>
-                                    </DockPanel>
-
-                                    <ContentControl x:Name="PlatformAccountsHost"
-                                                    Content="{Binding Accounts}"
-                                                    Focusable="False" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <!-- Шаг 3. Каналы -->
-                            <StackPanel AutomationProperties.AutomationId="MultistreamStep3Section">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,8">
-                                    <Border Style="{StaticResource Badge.Info}"
-                                            Padding="7,1"
-                                            Margin="0,0,8,0"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="3"
-                                                   FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                                   FontSize="{DynamicResource Font.Size.Caption}" />
-                                    </Border>
-                                    <TextBlock Text="Шаг 3. Каналы"
-                                               Foreground="{DynamicResource Fg.Primary}"
-                                               FontSize="{DynamicResource Font.Size.M}"
-                                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                               VerticalAlignment="Center"
-                                               AutomationProperties.HeadingLevel="Level3" />
-                                    <Border Style="{StaticResource Badge.Count}"
-                                            Padding="6,0"
-                                            Margin="8,0,0,0"
-                                            VerticalAlignment="Center"
-                                            Visibility="{Binding HasSelectedPlatformChannels, Converter={StaticResource BoolToVisibility}}">
-                                        <TextBlock Text="{Binding SelectedPlatformChannelCount}"
-                                                   FontSize="{DynamicResource Font.Size.Caption}" />
-                                    </Border>
-                                </StackPanel>
-
-                                <ContentControl x:Name="ChannelEditor"
-                                                Content="{Binding Catalog}"
-                                                Focusable="False" />
-                            </StackPanel>
-                        </StackPanel>
-
-                        <GroupBox x:Name="AutomationSection"
-                                  AutomationProperties.AutomationId="MultistreamAutomationSection"
-                                  AutomationProperties.Name="Профили и автоматика"
-                                  Focusable="False"
-                                  Visibility="{Binding IsAutomationSelected, Converter={StaticResource BoolToVisibility}}">
-                            <GroupBox.Template>
-                                <ControlTemplate TargetType="GroupBox">
-                                    <ContentPresenter />
-                                </ControlTemplate>
-                            </GroupBox.Template>
-                            <StackPanel>
-                                <DockPanel MinHeight="36" Margin="0,0,0,12">
-                                    <DockPanel.Style>
-                                        <Style TargetType="DockPanel">
+                        <Border CornerRadius="{DynamicResource Radius.M}"
+                                BorderThickness="1"
+                                Padding="12,8"
+                                Margin="0,0,0,12"
+                                AutomationProperties.AutomationId="MultistreamStepCheckBanner"
+                                Visibility="{Binding HasCurrentStepCheck, Converter={StaticResource BoolToVisibility}}"
+                                keepshell:SeverityBrushBehavior.SoftBackground="{Binding CurrentStepCheck.Severity}"
+                                keepshell:SeverityBrushBehavior.BorderBrush="{Binding CurrentStepCheck.Severity}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <iconPacks:PackIconLucide Grid.Column="0"
+                                                          Width="15"
+                                                          Height="15"
+                                                          VerticalAlignment="Top"
+                                                          Margin="0,2,10,0"
+                                                          keepshell:SeverityBrushBehavior.Foreground="{Binding CurrentStepCheck.Severity}">
+                                    <iconPacks:PackIconLucide.Style>
+                                        <Style TargetType="iconPacks:PackIconLucide">
+                                            <Setter Property="Kind" Value="{x:Static iconPacks:PackIconLucideKind.Info}" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsCompactLayout, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                <DataTrigger Binding="{Binding CurrentStepCheck.Kind}" Value="{x:Static settingsVm:MultistreamStepCheckKind.Checking}">
+                                                    <Setter Property="Kind" Value="{x:Static iconPacks:PackIconLucideKind.RefreshCw}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding CurrentStepCheck.Kind}" Value="{x:Static settingsVm:MultistreamStepCheckKind.Ready}">
+                                                    <Setter Property="Kind" Value="{x:Static iconPacks:PackIconLucideKind.CircleCheck}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding CurrentStepCheck.Kind}" Value="{x:Static settingsVm:MultistreamStepCheckKind.Warning}">
+                                                    <Setter Property="Kind" Value="{x:Static iconPacks:PackIconLucideKind.TriangleAlert}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding CurrentStepCheck.Kind}" Value="{x:Static settingsVm:MultistreamStepCheckKind.Error}">
+                                                    <Setter Property="Kind" Value="{x:Static iconPacks:PackIconLucideKind.TriangleAlert}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
-                                    </DockPanel.Style>
+                                    </iconPacks:PackIconLucide.Style>
+                                </iconPacks:PackIconLucide>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding CurrentStepCheck.Title}"
+                                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                               FontSize="{DynamicResource Font.Size.S}"
+                                               TextWrapping="Wrap"
+                                               keepshell:SeverityBrushBehavior.Foreground="{Binding CurrentStepCheck.Severity}" />
+                                    <TextBlock Text="{Binding CurrentStepCheck.Details}"
+                                               Foreground="{DynamicResource Fg.Secondary}"
+                                               FontSize="{DynamicResource Font.Size.S}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0"
+                                               Visibility="{Binding CurrentStepCheck.Details, Converter={StaticResource NullToVisibility}}" />
+                                    <ProgressBar Height="6"
+                                                 Margin="0,6,0,0"
+                                                 Maximum="{Binding CurrentStepCheck.Total, Mode=OneWay}"
+                                                 Value="{Binding CurrentStepCheck.Completed, Mode=OneWay}"
+                                                 IsIndeterminate="{Binding CurrentStepCheck.IsProgressIndeterminate}"
+                                                 Visibility="{Binding IsCurrentStepChecking, Converter={StaticResource BoolToVisibility}}"
+                                                 AutomationProperties.Name="{Binding CurrentStepCheck.Title}"
+                                                 AutomationProperties.AutomationId="MultistreamStepProgress" />
+                                </StackPanel>
+                                <WrapPanel Grid.Column="2"
+                                           Orientation="Horizontal"
+                                           VerticalAlignment="Center"
+                                           Margin="12,0,0,0">
+                                    <Button Content="{Binding RecheckCurrentStepLabel}"
+                                            Style="{StaticResource Button.Secondary}"
+                                            Command="{Binding RecheckCurrentStepCommand}"
+                                            AutomationProperties.AutomationId="MultistreamRecheckStep"
+                                            MinHeight="28"
+                                            Padding="10,3"
+                                            FontSize="{DynamicResource Font.Size.S}"
+                                            VerticalAlignment="Center" />
+                                    <Button Content="Перейти на «Обзор»"
+                                            Style="{StaticResource Button.Primary}"
+                                            Command="{Binding OpenOverviewCommand}"
+                                            AutomationProperties.AutomationId="MultistreamGoToOverview"
+                                            Visibility="{Binding IsIntegratedReadyActionVisible, Converter={StaticResource BoolToVisibility}}"
+                                            MinHeight="28"
+                                            Padding="12,4"
+                                            FontSize="{DynamicResource Font.Size.S}"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center" />
+                                </WrapPanel>
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Visibility="{Binding IsAccessTabSelected, Converter={StaticResource BoolToVisibility}}"
+                                    IsEnabled="{Binding CanEditCurrentStep}"
+                                    AutomationProperties.AutomationId="MultistreamStep1Expanded">
+                            <ItemsControl x:Name="PlatformSettingsHost"
+                                          ItemsSource="{Binding PlatformSettings}"
+                                          ItemTemplate="{StaticResource SettingsBlockTemplate}"
+                                          Focusable="False" />
+                        </StackPanel>
+
+                        <StackPanel Visibility="{Binding IsAccountsTabSelected, Converter={StaticResource BoolToVisibility}}"
+                                    IsEnabled="{Binding CanEditCurrentStep}"
+                                    AutomationProperties.AutomationId="MultistreamStep2Expanded">
+                            <ContentControl x:Name="PlatformAccountsHost"
+                                            Content="{Binding Accounts}"
+                                            Focusable="False" />
+                        </StackPanel>
+
+                        <ItemsControl ItemsSource="{Binding PlatformLifecycleSettings}"
+                                      ItemTemplate="{StaticResource SettingsBlockTemplate}"
+                                      Visibility="{Binding IsPlatformSettingsTabSelected, Converter={StaticResource BoolToVisibility}}"
+                                      AutomationProperties.AutomationId="MultistreamPlatformSettings"
+                                      Focusable="False" />
+
+                        <StackPanel AutomationProperties.AutomationId="MultistreamStep3Section"
+                                    IsEnabled="{Binding CanEditCurrentStep}"
+                                    Visibility="{Binding IsChannelsTabSelected, Converter={StaticResource BoolToVisibility}}">
+                            <ContentControl x:Name="ChannelEditor"
+                                            Content="{Binding Catalog}"
+                                            Focusable="False" />
+
+                            <Border Background="{DynamicResource State.SuccessSoft}"
+                                    BorderBrush="{DynamicResource State.Success}"
+                                    BorderThickness="1"
+                                    CornerRadius="{DynamicResource Radius.L}"
+                                    Padding="14,10"
+                                    Margin="0,0,0,0"
+                                    AutomationProperties.AutomationId="MultistreamReadyBanner"
+                                    Visibility="{Binding IsStandaloneReadyBannerVisible, Converter={StaticResource BoolToVisibility}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <iconPacks:PackIconLucide Grid.Column="0"
+                                                              Kind="{x:Static iconPacks:PackIconLucideKind.CircleCheck}"
+                                                              Width="16"
+                                                              Height="16"
+                                                              Foreground="{DynamicResource State.SuccessText}"
+                                                              VerticalAlignment="Center"
+                                                              Margin="0,0,8,0" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding PlatformReadyBannerText}"
+                                               Foreground="{DynamicResource State.SuccessText}"
+                                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                               FontSize="{DynamicResource Font.Size.S}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                    <Button Grid.Column="2"
+                                            Content="Перейти на «Обзор»"
+                                            Style="{StaticResource Button.Primary}"
+                                            Command="{Binding OpenOverviewCommand}"
+                                            AutomationProperties.AutomationId="MultistreamGoToOverview"
+                                            MinHeight="28"
+                                            Padding="12,4"
+                                            FontSize="{DynamicResource Font.Size.S}"
+                                            Margin="12,0,0,0"
+                                            VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <GroupBox x:Name="AutomationSection"
+                              AutomationProperties.AutomationId="MultistreamAutomationSection"
+                              AutomationProperties.Name="Профили и автоматика"
+                              Focusable="False"
+                              Visibility="{Binding IsAutomationSelected, Converter={StaticResource BoolToVisibility}}">
+                        <GroupBox.Template>
+                            <ControlTemplate TargetType="GroupBox">
+                                <ContentPresenter />
+                            </ControlTemplate>
+                        </GroupBox.Template>
+                        <StackPanel>
+                            <DockPanel MinHeight="36" Margin="0,0,0,12">
+                                <Border DockPanel.Dock="Right"
+                                        CornerRadius="{DynamicResource Radius.S}"
+                                        BorderThickness="1"
+                                        Padding="8,4"
+                                        VerticalAlignment="Center"
+                                        Margin="12,0,0,0"
+                                        Visibility="{Binding HasAutosaveStatus, Converter={StaticResource BoolToVisibility}}"
+                                        keepshell:SeverityBrushBehavior.SoftBackground="{Binding AutosaveSeverity}"
+                                        keepshell:SeverityBrushBehavior.BorderBrush="{Binding AutosaveSeverity}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse Width="6"
+                                                 Height="6"
+                                                 VerticalAlignment="Center"
+                                                 Margin="0,0,6,0"
+                                                 keepshell:SeverityBrushBehavior.Fill="{Binding AutosaveSeverity}" />
+                                        <TextBlock Text="{Binding AutosaveStatusText}"
+                                                   FontSize="{DynamicResource Font.Size.S}"
+                                                   TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   MaxWidth="320"
+                                                   VerticalAlignment="Center"
+                                                   keepshell:SeverityBrushBehavior.Foreground="{Binding AutosaveSeverity}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="Профили и автоматика"
                                                AutomationProperties.HeadingLevel="Level2"
                                                Foreground="{DynamicResource Fg.Primary}"
@@ -1005,7 +831,8 @@
                                                TextWrapping="NoWrap"
                                                Margin="10,0,0,0"
                                                VerticalAlignment="Center" />
-                                </DockPanel>
+                                </StackPanel>
+                            </DockPanel>
 
                             <ListBox x:Name="AutomationTabsList"
                                      Style="{StaticResource ListBox.Segmented}"
@@ -1024,31 +851,24 @@
                                 </ListBox.ItemContainerStyle>
                             </ListBox>
 
-                            <StackPanel Visibility="{Binding IsProfilesTabSelected, Converter={StaticResource BoolToVisibility}}">
-                                <Border Style="{StaticResource Card.Inset}" Margin="0,0,0,12" Padding="12,9">
-                                    <TextBlock Text="Профили трансляции сохраняются сразу при подтверждении диалога и не требуют нажатия нижней кнопки «Сохранить»."
-                                               Style="{StaticResource Form.Hint}"
-                                               Margin="0" />
-                                </Border>
-                                <ItemsControl ItemsSource="{Binding ProfilesBlocks}"
-                                              ItemTemplate="{StaticResource SettingsBlockTemplate}"
-                                              Focusable="False" />
-                            </StackPanel>
+                            <ItemsControl ItemsSource="{Binding ProfilesBlocks}"
+                                          ItemTemplate="{StaticResource SettingsBlockTemplate}"
+                                          Focusable="False"
+                                          Visibility="{Binding IsProfilesTabSelected, Converter={StaticResource BoolToVisibility}}" />
 
                             <ItemsControl ItemsSource="{Binding LifecycleAndBroadcastBlocks}"
                                           ItemTemplate="{StaticResource SettingsBlockTemplate}"
                                           Focusable="False"
                                           Visibility="{Binding IsAutomationTabSelected, Converter={StaticResource BoolToVisibility}}" />
 
-                                <ItemsControl ItemsSource="{Binding ChannelGroupsBlocks}"
-                                              ItemTemplate="{StaticResource SettingsBlockTemplate}"
-                                              Focusable="False"
-                                              Visibility="{Binding IsGroupsTabSelected, Converter={StaticResource BoolToVisibility}}" />
-                            </StackPanel>
-                        </GroupBox>
-                    </StackPanel>
-                </Grid>
-            </ScrollViewer>
-        </Grid>
-    </DockPanel>
+                            <ItemsControl ItemsSource="{Binding ChannelGroupsBlocks}"
+                                          ItemTemplate="{StaticResource SettingsBlockTemplate}"
+                                          Focusable="False"
+                                          Visibility="{Binding IsGroupsTabSelected, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                    </GroupBox>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

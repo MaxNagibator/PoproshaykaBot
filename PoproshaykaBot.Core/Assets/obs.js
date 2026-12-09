@@ -1352,7 +1352,9 @@
 
             const matchesById = Boolean(msgId && messageIds.has(msgId));
             const matchesByUser = Boolean(targetUserId && msgUserId === targetUserId && (!hasCutoff || msgTimestampMs <= cutoffMs));
-            if (matchesById || matchesByUser) {
+            const clearedByTime = payload.clearScope === true && targetPlatform === msgPlatform
+                && targetChannelId === msgChannelId && hasCutoff && msgTimestampMs <= cutoffMs;
+            if (matchesById || matchesByUser || clearedByTime) {
                 removeMessageNode(messageDiv);
             }
         });

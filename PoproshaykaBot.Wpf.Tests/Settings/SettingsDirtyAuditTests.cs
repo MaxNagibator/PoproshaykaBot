@@ -213,11 +213,6 @@ public sealed class SettingsDirtyAuditTests
             h => Assert.That(h.SettingsManager.Current.Ranks.Ranks.Any(r => r.Name == "ЛЕГЕНДА"), Is.True));
 
         yield return new(
-            "Channels Catalog: SwitchMode",
-            h => h.ChannelCatalog.SelectedSwitchModeOption = h.ChannelCatalog.SwitchModeOptions.First(o => o.Mode == ChannelSwitchMode.AutoDiscover),
-            h => Assert.That(h.CatalogStore.Load().Platforms.Single(p => p.Platform == StreamingPlatform.Twitch).SwitchMode, Is.EqualTo(ChannelSwitchMode.AutoDiscover)));
-
-        yield return new(
             "Channels Groups: AddGroup and Rename",
             h =>
             {
@@ -313,6 +308,14 @@ public sealed class SettingsDirtyAuditTests
         {
             h.Mcp.Preferences.Enabled = !h.Mcp.Preferences.Enabled;
             h.Appearance.Shell.ShowPageHeader = !h.Appearance.Shell.ShowPageHeader;
+            return Task.CompletedTask;
+        });
+
+        yield return new("Draftless: ChannelCatalog SwitchMode saves immediately without dirtying SettingsPage", h =>
+        {
+            h.ChannelCatalog.SelectedSwitchModeOption = h.ChannelCatalog.SwitchModeOptions.First(o => o.Mode == ChannelSwitchMode.AutoDiscover);
+            Assert.That(h.CatalogStore.Load().Platforms.Single(p => p.Platform == StreamingPlatform.Twitch).SwitchMode,
+                Is.EqualTo(ChannelSwitchMode.AutoDiscover));
             return Task.CompletedTask;
         });
     }

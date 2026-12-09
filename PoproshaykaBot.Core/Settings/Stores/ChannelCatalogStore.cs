@@ -52,6 +52,27 @@ public sealed class ChannelCatalogStore
         return written;
     }
 
+    internal bool MutateIf(Func<ChannelsSettings, bool> mutator)
+    {
+        var (_, written) = _store.MutateIfWithResult(settings =>
+        {
+            if (!mutator(settings))
+            {
+                return false;
+            }
+
+            NormalizeInPlace(settings);
+            return true;
+        });
+
+        if (written)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        return written;
+    }
+
     public IReadOnlyList<ChannelGroupDefinition> GetGroups()
     {
         return Normalize(_store.Load()).Groups;
@@ -323,6 +344,11 @@ public sealed class ChannelCatalogStore
                     existing.BotVerifiedSubjectId = entry.BotVerifiedSubjectId.Trim();
                 }
 
+                if (!string.IsNullOrWhiteSpace(entry.ObsOutputName))
+                {
+                    existing.ObsOutputName = entry.ObsOutputName.Trim();
+                }
+
                 foreach (var param in entry.Parameters)
                 {
                     if (!string.IsNullOrWhiteSpace(param.Key))
@@ -366,6 +392,7 @@ public sealed class ChannelCatalogStore
                     BotContextId = NormalizeOptional(entry.BotContextId),
                     BotAccountId = NormalizeOptional(entry.BotAccountId),
                     BotVerifiedSubjectId = NormalizeOptional(entry.BotVerifiedSubjectId),
+                    ObsOutputName = NormalizeOptional(entry.ObsOutputName),
                     Parameters = parameters,
                 };
             }

@@ -22,6 +22,115 @@ public sealed class TwitchHelixClientTests
     }
 
     [Test]
+    public async Task GetArchiveVideoIdAsync_PaginatesAndMatchesTheBroadcastId()
+    {
+        using var handler = new StubHttpMessageHandler();
+        handler.Responder = request => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                request.RequestUri!.Query.Contains("after=next%2Fpage", StringComparison.Ordinal)
+                    ? """{"data":[{"id":"402","stream_id":"stream-id"}]}"""
+                    : """{"data":[{"id":"401","stream_id":"another"}],"pagination":{"cursor":"next/page"}}""",
+                System.Text.Encoding.UTF8, "application/json"),
+        };
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(handler, disposeHandler: false)
+        {
+            BaseAddress = new(HelixBaseUrl),
+        });
+        var client = new BotHelixClient(factory, NullLogger<BotHelixClient>.Instance);
+
+        var id = await client.GetArchiveVideoIdAsync("101", "stream-id");
+
+        Assert.That(id, Is.EqualTo("402"));
+        Assert.That(handler.Requests.Select(request => request.RequestUri!.AbsoluteUri), Is.EqualTo(new[]
+        {
+            HelixBaseUrl + "helix/videos?user_id=101&type=archive&first=100",
+            HelixBaseUrl + "helix/videos?user_id=101&type=archive&first=100&after=next%2Fpage",
+        }));
+    }
+
+    [TestCase(null)]
+    [TestCase(600)]
+    public async Task BanChatUserAsync_UsesConfirmedChannelAndActorAndSendsDurationOnlyForTimeout(int? seconds)
+    {
+        var (client, handler) = Build(StubHttpMessageHandler.ReturnsStatus(HttpStatusCode.OK));
+        await client.BanChatUserAsync("42", "42", "viewer", seconds, CancellationToken.None);
+        Assert.That(handler.Requests.Single().RequestUri!.Query, Is.EqualTo("?broadcaster_id=42&moderator_id=42"));
+        using var payload = JsonDocument.Parse(handler.RequestBodies.Single()!);
+        var data = payload.RootElement.GetProperty("data");
+        Assert.That(data.GetProperty("user_id").GetString(), Is.EqualTo("viewer"));
+        Assert.That(data.TryGetProperty("duration", out var duration), Is.EqualTo(seconds.HasValue));
+        if (seconds.HasValue)
+        {
+            Assert.That(duration.GetInt32(), Is.EqualTo(seconds.Value));
+        }
+    }
+
+    [Test]
+    public async Task DeleteChatMessageAsync_SendsExactChannelActorAndMessageInDeleteRequest()
+    {
+        var (client, handler) = Build(StubHttpMessageHandler.ReturnsStatus(HttpStatusCode.NoContent));
+        await client.DeleteChatMessageAsync("42", "42", "old/message", CancellationToken.None);
+        var request = handler.Requests.Single();
+        Assert.That(request.Method, Is.EqualTo(HttpMethod.Delete));
+        Assert.That(request.RequestUri!.AbsoluteUri,
+            Is.EqualTo(HelixBaseUrl + "helix/moderation/chat?broadcaster_id=42&moderator_id=42&message_id=old%2Fmessage"));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task SetChatPinAsync_UsesExistingMessageAndExactModerator(bool pin)
+    {
+        var (client, handler) = Build(StubHttpMessageHandler.ReturnsStatus(HttpStatusCode.NoContent));
+        await client.SetChatPinAsync("42", "42", "message/id", pin, CancellationToken.None);
+        Assert.That(handler.Requests.Single().Method, Is.EqualTo(pin ? HttpMethod.Put : HttpMethod.Delete));
+        Assert.That(handler.Requests.Single().RequestUri!.AbsoluteUri,
+            Is.EqualTo(HelixBaseUrl + "helix/chat/pins?broadcaster_id=42&moderator_id=42&message_id=message%2Fid"));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task UpdateChatModeAsync_OnlySendsChangedModeAndReadsPlatformConfirmation(bool enabled)
+    {
+        var (client, handler) = Build(StubHttpMessageHandler.ReturnsJson(HttpStatusCode.OK, enabled
+            ? """{"data":[{"slow_mode":true,"slow_mode_wait_time":30,"subscriber_mode":true}]}"""
+            : """{"data":[{"slow_mode":false,"subscriber_mode":true}]}"""));
+        var settings = await client.UpdateChatModeAsync("42", "42", HelixChatMode.Slow, enabled, CancellationToken.None);
+        Assert.That(settings?.Slow, Is.EqualTo(enabled));
+        Assert.That(settings?.SubscribersOnly, Is.True);
+        Assert.That(handler.Requests.Single().Method, Is.EqualTo(HttpMethod.Patch));
+        using var request = JsonDocument.Parse(handler.RequestBodies.Single()!);
+        Assert.That(request.RootElement.EnumerateObject().Select(property => property.Name), Is.EqualTo(new[] { "slow_mode" }));
+        Assert.That(request.RootElement.GetProperty("slow_mode").GetBoolean(), Is.EqualTo(enabled));
+    }
+
+    [Test]
+    public async Task GetAutoModSettingsAsync_UsesCurrentModeratorAndReadsCustomSettings()
+    {
+        var (client, handler) = Build(StubHttpMessageHandler.ReturnsJson(HttpStatusCode.OK,
+            """{"data":[{"overall_level":null,"aggression":2,"swearing":3,"sex_based_terms":4}]}"""));
+        var settings = await client.GetAutoModSettingsAsync("42", "42", CancellationToken.None);
+        Assert.That(settings?.OverallLevel, Is.Null);
+        Assert.That(settings?.Aggression, Is.EqualTo(2));
+        Assert.That(settings?.SexBasedTerms, Is.EqualTo(4));
+        Assert.That(handler.Requests.Single().RequestUri!.AbsoluteUri,
+            Is.EqualTo(HelixBaseUrl + "helix/moderation/automod/settings?broadcaster_id=42&moderator_id=42"));
+    }
+
+    [Test]
+    public async Task GetLatestPredictionAsync_ReadsLatestChannelPredictionAndItsOutcomes()
+    {
+        var (client, handler) = Build(StubHttpMessageHandler.ReturnsJson(HttpStatusCode.OK,
+            """{"data":[{"id":"prediction","title":"Победа?","status":"LOCKED","outcomes":[{"id":"yes","title":"Да","users":15}]}]}"""));
+        var prediction = await client.GetLatestPredictionAsync("42", CancellationToken.None);
+        Assert.That(prediction?.Status, Is.EqualTo("LOCKED"));
+        Assert.That(prediction?.Outcomes.Single().Users, Is.EqualTo(15));
+        Assert.That(handler.Requests.Single().RequestUri!.AbsoluteUri,
+            Is.EqualTo(HelixBaseUrl + "helix/predictions?broadcaster_id=42&first=1"));
+    }
+
+    [Test]
     public async Task GetUserByLoginAsync_BuildsCorrectUrlAndDeserializesPayload()
     {
         const string Body = """

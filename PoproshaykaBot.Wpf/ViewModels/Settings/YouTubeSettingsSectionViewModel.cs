@@ -46,7 +46,7 @@ public sealed partial class YouTubeSettingsSectionViewModel : ObservableObject, 
     private bool _isAdvancedExpanded = true;
 
     [ObservableProperty]
-    private bool _isGuideExpanded;
+    private bool _isGuideExpanded = true;
 
     public YouTubeSettingsSectionViewModel(
         IYouTubeOAuthService oauthService,
@@ -120,6 +120,8 @@ public sealed partial class YouTubeSettingsSectionViewModel : ObservableObject, 
             DailyQuotaBudgetText = settings.DailyQuotaBudget > 0
                 ? settings.DailyQuotaBudget.ToString(CultureInfo.InvariantCulture)
                 : YouTubeSettings.DefaultDailyQuotaBudget.ToString(CultureInfo.InvariantCulture);
+            IsGuideExpanded = string.IsNullOrWhiteSpace(settings.ClientId)
+                || string.IsNullOrWhiteSpace(clientSecret);
 
             if (bot is not null)
             {

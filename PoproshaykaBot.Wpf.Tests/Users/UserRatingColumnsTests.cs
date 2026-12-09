@@ -241,6 +241,53 @@ public class UserRatingColumnsTests
         }
     }
 
+    [Test]
+    public void Баннер_переноса_показывается_при_unattributed_и_инспектор_разделяет_способы_привязки()
+    {
+        using var unattributedPage = CreatePage();
+        var unattributedView = new UserStatisticsPageView { DataContext = unattributedPage };
+        Arrange(unattributedView, 1024);
+
+        var visibleBanner = (FrameworkElement)unattributedView.FindName("UnattributedPointsBanner")!;
+        Assert.That(visibleBanner.Visibility, Is.EqualTo(Visibility.Visible));
+
+        var repo = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_directory, "links-settings.json"));
+        using var page = new UserStatisticsPageViewModel(
+            repo,
+            null!,
+            new UserRankService(settingsManager),
+            new UserPointsManagementService(repo, settingsManager, bus, NullLogger<UserPointsManagementService>.Instance),
+            new FakeChannelProvider(),
+            settingsManager,
+            null!,
+            bus,
+            new MemorySettings(),
+            FakeAvatarCache.CreateProvider(),
+            accountLinking: new PoproshaykaBot.Core.Statistics.Linking.AccountLinkingService(repo, bus));
+
+        repo.TrackMessage(new(StreamingPlatform.Twitch, "ch1"), new(StreamingPlatform.Twitch, "u1"), "Alice");
+        page.RefreshCommand.Execute(null);
+        Assert.That(page.TrySelect("u1"), Is.True);
+
+        var view = new UserStatisticsPageView { DataContext = page };
+        Arrange(view, 1024);
+
+        var collapsedBanner = (FrameworkElement)view.FindName("UnattributedPointsBanner")!;
+        var linkedSection = (FrameworkElement)view.FindName("LinkedAccountsSection")!;
+        var texts = FindChildren<TextBlock>(linkedSection).Select(static t => t.Text).ToArray();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(collapsedBanner.Visibility, Is.EqualTo(Visibility.Collapsed));
+            Assert.That(linkedSection.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(texts, Has.Some.Contains("Ручная привязка стримером"));
+            Assert.That(texts, Has.Some.Contains("!привязать"));
+            Assert.That(texts, Has.Some.Contains("!link"));
+        }
+    }
+
     private static double TextSlack(FrameworkElement view, TextBlock text)
     {
         text.Measure(new(double.PositiveInfinity, double.PositiveInfinity));

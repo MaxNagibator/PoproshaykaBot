@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using PoproshaykaBot.Core.Chat.Display;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Wpf.Bootstrap;
@@ -25,8 +26,6 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
     private bool _disposed;
     private bool _webViewRuntimeMissing;
     private ChatDisplayTileViewModel? _viewModel;
-    private string? _clutterScriptId;
-    private int _clutterScriptGeneration;
 
     public ChatDisplayTileView()
     {
@@ -285,13 +284,14 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
         var request = ++state.OpenRequest;
 
         var uri = pane.ChannelUri;
-        var isDarkTheme = ThemeManager.Current?.IsDark == true;
+        var isDarkTheme = viewModel.IsDarkTheme;
         Task? initialization = null;
 
         try
         {
             if (uri is null)
             {
+                state.AppliedDarkTheme = null;
                 if (state.Navigation.Target is not null)
                 {
                     state.Navigation.Begin(null);
@@ -334,13 +334,31 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
                 state.IsSuspended = false;
             }
 
-            if (reload || !state.Navigation.CanReuse(uri))
+            var themeMismatch = pane.AppliesPreferredColorScheme && state.AppliedDarkTheme != isDarkTheme;
+            if (reload || themeMismatch || !state.Navigation.CanReuse(uri))
             {
                 if (pane.AppliesPreferredColorScheme)
                 {
+                    state.AppliedDarkTheme = null;
                     core.Profile.PreferredColorScheme = isDarkTheme
                         ? CoreWebView2PreferredColorScheme.Dark
                         : CoreWebView2PreferredColorScheme.Light;
+                    bool IsRequestCurrent() => IsCurrentBrowser(browser)
+                        && request == state.OpenRequest
+                        && ReferenceEquals(browser.CoreWebView2, core);
+                    await SyncPlatformThemeCookiesAsync(core, pane.Platform, isDarkTheme, viewModel.Logger, IsRequestCurrent);
+                    if (!IsRequestCurrent())
+                    {
+                        return;
+                    }
+
+                    await RegisterThemeScriptAsync(browser, viewModel, isDarkTheme);
+                    if (!IsRequestCurrent())
+                    {
+                        return;
+                    }
+
+                    state.AppliedDarkTheme = isDarkTheme;
                 }
 
                 state.Navigation.Begin(uri);
@@ -409,8 +427,6 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             _themeBackground = WebViewThemeBackground.Attach(replacement);
             WebView = replacement;
             _primaryBrowser = new();
-            _clutterScriptId = null;
-            _clutterScriptGeneration++;
         }
         else
         {
@@ -479,43 +495,130 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
         }
     }
 
-    private async Task<bool> RegisterClutterScriptAsync(WebView2 browser, ChatDisplayTileViewModel viewModel)
+    private Task<bool> RegisterClutterScriptAsync(WebView2 browser, ChatDisplayTileViewModel viewModel) =>
+        RegisterDocumentScriptAsync(
+            browser,
+            StateFor(browser).ClutterScript,
+            viewModel.BuildHideClutterScript(),
+            exception => viewModel.Logger.LogWarning(exception, "Не удалось применить блокираторы баннеров чата"));
+
+    private Task<bool> RegisterThemeScriptAsync(WebView2 browser, ChatDisplayTileViewModel viewModel, bool isDarkTheme) =>
+        RegisterDocumentScriptAsync(
+            browser,
+            StateFor(browser).ThemeScript,
+            EmbeddedChatTheme.BuildThemeStyleScript(isDarkTheme),
+            exception => viewModel.Logger.LogWarning(exception, "Не удалось применить скрипт темы чата"));
+
+    private async Task<bool> RegisterDocumentScriptAsync(
+        WebView2 browser,
+        DocumentScriptSlot slot,
+        string script,
+        Action<Exception> onError)
     {
-        if (_disposed || browser.CoreWebView2 is not { } core)
+        if (!IsCurrentBrowser(browser) || browser.CoreWebView2 is not { } core)
         {
             return false;
         }
 
-        var generation = ++_clutterScriptGeneration;
+        var generation = ++slot.Generation;
 
         try
         {
-            if (_clutterScriptId is not null)
+            if (slot.ScriptId is not null)
             {
-                core.RemoveScriptToExecuteOnDocumentCreated(_clutterScriptId);
-                _clutterScriptId = null;
+                core.RemoveScriptToExecuteOnDocumentCreated(slot.ScriptId);
+                slot.ScriptId = null;
             }
 
-            var scriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(viewModel.BuildHideClutterScript());
+            var scriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(script);
 
-            if (_disposed || !ReferenceEquals(core, browser.CoreWebView2))
+            if (!IsCurrentBrowser(browser) || !ReferenceEquals(core, browser.CoreWebView2))
             {
                 return false;
             }
 
-            if (generation != _clutterScriptGeneration)
+            if (generation != slot.Generation)
             {
                 core.RemoveScriptToExecuteOnDocumentCreated(scriptId);
                 return false;
             }
 
-            _clutterScriptId = scriptId;
+            slot.ScriptId = scriptId;
             return true;
         }
         catch (Exception exception)
         {
-            viewModel.Logger.LogWarning(exception, "Не удалось применить блокираторы баннеров чата");
+            onError(exception);
             return false;
+        }
+    }
+
+    private static async Task SyncPlatformThemeCookiesAsync(
+        CoreWebView2 core,
+        StreamingPlatform platform,
+        bool isDarkTheme,
+        ILogger logger,
+        Func<bool> isCurrent)
+    {
+        try
+        {
+            switch (platform)
+            {
+                case StreamingPlatform.Twitch:
+                {
+                    var cookie = core.CookieManager.CreateCookie(
+                        EmbeddedChatTheme.TwitchThemeCookieName,
+                        EmbeddedChatTheme.GetTwitchThemeCookieValue(isDarkTheme),
+                        EmbeddedChatTheme.TwitchThemeCookieDomain,
+                        "/");
+                    cookie.IsSecure = true;
+                    cookie.SameSite = CoreWebView2CookieSameSiteKind.Lax;
+                    cookie.Expires = DateTime.UtcNow.AddYears(1);
+                    core.CookieManager.AddOrUpdateCookie(cookie);
+                    break;
+                }
+                case StreamingPlatform.YouTube:
+                {
+                    var cookies = await core.CookieManager.GetCookiesAsync(EmbeddedChatTheme.YouTubeCookieTargetUrl);
+                    if (!isCurrent())
+                    {
+                        return;
+                    }
+
+                    var existing = cookies.FirstOrDefault(static item =>
+                        string.Equals(item.Name, EmbeddedChatTheme.YouTubePrefCookieName, StringComparison.Ordinal));
+                    var updatedValue = EmbeddedChatTheme.UpdateYouTubePrefCookieValue(existing?.Value, isDarkTheme);
+                    var domain = string.IsNullOrWhiteSpace(existing?.Domain)
+                        ? EmbeddedChatTheme.YouTubePrefCookieDomain
+                        : existing.Domain;
+                    var path = string.IsNullOrWhiteSpace(existing?.Path)
+                        ? "/"
+                        : existing.Path;
+                    var cookie = core.CookieManager.CreateCookie(
+                        EmbeddedChatTheme.YouTubePrefCookieName,
+                        updatedValue,
+                        domain,
+                        path);
+                    cookie.IsHttpOnly = existing?.IsHttpOnly ?? false;
+                    cookie.IsSecure = existing?.IsSecure ?? true;
+                    cookie.SameSite = existing?.SameSite ?? CoreWebView2CookieSameSiteKind.Lax;
+                    if (existing is not null && !existing.IsSession && existing.Expires > DateTime.UtcNow)
+                    {
+                        cookie.Expires = existing.Expires;
+                    }
+                    else if (existing is null)
+                    {
+                        cookie.Expires = DateTime.UtcNow.AddYears(1);
+                    }
+
+                    core.CookieManager.AddOrUpdateCookie(cookie);
+                    break;
+                }
+            }
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Не удалось синхронизировать cookie темы чата для {Platform}", platform);
         }
     }
 
@@ -766,6 +869,12 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
         pane.ShowGenericFallback();
     }
 
+    private sealed class DocumentScriptSlot
+    {
+        public string? ScriptId { get; set; }
+        public int Generation { get; set; }
+    }
+
     private sealed class BrowserState
     {
         public (string DataFolder, string? ProfileName)? Session { get; set; }
@@ -774,6 +883,9 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
         public bool IsSuspended { get; set; }
         public bool PendingOpen { get; set; }
         public bool PendingReload { get; set; }
+        public DocumentScriptSlot ClutterScript { get; } = new();
+        public DocumentScriptSlot ThemeScript { get; } = new();
+        public bool? AppliedDarkTheme { get; set; }
         public ChatBrowserNavigation Navigation { get; } = new();
     }
 }

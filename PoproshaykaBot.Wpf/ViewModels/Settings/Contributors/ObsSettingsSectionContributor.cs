@@ -25,8 +25,19 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
         nameof(ObsIntegrationSectionViewModel.HasMissingChatRefreshSources),
         nameof(ObsIntegrationSectionViewModel.MissingChatRefreshSourcesWarning),
         nameof(ObsChatSettingsSectionViewModel.IsFlowTheme),
+        nameof(ObsChatSettingsSectionViewModel.CacheRefreshHint),
+        nameof(ObsChatSettingsSectionViewModel.HasCacheRefreshHint),
         "HasErrors",
     };
+
+    private const string DisconnectedCacheHint =
+        "OBS WebSocket не подключён – после сохранения обновите кэш Browser Source в OBS вручную («Обновить кэш текущей страницы»).";
+
+    private const string EmptyRefreshSourcesCacheHint =
+        "Список чат-источников для автообновления пуст – после сохранения обновите кэш Browser Source в OBS вручную или выберите источники в блоке «Подключение к OBS».";
+
+    private const string FailedRefreshCacheHint =
+        "Не удалось автоматически обновить кэш Browser Source в OBS – при необходимости обновите его вручную в свойствах источника.";
 
     private readonly ObsIntegrationSectionViewModel _obsIntegration;
     private readonly ObsChatSettingsSectionViewModel _obsChat;
@@ -34,11 +45,14 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
     private readonly ObsIntegrationStore _obsIntegrationStore;
     private readonly ObsChatStore _obsChatStore;
     private readonly IDialogService _dialogService;
+    private readonly ObsIntegrationService? _obsIntegrationService;
 
     private ObsIntegrationSettings _obsIntegrationDraft = new();
     private ObsChatSettings _obsChatDraft = new();
     private string _obsChatBaselineJson = string.Empty;
     private bool _suppressReloadDirty;
+    private bool _hasFailedCacheRefresh;
+    private long _refreshGeneration;
 
     public ObsSettingsSectionContributor(
         ObsIntegrationSectionViewModel obsIntegration,
@@ -46,7 +60,8 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
         HttpServerSectionViewModel httpServer,
         ObsIntegrationStore obsIntegrationStore,
         ObsChatStore obsChatStore,
-        IDialogService dialogService)
+        IDialogService dialogService,
+        ObsIntegrationService? obsIntegrationService = null)
     {
         ArgumentNullException.ThrowIfNull(obsIntegration);
         ArgumentNullException.ThrowIfNull(obsChat);
@@ -61,6 +76,7 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
         _obsIntegrationStore = obsIntegrationStore;
         _obsChatStore = obsChatStore;
         _dialogService = dialogService;
+        _obsIntegrationService = obsIntegrationService;
     }
 
     public int Order => 4;
@@ -114,6 +130,9 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
         _httpServer.LoadSettings(session.Settings.Twitch);
         _obsChat.LoadFrom(_obsChatDraft);
         _obsIntegration.Load(_obsIntegrationDraft);
+        Interlocked.Increment(ref _refreshGeneration);
+        _hasFailedCacheRefresh = false;
+        UpdateCacheRefreshHint(_obsIntegrationDraft);
     }
 
     public IDisposable SubscribeDirty(SettingsSessionState session, Action markDirty, Action notifyChangesState)
@@ -131,6 +150,12 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
 
             if (e.PropertyName is { } name && NonDirtyProperties.Contains(name))
             {
+                if (string.Equals(name, nameof(ObsIntegrationSectionViewModel.StatusText), StringComparison.Ordinal))
+                {
+                    _obsIntegration.SaveTo(_obsIntegrationDraft);
+                    UpdateCacheRefreshHint(_obsIntegrationDraft);
+                }
+
                 return;
             }
 
@@ -159,17 +184,37 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
 
     public Task<SettingsSectionSaveOutcome> SaveAsync(AppSettings targetSettings, bool appSettingsWritten)
     {
-        SaveObsChatDraftWithConflictCheck();
+        var obsChatChanged = !string.Equals(SerializeObsChat(_obsChatDraft), _obsChatBaselineJson, StringComparison.Ordinal);
+        var obsChatSaved = SaveObsChatDraftWithConflictCheck();
         _obsIntegrationStore.Save(_obsIntegrationDraft);
+
+        if (obsChatChanged && obsChatSaved)
+        {
+            var refreshSources = NormalizeChatRefreshSources(_obsIntegrationDraft);
+            if (_obsIntegrationService is { IsConnected: true } obsIntegration && refreshSources.Count > 0)
+            {
+                _ = RefreshChatSourcesAfterSaveAsync(obsIntegration, refreshSources);
+            }
+            else
+            {
+                UpdateCacheRefreshHint(_obsIntegrationDraft);
+            }
+        }
+        else
+        {
+            UpdateCacheRefreshHint(_obsIntegrationDraft);
+        }
+
         return Task.FromResult(SettingsSectionSaveOutcome.Clean);
     }
 
     public void OnSectionShown()
     {
         _obsIntegration.RunAutoConnectionCheck();
+        UpdateCacheRefreshHint(_obsIntegrationDraft);
     }
 
-    private void SaveObsChatDraftWithConflictCheck()
+    private bool SaveObsChatDraftWithConflictCheck()
     {
         var current = _obsChatStore.Load();
         var currentJson = SerializeObsChat(current);
@@ -191,11 +236,91 @@ public sealed class ObsSettingsSectionContributor : ISettingsSectionContributor
             }
 
             _obsChatBaselineJson = currentJson;
-            return;
+            return false;
         }
 
         _obsChatStore.Save(_obsChatDraft);
         _obsChatBaselineJson = SerializeObsChat(_obsChatDraft);
+        return true;
+    }
+
+    private async Task RefreshChatSourcesAfterSaveAsync(
+        ObsIntegrationService obsIntegration,
+        IReadOnlyList<string> sourceNames)
+    {
+        var generation = Interlocked.Increment(ref _refreshGeneration);
+
+        try
+        {
+            var allSucceeded = true;
+            foreach (var sourceName in sourceNames)
+            {
+                if (!await obsIntegration.TryRefreshBrowserSourceAsync(sourceName, CancellationToken.None))
+                {
+                    allSucceeded = false;
+                }
+            }
+
+            if (Volatile.Read(ref _refreshGeneration) != generation)
+            {
+                return;
+            }
+
+            if (allSucceeded)
+            {
+                _hasFailedCacheRefresh = false;
+                UpdateCacheRefreshHint(_obsIntegrationDraft);
+            }
+            else
+            {
+                _hasFailedCacheRefresh = true;
+                _obsChat.SetCacheRefreshHint(FailedRefreshCacheHint);
+            }
+        }
+        catch (Exception)
+        {
+            if (Volatile.Read(ref _refreshGeneration) != generation)
+            {
+                return;
+            }
+
+            _hasFailedCacheRefresh = true;
+            _obsChat.SetCacheRefreshHint(FailedRefreshCacheHint);
+        }
+    }
+
+    private void UpdateCacheRefreshHint(ObsIntegrationSettings integrationSettings)
+    {
+        if (_obsIntegrationService is not { IsConnected: true })
+        {
+            _hasFailedCacheRefresh = false;
+            _obsChat.SetCacheRefreshHint(DisconnectedCacheHint);
+            return;
+        }
+
+        if (NormalizeChatRefreshSources(integrationSettings).Count == 0)
+        {
+            _hasFailedCacheRefresh = false;
+            _obsChat.SetCacheRefreshHint(EmptyRefreshSourcesCacheHint);
+            return;
+        }
+
+        if (_hasFailedCacheRefresh)
+        {
+            _obsChat.SetCacheRefreshHint(FailedRefreshCacheHint);
+            return;
+        }
+
+        _obsChat.ClearCacheRefreshHint();
+    }
+
+    private static IReadOnlyList<string> NormalizeChatRefreshSources(ObsIntegrationSettings settings)
+    {
+        return settings.ChatRefreshSources
+            .Select(static name => name?.Trim() ?? string.Empty)
+            .Where(static name => name.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     private static string SerializeObsChat(ObsChatSettings settings)

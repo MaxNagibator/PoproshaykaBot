@@ -79,6 +79,18 @@ public class YouTubeGrpcLiveChatStreamClientTests
                 IsVerified = true,
             },
         });
+        frame1.ActivePollItem = new LiveChatMessage
+        {
+            Id = "poll-id",
+            Snippet = new LiveChatMessageSnippet
+            {
+                Type = ProtoMessageType.PollEvent,
+                PollDetails = new LiveChatPollDetails
+                {
+                    Metadata = new() { QuestionText = "Дальше?" },
+                },
+            },
+        };
 
         var frame2 = new LiveChatMessageListResponse
         {
@@ -119,16 +131,20 @@ public class YouTubeGrpcLiveChatStreamClientTests
         }
 
         var quota = _governor.CaptureDiagnostics();
+        var textItem = batches[0].Items.Single(item => item.Kind == YouTubeLiveChatItemKind.TextMessage);
+        var pollItem = batches[0].Items.Single(item => item.Kind == YouTubeLiveChatItemKind.Poll);
 
         Assert.Multiple(() =>
         {
             Assert.That(batches, Has.Count.EqualTo(2));
             Assert.That(batches[0].NextPageToken, Is.EqualTo("tok-1"));
             Assert.That(batches[0].PollingInterval, Is.EqualTo(TimeSpan.FromSeconds(7)));
-            Assert.That(batches[0].Items[0].MessageText, Is.EqualTo("hello proto"));
-            Assert.That(batches[0].Items[0].Author.IsChatModerator, Is.True);
-            Assert.That(batches[0].Items[0].Author.IsChatSponsor, Is.True);
-            Assert.That(batches[0].Items[0].Author.IsVerified, Is.True);
+            Assert.That(textItem.MessageText, Is.EqualTo("hello proto"));
+            Assert.That(textItem.Author.IsChatModerator, Is.True);
+            Assert.That(textItem.Author.IsChatSponsor, Is.True);
+            Assert.That(textItem.Author.IsVerified, Is.True);
+            Assert.That(pollItem.Poll?.Question, Is.EqualTo("Дальше?"));
+            Assert.That(pollItem.Poll?.IsClosed, Is.False);
             Assert.That(batches[1].Items[0].Kind, Is.EqualTo(YouTubeLiveChatItemKind.ChatEnded));
             Assert.That(quota.BotCommittedUnits, Is.EqualTo(5));
             Assert.That(quota.ReservedUnits, Is.EqualTo(0));

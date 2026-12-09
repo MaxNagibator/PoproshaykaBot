@@ -74,7 +74,7 @@ public sealed class TwitchAccountLogin(
         var redirectUri = settings?.RedirectUri ?? string.Empty;
         if (settingsManager is not null && (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret)))
         {
-            return new("Сначала заполните и сохраните Шаг 1 («Доступ площадки») выше.", StatusSeverity.Warning, []);
+            return new("Сначала заполните и сохраните вкладку «1. Доступ».", StatusSeverity.Warning, []);
         }
 
         var roles = request.Roles.Count > 0 ? request.Roles : [PlatformAuthRole.Bot];
@@ -259,13 +259,24 @@ public sealed class TwitchAccountLogin(
             var info = await twitchOAuth.ValidateAsync(token, ct);
             if (info is null)
             {
-                return new("Токен недействителен или просрочен.", StatusSeverity.Error, false);
+                return new("Токен недействителен или просрочен.", StatusSeverity.Error, false, IsRejected: true);
             }
 
             var expires = info.ExpiresIn > 0
                 ? $" (истекает через {TimeSpan.FromSeconds(info.ExpiresIn):h\\ч\\ m\\м})"
                 : string.Empty;
-            return new($"Токен действителен: {info.Login}{expires}.", StatusSeverity.Success, true);
+            return new(
+                $"Токен действителен: {info.Login}{expires}.",
+                StatusSeverity.Success,
+                true,
+                info.Scopes,
+                info.ExpiresIn,
+                info.UserId,
+                info.Login);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception)
         {

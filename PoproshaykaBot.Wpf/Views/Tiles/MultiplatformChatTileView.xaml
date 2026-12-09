@@ -3,8 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Tiles"
              xmlns:chat="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Tiles.Chat"
+             xmlns:helix="clr-namespace:PoproshaykaBot.Core.Twitch.Helix;assembly=PoproshaykaBot.Core"
              xmlns:infra="clr-namespace:PoproshaykaBot.Wpf.Infrastructure"
              xmlns:platformControls="clr-namespace:PoproshaykaBot.Wpf.Views.Controls"
+             xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
              xmlns:keepshell="https://schemas.keepshell.dev/wpf"
              xmlns:controls="clr-namespace:KeepShell.Views.Controls;assembly=KeepShell"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -14,8 +16,88 @@
              d:DesignWidth="380"
              d:DesignHeight="420">
 
+    <UserControl.InputBindings>
+        <KeyBinding Key="F" Modifiers="Control" Command="{Binding ToggleSearchPanelCommand}" />
+    </UserControl.InputBindings>
+
     <UserControl.Resources>
         <infra:BindingProxy x:Key="ViewModelProxy" Data="{Binding}" />
+        <infra:ChatArtworkConverter x:Key="ChatArtwork" />
+        <ContextMenu x:Key="MessageMenu"
+                     x:Shared="False"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="Копировать сообщение"
+                      Command="{Binding Data.CopyMessageCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Ответить"
+                      Visibility="{Binding CanReplyInThread, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.StartReplyCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Показать ветку"
+                      Visibility="{Binding CanReplyInThread, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.ShowThreadCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Открыть чат площадки"
+                      Command="{Binding Data.OpenNativeChatCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Закрепить до конца эфира Twitch"
+                      Visibility="{Binding CanReplyInThread, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.PinTwitchMessageCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Снять закреп Twitch"
+                      Visibility="{Binding CanReplyInThread, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.UnpinTwitchMessageCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Закрепить в чате YouTube"
+                      Visibility="{Binding IsYouTubeMessage, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.OpenNativeChatCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Завершить опрос YouTube"
+                      Visibility="{Binding HasActiveYouTubePoll, Converter={StaticResource BoolToVisibility}}"
+                      Command="{Binding Data.EndYouTubePollCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Модерация чата">
+                <MenuItem Header="Удалить сообщение на площадке"
+                          Command="{Binding Data.DeletePlatformMessageCommand, Source={StaticResource ViewModelProxy}}"
+                          CommandParameter="{Binding}" />
+                <MenuItem Header="Тайм-аут на 10 минут"
+                          Command="{Binding Data.TimeoutChatUserCommand, Source={StaticResource ViewModelProxy}}"
+                          CommandParameter="{Binding}" />
+                <MenuItem Header="Забанить в чате"
+                          Command="{Binding Data.BanChatUserCommand, Source={StaticResource ViewModelProxy}}"
+                          CommandParameter="{Binding}" />
+                <MenuItem Header="Открыть YouTube для скрытия пользователя"
+                          Visibility="{Binding IsYouTubeMessage, Converter={StaticResource BoolToVisibility}}"
+                          Command="{Binding Data.OpenNativeChatCommand, Source={StaticResource ViewModelProxy}}"
+                          CommandParameter="{Binding}" />
+            </MenuItem>
+            <MenuItem Header="Открыть профиль автора"
+                      IsEnabled="{Binding HasUserLink}"
+                      Command="{Binding OpenUserCommand}"
+                      Visibility="{Binding Data.IsAuthorHistory, Source={StaticResource ViewModelProxy}, Converter={StaticResource InverseBoolToVisibility}}" />
+            <MenuItem Header="Открыть запись на этом времени"
+                      Command="{Binding Data.OpenRecordingCommand, Source={StaticResource ViewModelProxy}}"
+                      CommandParameter="{Binding}" />
+            <MenuItem Header="Открыть ссылку"
+                      IsEnabled="{Binding HasLinks}"
+                      ItemsSource="{Binding Links}">
+                <MenuItem.ItemContainerStyle>
+                    <Style TargetType="MenuItem">
+                        <Setter Property="Header" Value="{Binding OriginalString}" />
+                        <Setter Property="ToolTip" Value="{Binding OriginalString}" />
+                        <Setter Property="Command" Value="{Binding Data.OpenMessageLinkCommand, Source={StaticResource ViewModelProxy}}" />
+                        <Setter Property="CommandParameter" Value="{Binding}" />
+                        <Setter Property="HeaderTemplate">
+                            <Setter.Value>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" MaxWidth="320" TextTrimming="CharacterEllipsis" />
+                                </DataTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </MenuItem.ItemContainerStyle>
+            </MenuItem>
+        </ContextMenu>
         <DataTemplate DataType="{x:Type chat:ChatFeedMessageItemViewModel}">
             <Border Margin="0,0,4,0"
                     Padding="{Binding Data.FeedItemPadding, Source={StaticResource ViewModelProxy}}">
@@ -23,6 +105,10 @@
                     <Style TargetType="Border">
                         <Setter Property="Opacity" Value="1" />
                         <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasActivity}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource Bg.SurfaceAlt}" />
+                                <Setter Property="CornerRadius" Value="{DynamicResource Radius.S}" />
+                            </DataTrigger>
                             <DataTrigger Binding="{Binding IsHistorical}" Value="True">
                                 <Setter Property="Opacity" Value="0.72" />
                             </DataTrigger>
@@ -31,18 +117,37 @@
                 </Border.Style>
 
                 <StackPanel>
+                    <TextBlock Text="{Binding ActivityLabel}"
+                               Foreground="{DynamicResource Fg.Primary}"
+                               FontWeight="SemiBold"
+                               FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
+                               TextWrapping="Wrap"
+                               Visibility="{Binding HasActivity, Converter={StaticResource BoolToVisibility}}" />
+                    <TextBlock Text="{Binding ReplyContextText}"
+                               Foreground="{DynamicResource Fg.Secondary}"
+                               FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding ReplyContextText}"
+                               Visibility="{Binding HasReplyContext, Converter={StaticResource BoolToVisibility}}" />
                     <TextBlock TextWrapping="Wrap"
                                Foreground="{DynamicResource Fg.Primary}"
                                FontSize="{Binding Data.FeedFontSize, Source={StaticResource ViewModelProxy}}"
+                               LineStackingStrategy="BlockLineHeight"
                                LineHeight="{Binding Data.FeedLineHeight, Source={StaticResource ViewModelProxy}}">
-                        <InlineUIContainer BaselineAlignment="Center">
-                            <TextBlock Text="{Binding TimestampText, Mode=OneWay}"
-                                       Foreground="{DynamicResource Fg.Muted}"
-                                       FontFamily="{DynamicResource Font.Mono}"
-                                       FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
-                                       Margin="0,0,5,0"
-                                       Visibility="{Binding Data.ShowTimestamps, Source={StaticResource ViewModelProxy}, Converter={StaticResource BoolToVisibility}}" />
-                        </InlineUIContainer>
+                        <Run Foreground="{DynamicResource Fg.Muted}"
+                             FontFamily="{DynamicResource Font.Mono}"
+                             FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}">
+                            <Run.Style>
+                                <Style TargetType="Run">
+                                    <Setter Property="Text" Value="" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Data.ShowTimestamps, Source={StaticResource ViewModelProxy}}" Value="True">
+                                            <Setter Property="Text" Value="{Binding TimestampText, Mode=OneWay, StringFormat='{}{0}&#x2002;'}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Run.Style>
+                        </Run>
                         <InlineUIContainer BaselineAlignment="Center">
                             <platformControls:PlatformIconView Platform="{Binding Platform, Mode=OneWay}"
                                                                Width="{Binding Data.FeedPlatformIconSize, Source={StaticResource ViewModelProxy}}"
@@ -52,57 +157,62 @@
                                                                Visibility="{Binding Data.ShowPlatformIcons, Source={StaticResource ViewModelProxy}, Converter={StaticResource BoolToVisibility}}" />
                         </InlineUIContainer>
                         <InlineUIContainer BaselineAlignment="Center">
-                            <Grid Visibility="{Binding Data.ShowRoleBadges, Source={StaticResource ViewModelProxy}, Converter={StaticResource BoolToVisibility}}">
-                                <Border Background="{DynamicResource Bg.SurfaceAlt}"
-                                        BorderBrush="{DynamicResource Border.Subtle}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource Radius.S}"
-                                        Padding="4,0"
-                                        Margin="0,0,4,0"
-                                        Visibility="{Binding HasRoleBadge, Converter={StaticResource BoolToVisibility}}">
-                                    <TextBlock Text="{Binding RoleBadgeText, Mode=OneWay}"
-                                               Foreground="{DynamicResource Fg.Secondary}"
-                                               FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}" />
-                                </Border>
-                            </Grid>
+                            <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.History}"
+                                                      Width="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
+                                                      Height="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}"
+                                                      Foreground="{DynamicResource Fg.Secondary}"
+                                                      Margin="0,0,4,0"
+                                                      Focusable="False"
+                                                      ToolTip="Из истории"
+                                                      Visibility="{Binding IsHistorical, Converter={StaticResource BoolToVisibility}}" />
                         </InlineUIContainer>
-                        <InlineUIContainer BaselineAlignment="Center">
-                            <Border Background="{DynamicResource Bg.SurfaceAlt}"
-                                    CornerRadius="{DynamicResource Radius.S}"
-                                    Padding="4,0"
-                                    Margin="0,0,4,0"
-                                    Visibility="{Binding IsHistorical, Converter={StaticResource BoolToVisibility}}">
-                                <TextBlock Text="История"
-                                           Foreground="{DynamicResource Fg.Muted}"
-                                           FontSize="{Binding Data.FeedMetaFontSize, Source={StaticResource ViewModelProxy}}" />
-                            </Border>
-                        </InlineUIContainer>
-                        <InlineUIContainer BaselineAlignment="Center">
-                            <Button Style="{StaticResource Button.Ghost}"
-                                    Padding="0"
-                                    MinHeight="0"
-                                    Margin="0,0,4,0"
-                                    Cursor="Hand"
-                                    VerticalAlignment="Center"
-                                    IsEnabled="{Binding HasUserLink, Mode=OneWay}"
-                                    Command="{Binding OpenUserCommand}">
-                                <TextBlock Text="{Binding DisplayName, Mode=OneWay}"
-                                           FontWeight="SemiBold"
-                                           FontSize="{Binding Data.FeedFontSize, Source={StaticResource ViewModelProxy}}">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Foreground" Value="{Binding AuthorBrush, Mode=OneWay}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding AuthorBrush}" Value="{x:Null}">
-                                                    <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </Button>
-                        </InlineUIContainer>
-                        <Run Text="{Binding MessageText, Mode=OneWay}" />
+                        <Span>
+                            <infra:ChatInlineArtwork.Presentation>
+                                <MultiBinding Converter="{StaticResource ChatArtwork}" ConverterParameter="header" Mode="OneWay">
+                                    <Binding Path="MessageText" />
+                                    <Binding Path="Artwork" />
+                                    <Binding Path="Platform" />
+                                    <Binding Path="Data.FeedFontSize" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.FeedLineHeight" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.IsDarkTheme" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.AnimateEmotes" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.ShowRoleBadges" Source="{StaticResource ViewModelProxy}" />
+                                </MultiBinding>
+                            </infra:ChatInlineArtwork.Presentation>
+                        </Span>
+                        <Hyperlink FontWeight="SemiBold"
+                                   Focusable="False"
+                                   Cursor="Hand"
+                                   TextDecorations="{x:Null}"
+                                   IsEnabled="{Binding HasUserLink, Mode=OneWay}"
+                                   Command="{Binding OpenUserCommand}">
+                            <Hyperlink.Style>
+                                <Style TargetType="Hyperlink">
+                                    <Setter Property="Foreground" Value="{Binding AuthorBrush, Mode=OneWay}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding AuthorBrush}" Value="{x:Null}">
+                                            <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Hyperlink.Style>
+                            <Run Text="{Binding DisplayName, Mode=OneWay}" />
+                        </Hyperlink>
+                        <Run Text="&#x2009;" />
+                        <Span>
+                            <infra:ChatInlineArtwork.Presentation>
+                                <MultiBinding Converter="{StaticResource ChatArtwork}" Mode="OneWay">
+                                    <Binding Path="MessageText" />
+                                    <Binding Path="Artwork" />
+                                    <Binding Path="Platform" />
+                                    <Binding Path="Data.FeedFontSize" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.FeedLineHeight" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.IsDarkTheme" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.AnimateEmotes" Source="{StaticResource ViewModelProxy}" />
+                                    <Binding Path="Data.ShowRoleBadges" Source="{StaticResource ViewModelProxy}" />
+                                </MultiBinding>
+                            </infra:ChatInlineArtwork.Presentation>
+                        </Span>
                     </TextBlock>
 
                     <Image Source="{Binding ImageHandle.Image, Mode=OneWay}"
@@ -222,10 +332,146 @@
                       MinWidth="112"
                       ToolTip="Показать сообщения выбранной площадки в ленте"
                       AutomationProperties.Name="Фильтр сообщений по площадке" />
-            <TextBlock Text="Лента сообщений"
+            <Menu Background="Transparent" Foreground="{DynamicResource Fg.Primary}"
+                  VerticalAlignment="Center" HorizontalAlignment="Left"
+                  Visibility="{Binding IsAuthorHistory, Converter={StaticResource InverseBoolToVisibility}}">
+                <MenuItem Header="_Действия чата" AutomationProperties.Name="Действия чата" Padding="6,5">
+                    <MenuItem Header="Twitch">
+                        <MenuItem Header="Создать опрос" Command="{Binding StartTwitchPollCommand}" />
+                        <MenuItem Header="Создать опрос из профиля" Command="{Binding StartTwitchPollFromProfileCommand}" />
+                        <MenuItem Header="Режимы чата">
+                            <MenuItem Header="Показать текущие режимы" Command="{Binding ShowTwitchChatModesCommand}" />
+                            <MenuItem Header="Переключить «Только эмоты»" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.EmoteOnly}" />
+                            <MenuItem Header="Переключить «Только для фолловеров»" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.FollowersOnly}" />
+                            <MenuItem Header="Переключить «Только для подписчиков»" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.SubscribersOnly}" />
+                            <MenuItem Header="Переключить медленный режим" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.Slow}" />
+                            <MenuItem Header="Переключить уникальные сообщения" Command="{Binding ToggleTwitchChatModeCommand}"
+                                      CommandParameter="{x:Static helix:HelixChatMode.Unique}" />
+                        </MenuItem>
+                        <MenuItem Header="Настройки AutoMod" Command="{Binding ShowTwitchAutoModCommand}" />
+                        <MenuItem Header="Очередь AutoMod и модерация Twitch" Command="{Binding OpenTwitchChatActionsCommand}" />
+                        <MenuItem Header="Последнее предсказание" Command="{Binding ShowTwitchPredictionCommand}" />
+                        <MenuItem Header="Панель эфира Twitch" Command="{Binding OpenTwitchStreamManagerCommand}" />
+                    </MenuItem>
+                    <MenuItem Header="YouTube">
+                        <MenuItem Header="Создать опрос" Command="{Binding StartYouTubePollCommand}" />
+                        <MenuItem Header="Открыть чат для Top Chat, Live Q&amp;A, реакций и закрепа"
+                                  Command="{Binding OpenYouTubeLiveChatCommand}" />
+                        <MenuItem Header="Настроить чат в YouTube Studio" Command="{Binding OpenYouTubeStudioChatCommand}" />
+                    </MenuItem>
+                </MenuItem>
+            </Menu>
+        </DockPanel>
+
+        <ItemsControl DockPanel.Dock="Top"
+                      Visibility="{Binding IsAuthorHistory, Converter={StaticResource InverseBoolToVisibility}}"
+                      ItemsSource="{Binding SourceStatuses}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <WrapPanel />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Margin="0,0,12,6">
+                        <TextBlock Text="{Binding Text}"
+                                   Style="{StaticResource TextBlock.Subtle}"
+                                   TextWrapping="Wrap" />
+                        <Button Content="{Binding ActionLabel}"
+                                AutomationProperties.Name="{Binding ActionAutomationName}"
+                                AutomationProperties.HelpText="{Binding Text}"
+                                Command="{Binding Data.UseSourceActionCommand, Source={StaticResource ViewModelProxy}}"
+                                CommandParameter="{Binding}"
+                                HorizontalAlignment="Left"
+                                Margin="0,3,0,0"
+                                MinHeight="24"
+                                Padding="6,2">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource Button.Secondary}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding HasAction}" Value="True" />
+                                                <Condition Binding="{Binding Data.IsEmpty, Source={StaticResource ViewModelProxy}}" Value="True" />
+                                                <Condition Binding="{Binding Data.HasActiveSearch, Source={StaticResource ViewModelProxy}}" Value="False" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <DockPanel DockPanel.Dock="Top"
+                   Margin="0,0,0,6"
+                   Visibility="{Binding HasOpenThread, Converter={StaticResource BoolToVisibility}}">
+            <Button DockPanel.Dock="Right"
+                    Style="{StaticResource Button.Ghost}"
+                    MinHeight="24"
+                    Padding="6,2"
+                    Content="Закрыть ветку"
+                    Command="{Binding CloseThreadCommand}" />
+            <TextBlock Text="Ветка сообщения"
                        Style="{StaticResource TextBlock.Subtle}"
                        VerticalAlignment="Center" />
         </DockPanel>
+
+        <Grid DockPanel.Dock="Top"
+              Margin="0,0,0,6"
+              Visibility="{Binding IsSearchPanelOpen, Converter={StaticResource BoolToVisibility}}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Label Content="Текст"
+                   Target="{Binding ElementName=MessageSearchBox}"
+                   Margin="0,0,8,0"
+                   VerticalAlignment="Center"
+                   Foreground="{DynamicResource Fg.Secondary}" />
+            <TextBox x:Name="MessageSearchBox"
+                     Grid.Column="1"
+                     Style="{StaticResource TextBox.Form}"
+                     AutomationProperties.Name="Поиск по тексту сообщения"
+                     IsVisibleChanged="OnMessageSearchVisibilityChanged"
+                     Text="{Binding MessageSearch, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=250}" />
+            <Label Grid.Row="1"
+                   Content="Автор"
+                   Target="{Binding ElementName=AuthorSearchBox}"
+                   Margin="0,4,8,0"
+                   Visibility="{Binding IsAuthorHistory, Converter={StaticResource InverseBoolToVisibility}}"
+                   VerticalAlignment="Center"
+                   Foreground="{DynamicResource Fg.Secondary}" />
+            <TextBox x:Name="AuthorSearchBox"
+                     Grid.Row="1"
+                     Grid.Column="1"
+                     Margin="0,4,0,0"
+                     Style="{StaticResource TextBox.Form}"
+                     Visibility="{Binding IsAuthorHistory, Converter={StaticResource InverseBoolToVisibility}}"
+                     AutomationProperties.Name="Фильтр по имени или идентификатору автора"
+                     Text="{Binding AuthorSearch, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=250}" />
+            <Button Grid.Row="2"
+                    Grid.Column="1"
+                    Style="{StaticResource Button.Ghost}"
+                    Content="Сбросить поиск"
+                    Command="{Binding ClearFeedSearchCommand}"
+                    HorizontalAlignment="Left"
+                    MinHeight="24"
+                    Padding="6,2" />
+        </Grid>
 
         <Border x:Name="AppearancePanel"
                 Style="{StaticResource Card.Inset}"
@@ -282,6 +528,11 @@
                           IsChecked="{Binding ShowRoleBadges, Mode=TwoWay}"
                           VerticalAlignment="Center"
                           Margin="0,2,10,2" />
+                <CheckBox Style="{StaticResource CheckBox.Default}"
+                          Content="Анимация эмотов"
+                          IsChecked="{Binding AnimateEmotes, Mode=TwoWay}"
+                          VerticalAlignment="Center"
+                          Margin="0,2,10,2" />
 
                 <Button Style="{StaticResource Button.Ghost}"
                         Content="Сброс"
@@ -295,6 +546,70 @@
             </WrapPanel>
         </Border>
 
+        <Border DockPanel.Dock="Bottom"
+                Margin="0,6,0,0"
+                Padding="8,6"
+                Style="{StaticResource Card.Inset}"
+                Visibility="{Binding IsComposerOpen, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel>
+                <ComboBox ItemsSource="{Binding ComposeTargets}"
+                          SelectedItem="{Binding SelectedComposeTarget, Mode=TwoWay}"
+                          DisplayMemberPath="Label"
+                          ToolTip="{Binding SelectedComposeTarget.Label}"
+                          AutomationProperties.Name="Площадка, канал и аккаунт отправки" />
+                <DockPanel Margin="0,4,0,0"
+                           Visibility="{Binding HasReplyTarget, Converter={StaticResource BoolToVisibility}}">
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource Button.Ghost}"
+                            Padding="6,2"
+                            MinHeight="24"
+                            Content="Отменить"
+                            AutomationProperties.Name="Отменить ответ на сообщение"
+                            Command="{Binding ClearReplyTargetCommand}" />
+                    <TextBlock Text="{Binding ReplyTarget.AutomationName, StringFormat=Ответ на {0}}"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource Fg.Secondary}"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+                <DockPanel Margin="0,6,0,0">
+                    <Button DockPanel.Dock="Right"
+                            Content="Отправить"
+                            Style="{StaticResource Button.Primary}"
+                            Command="{Binding SendDraftCommand}"
+                            Margin="6,0,0,0" />
+                    <TextBox Style="{StaticResource TextBox.Form}"
+                             IsEnabled="{Binding HasComposeTarget}"
+                             Text="{Binding DraftText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             AutomationProperties.Name="Текст сообщения">
+                        <TextBox.InputBindings>
+                            <KeyBinding Key="Enter" Modifiers="Control" Command="{Binding SendDraftCommand}" />
+                        </TextBox.InputBindings>
+                    </TextBox>
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding ComposeSuggestions}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Content="{Binding}"
+                                    Command="{Binding Data.ApplyComposeSuggestionCommand, Source={StaticResource ViewModelProxy}}"
+                                    CommandParameter="{Binding}"
+                                    Style="{StaticResource Button.Ghost}"
+                                    MinHeight="20"
+                                    Padding="4,2" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding DeliveryNotice}"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource Fg.Secondary}"
+                           AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+        </Border>
+
         <Grid>
             <ListBox x:Name="FeedListBox"
                      ItemsSource="{Binding Items}"
@@ -302,11 +617,19 @@
                      Background="Transparent"
                      Padding="0"
                      HorizontalContentAlignment="Stretch"
+                     AutomationProperties.Name="Сообщения чата"
+                     KeyboardNavigation.TabNavigation="Once"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.CanContentScroll="True"
                      VirtualizingStackPanel.IsVirtualizing="True"
                      VirtualizingStackPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Item"
                      ScrollViewer.ScrollChanged="OnFeedScrollChanged">
+                <ListBox.InputBindings>
+                    <KeyBinding Key="C" Modifiers="Control"
+                                Command="{Binding CopyMessageCommand}"
+                                CommandParameter="{Binding SelectedItem, ElementName=FeedListBox}" />
+                </ListBox.InputBindings>
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -315,21 +638,40 @@
                         <Setter Property="Margin" Value="0" />
                         <Setter Property="Background" Value="Transparent" />
                         <Setter Property="BorderThickness" Value="0" />
-                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Focusable" Value="{Binding IsMessage}" />
+                        <Setter Property="AutomationProperties.Name" Value="{Binding AutomationName}" />
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
-                                    <ContentPresenter />
+                                    <Border x:Name="RowBorder"
+                                            Background="{TemplateBinding Background}"
+                                            BorderThickness="1"
+                                            BorderBrush="Transparent"
+                                            CornerRadius="{DynamicResource Radius.S}">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource Accent.Soft}" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                            <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource Accent.Primary}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Setter.Value>
                         </Setter>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsMessage}" Value="True">
+                                <Setter Property="ContextMenu" Value="{StaticResource MessageMenu}" />
+                            </DataTrigger>
+                        </Style.Triggers>
                     </Style>
                 </ListBox.ItemContainerStyle>
             </ListBox>
 
             <controls:EmptyState Icon="MessagesSquare"
-                                 Heading="Пока пусто"
-                                 Description="Сообщения подключённых площадок появятся здесь в реальном времени."
+                                 Heading="{Binding FeedEmptyHeading}"
                                  DescriptionMaxWidth="280"
                                  HorizontalAlignment="Center"
                                  VerticalAlignment="Center"

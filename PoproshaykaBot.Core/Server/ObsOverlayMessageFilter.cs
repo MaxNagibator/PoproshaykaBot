@@ -33,6 +33,11 @@ internal static class ObsOverlayMessageFilter
     {
         ArgumentNullException.ThrowIfNull(entry);
 
+        if (entry.MessageType == ChatMessageType.ChannelActivity)
+        {
+            return false;
+        }
+
         if (platformRegistry is null)
         {
             return true;

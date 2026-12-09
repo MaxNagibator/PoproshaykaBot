@@ -89,6 +89,139 @@ public static class DashboardLayoutReconciler
         return layout;
     }
 
+    public static DashboardLayoutSettings ResetToSafePreset(DashboardLayoutSettings defaults, DashboardLayoutSettings? legacy)
+    {
+        ArgumentNullException.ThrowIfNull(defaults);
+
+        var layout = JsonStoreClone.DeepClone(defaults);
+
+        if (legacy is not null)
+        {
+            AppendPreservedHidden(layout, legacy.Tiles);
+        }
+
+        SyncRoot(layout);
+
+        return layout;
+    }
+
+    public static bool NeedsMigrationReset(
+        DashboardLayoutSettings? layout,
+        IReadOnlySet<string>? hostTypeIds = null,
+        IReadOnlySet<string>? modernMarkerTypeIds = null)
+    {
+        if (layout is null)
+        {
+            return false;
+        }
+
+        if (layout.ColumnCount is < 1 or > 8
+            || layout.RowCount is < 1 or > 8
+            || layout.Tiles.Count == 0)
+        {
+            return true;
+        }
+
+        var visibleTiles = layout.Tiles
+            .Where(static tile => tile is { IsVisible: true } && !DashboardLayoutTree.IsEmptySlot(tile.TypeId))
+            .ToList();
+
+        if (visibleTiles.Count == 0)
+        {
+            return true;
+        }
+
+        var occupied = new bool[layout.RowCount, layout.ColumnCount];
+        var seenVisible = new HashSet<string>(StringComparer.Ordinal);
+        var hasHostVisibleTile = hostTypeIds is null;
+
+        foreach (var tile in visibleTiles)
+        {
+            if (string.IsNullOrWhiteSpace(tile.TypeId) || !seenVisible.Add(tile.TypeId))
+            {
+                return true;
+            }
+
+            if (hostTypeIds is not null && !hostTypeIds.Contains(tile.TypeId))
+            {
+                continue;
+            }
+
+            hasHostVisibleTile = true;
+
+            if (tile.Column < 0
+                || tile.Row < 0
+                || tile.ColumnSpan <= 0
+                || tile.RowSpan <= 0
+                || tile.Column + tile.ColumnSpan > layout.ColumnCount
+                || tile.Row + tile.RowSpan > layout.RowCount)
+            {
+                return true;
+            }
+
+            for (var r = tile.Row; r < tile.Row + tile.RowSpan; r++)
+            {
+                for (var c = tile.Column; c < tile.Column + tile.ColumnSpan; c++)
+                {
+                    if (occupied[r, c])
+                    {
+                        return true;
+                    }
+
+                    occupied[r, c] = true;
+                }
+            }
+        }
+
+        if (!hasHostVisibleTile)
+        {
+            return true;
+        }
+
+        if (layout.Root is not null
+            && !DashboardPaneEditor.IsWellFormed(layout.Root)
+            && DashboardLayoutTree.TryBuild(layout.Tiles, layout.ColumnCount, layout.RowCount) is null)
+        {
+            return true;
+        }
+
+        if (modernMarkerTypeIds is { Count: > 0 }
+            && (hostTypeIds is null || modernMarkerTypeIds.All(hostTypeIds.Contains)))
+        {
+            var present = layout.Tiles
+                .Select(static tile => tile.TypeId)
+                .ToHashSet(StringComparer.Ordinal);
+
+            if (!modernMarkerTypeIds.Any(present.Contains))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void AppendPreservedHidden(DashboardLayoutSettings layout, IEnumerable<DashboardTileSettings> preserved)
+    {
+        var written = layout.Tiles.Select(tile => tile.TypeId).ToHashSet(StringComparer.Ordinal);
+        var order = NextOrder(layout);
+
+        foreach (var tile in preserved)
+        {
+            if (string.IsNullOrWhiteSpace(tile.TypeId)
+                || DashboardLayoutTree.IsEmptySlot(tile.TypeId)
+                || !written.Add(tile.TypeId))
+            {
+                continue;
+            }
+
+            var clone = JsonStoreClone.DeepClone(tile);
+            clone.IsVisible = false;
+            clone.Order = order++;
+            layout.Tiles.Add(clone);
+        }
+    }
+
     public static void SyncRoot(DashboardLayoutSettings layout)
     {
         ArgumentNullException.ThrowIfNull(layout);
@@ -176,7 +309,11 @@ public static class DashboardLayoutReconciler
         return true;
     }
 
-    public static void MergeConcurrentEdits(DashboardLayoutSettings layout, DashboardLayoutSettings? persisted, bool keepDraftRoot = false)
+    public static void MergeConcurrentEdits(
+        DashboardLayoutSettings layout,
+        DashboardLayoutSettings? persisted,
+        bool keepDraftRoot = false,
+        bool keepDraftCollapsed = false)
     {
         ArgumentNullException.ThrowIfNull(layout);
 
@@ -185,18 +322,21 @@ public static class DashboardLayoutReconciler
             return;
         }
 
-        var collapsed = new Dictionary<string, bool>(StringComparer.Ordinal);
-
-        foreach (var tile in persisted.Tiles)
+        if (!keepDraftCollapsed)
         {
-            collapsed.TryAdd(tile.TypeId, tile.IsCollapsed);
-        }
+            var collapsed = new Dictionary<string, bool>(StringComparer.Ordinal);
 
-        foreach (var tile in layout.Tiles)
-        {
-            if (collapsed.TryGetValue(tile.TypeId, out var isCollapsed))
+            foreach (var tile in persisted.Tiles)
             {
-                tile.IsCollapsed = isCollapsed;
+                collapsed.TryAdd(tile.TypeId, tile.IsCollapsed);
+            }
+
+            foreach (var tile in layout.Tiles)
+            {
+                if (collapsed.TryGetValue(tile.TypeId, out var isCollapsed))
+                {
+                    tile.IsCollapsed = isCollapsed;
+                }
             }
         }
 
