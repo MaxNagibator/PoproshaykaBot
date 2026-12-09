@@ -41,11 +41,15 @@ public sealed partial class ScheduledBroadcastItemViewModel : ObservableObject
 
     public string ScopeLabel { get; private set => SetProperty(ref field, value); } = string.Empty;
     public string StateLabel { get; private set => SetProperty(ref field, value); } = string.Empty;
+    public string RailHint { get; private set => SetProperty(ref field, value); } = string.Empty;
     public string ScheduleSummary => $"{Interval} мин · {ScopeLabel} · {StateLabel}";
 
-    internal void UpdateSummary(string profileName, Guid? appliedProfileId)
+    internal void UpdateSummary(string? profileName, Guid? appliedProfileId)
     {
-        ScopeLabel = profileName;
+        ScopeLabel = profileName ?? "Профиль удалён";
+        var scope = BroadcastProfileId is null ? "Без ограничения по профилю"
+            : profileName is null ? ScopeLabel : $"Только «{profileName}»";
+        RailHint = Enabled ? scope : $"Выключена · {scope}";
         StateLabel = !Enabled ? "Выключена" : BroadcastProfileId is { } id && id != appliedProfileId
             ? "Ждёт профиль" : "В расписании";
         OnPropertyChanged(nameof(ScheduleSummary));

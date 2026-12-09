@@ -2,6 +2,7 @@
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using KeepShell.Views;
 using PoproshaykaBot.Wpf.ViewModels;
@@ -59,16 +60,42 @@ public partial class AutoMessagesPageView : UserControl, IView<AutoMessagesPageV
         }));
     }
 
+    private void OnConditionClick(object sender, MouseButtonEventArgs args)
+    {
+        if (args.OriginalSource is DependencyObject source && ItemsControl.ContainerFromElement(ConditionChoices, source) is ListBoxItem)
+            CloseConditionChoices();
+    }
+
+    private void OnConditionKeyDown(object sender, KeyEventArgs args)
+    {
+        if (args.Key is Key.Enter or Key.Escape)
+        {
+            CloseConditionChoices();
+            args.Handled = true;
+        }
+    }
+
+    private void CloseConditionChoices()
+    {
+        if (DataContext is not AutoMessagesPageViewModel page) return;
+        page.IsChoosingCondition = false;
+        if (ConditionToggle.IsVisible) ConditionToggle.Focus();
+        else BroadcastName.Focus();
+    }
+
     private void OnPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(AutoMessagesPageViewModel.IsEditingBroadcast))
+        if (args.PropertyName == nameof(AutoMessagesPageViewModel.SelectedBroadcast))
+        {
+            ShowSelectedRule(BroadcastRows);
+            ContentScroll.ScrollToTop();
+        }
+
+        if (args.PropertyName == nameof(AutoMessagesPageViewModel.IsChoosingCondition) && sender is AutoMessagesPageViewModel { IsChoosingCondition: true })
         {
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
-                if (!IsLoaded || DataContext is not AutoMessagesPageViewModel { IsBroadcast: true } page) return;
-                if (page.IsEditingBroadcast) BroadcastName.Focus();
-                else if (EditBroadcastButton.IsVisible) EditBroadcastButton.Focus();
-                ContentScroll.ScrollToTop();
+                if (ConditionChoices.IsVisible) ConditionChoices.BringIntoView();
             }));
         }
 

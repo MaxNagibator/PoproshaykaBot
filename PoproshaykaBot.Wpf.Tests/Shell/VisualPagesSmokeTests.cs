@@ -308,31 +308,42 @@ public sealed class VisualPagesSmokeTests
             using var host = VisualTestHost.Show(CreateHostWindow(view), 970, 1050);
             host.Settle();
             var rows = (ListBox)view.FindName("BroadcastRows");
-            var segments = (ListBox)view.FindName("ProfileSegments");
+            var choices = (ListBox)view.FindName("ConditionChoices");
+            var toggle = (System.Windows.Controls.Primitives.ToggleButton)view.FindName("ConditionToggle");
+            var editor = (TextBox)view.FindName("BroadcastMessage");
             rows.SelectedIndex = 1;
             host.Settle();
-            Assert.That(rows.IsVisible, Is.True);
-            Assert.That(segments.IsVisible, Is.False);
-            page.EditBroadcastCommand.Execute(null);
+            Assert.That(rows.IsVisible && editor.IsVisible, Is.True);
+            Assert.That(rows.TranslatePoint(new Point(rows.ActualWidth, 0), view).X,
+                Is.LessThan(editor.TranslatePoint(new Point(0, 0), view).X));
+            Assert.That(editor.Text, Is.EqualTo("До правки"));
+            Assert.That(page.ConditionText, Does.Contain("только при профиле «Турниры»"));
+            Assert.That(choices.IsVisible, Is.False);
+            toggle.IsChecked = true;
             host.Settle();
-            Assert.That(rows.IsVisible, Is.False);
-            Assert.That(segments.IsVisible, Is.True);
+            Assert.That(choices.IsVisible, Is.True);
             var search = (TextBox)view.FindName("ProfileSearchBox");
             search.Text = "Муз";
             host.Settle();
-            Assert.That(segments.Items.Cast<BroadcastProfileChoice>().Select(p => p.Name),
-                Is.EquivalentTo(new[] { "Все профили", "Турниры", "Музыка" }));
+            Assert.That(choices.Items.Cast<BroadcastProfileChoice>().Select(p => p.Name),
+                Is.EquivalentTo(new[] { "Без ограничения", "Турниры", "Музыка" }));
             Assert.That(page.HasUnsavedChanges, Is.False);
-            segments.SelectedItem = segments.Items.Cast<BroadcastProfileChoice>().Single(p => p.Name == "Музыка");
+            choices.SelectedItem = choices.Items.Cast<BroadcastProfileChoice>().Single(p => p.Name == "Музыка");
             Assert.That(page.SelectedBroadcast!.ScheduleSummary, Does.Contain("Музыка"));
+            toggle.IsChecked = true;
             search.Clear();
             host.Settle();
-            segments.SelectedItem = segments.Items.Cast<BroadcastProfileChoice>().Single(p => p.Id == other);
+            choices.SelectedItem = choices.Items.Cast<BroadcastProfileChoice>().Single(p => p.Id == other);
             Assert.That(page.SelectedBroadcast.ScheduleSummary, Does.Contain("Турниры · Ждёт профиль"));
             var id = page.SelectedBroadcast.Id;
             page.Enabled = true;
-            page.SelectedBroadcast.MessageTemplate = "После {counter}";
-            page.ShowScheduleCommand.Execute(null);
+            editor.Text = "После {counter}";
+            rows.SelectedIndex = 0;
+            host.Settle();
+            Assert.That(page.ConditionText, Is.EqualTo("Отправлять независимо от профиля."));
+            rows.SelectedIndex = 1;
+            host.Settle();
+            Assert.That(editor.Text, Is.EqualTo("После {counter}"));
             Assert.That(page.Preview, Is.EqualTo("После 3"));
             Assert.That(page.HasUnsavedChanges, Is.True);
             page.Broadcasts[0].Enabled = false;
@@ -343,7 +354,7 @@ public sealed class VisualPagesSmokeTests
             {
                 Assert.That(page.SelectedBroadcast!.Id, Is.EqualTo(id));
                 Assert.That(rows.SelectedIndex, Is.EqualTo(1));
-                Assert.That(((BroadcastProfileChoice)segments.SelectedItem).Id, Is.EqualTo(other));
+                Assert.That(((BroadcastProfileChoice)choices.SelectedItem).Id, Is.EqualTo(other));
                 Assert.That(errors.Count, Is.Zero, () => errors.Report);
                 Assert.That(page.Broadcasts[0].ScheduleSummary, Does.Contain("Выключена"));
                 Assert.That(page.Preview, Is.EqualTo("После 3"));
@@ -355,22 +366,30 @@ public sealed class VisualPagesSmokeTests
             });
             page.AddBroadcastCommand.Execute(null);
             var added = page.SelectedBroadcast!;
-            Assert.That(page.IsEditingBroadcast, Is.True);
-            page.ShowScheduleCommand.Execute(null);
+            Assert.That(rows.SelectedItem, Is.SameAs(added));
             page.SelectedBroadcast = page.Broadcasts[0];
             Assert.That(page.TrySaveDraft(), Is.False);
-            Assert.That(page.IsEditingBroadcast, Is.True);
+            Assert.That(editor.IsVisible, Is.True);
             Assert.That(page.SelectedBroadcast, Is.SameAs(added));
             var missing = Guid.NewGuid();
             added.BroadcastProfileId = missing;
             Assert.That(page.SelectedProfileChoice?.IsMissing, Is.True);
             Assert.That(added.ScopeLabel, Is.EqualTo("Профиль удалён"));
-            page.ShowScheduleCommand.Execute(null);
+            Assert.That(page.ConditionText, Does.Contain("профиль удалён"));
             page.SelectedBroadcast = page.Broadcasts[0];
             Assert.That(page.VisibleProfileChoices.Any(choice => choice.Id == missing), Is.False);
             page.RevertCommand.Execute(null);
             Assert.That(page.Broadcasts, Has.Count.EqualTo(2));
-            Assert.That(page.ShowsSchedule, Is.True);
+            Assert.That(rows.IsVisible && editor.IsVisible, Is.True);
+            page.RemoveBroadcastCommand.Execute(null);
+            page.RemoveBroadcastCommand.Execute(null);
+            host.Settle();
+            Assert.That(editor.IsVisible, Is.False);
+            Assert.That(page.SelectedBroadcast, Is.Null);
+            page.AddBroadcastCommand.Execute(null);
+            host.Settle();
+            Assert.That(editor.IsVisible, Is.True);
+            Assert.That(errors.Count, Is.Zero, () => errors.Report);
         }
         finally
         {

@@ -19,7 +19,10 @@ using PoproshaykaBot.Wpf.Infrastructure.Platforms;
 namespace PoproshaykaBot.Wpf.ViewModels;
 
 public sealed record BotMessageOption(string Key, string Group, string Title);
-public sealed record BroadcastProfileChoice(Guid? Id, string Name, bool IsMissing = false);
+public sealed record BroadcastProfileChoice(Guid? Id, string Name, bool IsMissing = false)
+{
+    public string Label => Id is null ? Name : $"Только при профиле «{Name}»";
+}
 
 public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsavedChangesPage, IDisposable
 {
@@ -65,6 +68,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private string? _availabilityText;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SendHint))]
     private string _broadcastStatus = string.Empty;
 
     [ObservableProperty]
@@ -81,11 +85,26 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private string _profileSearch = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsSchedule))]
-    private bool _isEditingBroadcast;
+    private bool _isChoosingCondition;
 
-    public bool ShowsSchedule => IsBroadcast && !IsEditingBroadcast;
-    public bool SingleProfileScope => _profileChoices.Count == 1 && SelectedBroadcast?.BroadcastProfileId is null;
+    public bool CanChooseCondition => _profileChoices.Count > 1 || SelectedBroadcast?.BroadcastProfileId is not null;
+    public string SendHint => HasUnsavedChanges ? "Перед отправкой сохраните изменения расписания." : BroadcastStatus;
+    public string TimerLabel => _scheduler.IsActive ? "Таймер работает" : "Таймер остановлен";
+    public string ConditionText => SelectedProfileChoice switch
+    {
+        { IsMissing: true } => "Публикация приостановлена: профиль удалён.",
+        { Id: not null } choice => $"Отправлять только при профиле «{choice.Name}».",
+        _ => "Отправлять независимо от профиля.",
+    };
+    public string ConditionHint => SelectedProfileChoice switch
+    {
+        { IsMissing: true } => "Выберите другой профиль или снимите ограничение.",
+        { Id: null } => "В том числе когда профиль не выбран.",
+        { Id: var id } when id == _effectiveProfileId => "Условие совпадает с текущим профилем.",
+        _ when _effectiveProfileId is { } active && _profileChoices.FirstOrDefault(choice => choice.Id == active) is { } current
+            => $"Сейчас активен профиль «{current.Name}» — это сообщение будет пропущено.",
+        _ => "Сейчас профиль не применён — это сообщение будет пропущено.",
+    };
     public bool CanSearchProfiles => _profileChoices.Count > 4;
 
     public IReadOnlyList<BroadcastProfileChoice> VisibleProfileChoices
@@ -93,11 +112,9 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         get
         {
             var selected = SelectedProfileChoice;
-            if (string.IsNullOrWhiteSpace(ProfileSearch) && selected is not { IsMissing: true }) return _profileChoices;
-            var choices = _profileChoices.Where(choice => choice.Id is null || choice == selected
-                || choice.Name.Contains(ProfileSearch.Trim(), StringComparison.CurrentCultureIgnoreCase));
-            // Сохраняем старое назначение, но не предлагаем удалённый профиль другим рассылкам.
-            return selected is { IsMissing: true } ? [.. choices, selected] : [.. choices];
+            if (string.IsNullOrWhiteSpace(ProfileSearch)) return _profileChoices;
+            return [.. _profileChoices.Where(choice => choice.Id is null || choice == selected
+                || choice.Name.Contains(ProfileSearch.Trim(), StringComparison.CurrentCultureIgnoreCase))];
         }
     }
 
@@ -107,7 +124,8 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             ?? new(item.BroadcastProfileId, "Профиль удалён", IsMissing: true);
         set
         {
-            if (!_loading && value != null && SelectedBroadcast is { } item) item.BroadcastProfileId = value.Id;
+            if (_loading || value is null || SelectedBroadcast is not { } item || item.BroadcastProfileId == value.Id) return;
+            item.BroadcastProfileId = value.Id;
         }
     }
 
@@ -130,6 +148,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         _events = events;
         _logger = logger;
         Options = [.. _rules.Values.Select(rule => new BotMessageOption(rule.Key, rule.Group, rule.Title))];
+        OtherOptions = [.. Options.Where(option => option.Key != "broadcast")];
         _activeOption = _selectedOption = Options[0];
 
         _subscriptions =
@@ -148,6 +167,16 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     public IReadOnlyList<BotMessageOption> Options { get; }
 
+    public IReadOnlyList<BotMessageOption> OtherOptions { get; }
+    public BotMessageOption? SelectedOtherOption
+    {
+        get => IsBroadcast ? null : SelectedOption;
+        set { if (value is not null) SelectedOption = value; }
+    }
+
+    [RelayCommand]
+    private void OpenSchedule() => TryOpen("broadcast");
+
     private BotMessageRule Rule => _rules[_activeOption.Key];
 
     public string Trigger => Rule.Trigger;
@@ -155,6 +184,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     public bool HasInterval => Rule.IntervalLabel is not null;
     public string IntervalLabel => Rule.IntervalLabel ?? string.Empty;
     public bool IsBroadcast => Rule.Audience == BotMessageAudience.ProfileTargets;
+    public string SaveLabel => IsBroadcast ? "Сохранить расписание" : "Сохранить";
     public bool IsSingleMessage => !IsBroadcast;
     public bool IsFarewell => _activeOption.Key == "farewell";
     public bool CanRestoreDefaults => Rule.DefaultEnabled.HasValue;
@@ -233,6 +263,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             _restoringSelection = true;
             SelectedOption = _activeOption;
             _restoringSelection = false;
+            OnPropertyChanged(nameof(SelectedOtherOption));
             return;
         }
 
@@ -252,7 +283,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     private void Load()
     {
-        IsEditingBroadcast = false;
+        IsChoosingCondition = false;
         _loading = true;
         _saved = Rule.Read();
         Enabled = _saved.Enabled;
@@ -274,8 +305,9 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         OnPropertyChanged(nameof(IntervalHint));
         OnPropertyChanged(nameof(HasInterval));
         OnPropertyChanged(nameof(IsBroadcast));
-        OnPropertyChanged(nameof(ShowsSchedule));
+        OnPropertyChanged(nameof(SelectedOtherOption));
         OnPropertyChanged(nameof(IsSingleMessage));
+        OnPropertyChanged(nameof(SaveLabel));
         OnPropertyChanged(nameof(IsFarewell));
         OnPropertyChanged(nameof(Placeholders));
         OnPropertyChanged(nameof(Preview));
@@ -313,6 +345,8 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
                 break;
         }
 
+        OnPropertyChanged(nameof(TimerLabel));
+        OnPropertyChanged(nameof(ConditionHint));
         var selected = SelectedBroadcast;
         var next = selected == null ? null : _scheduler.GetNextBroadcastTime(selected.Id);
         var profileName = SelectedProfileChoice?.Name;
@@ -354,13 +388,11 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     partial void OnSelectedBroadcastChanged(ScheduledBroadcastItemViewModel? value)
     {
+        IsChoosingCondition = false;
         ProfileSearch = string.Empty;
-        OnPropertyChanged(nameof(VisibleProfileChoices));
-        OnPropertyChanged(nameof(SingleProfileScope));
+        NotifyCondition();
         OnPropertyChanged(nameof(Preview));
-        OnPropertyChanged(nameof(SelectedProfileChoice));
         if (!_loading) RefreshRuntime();
-        EditBroadcastCommand.NotifyCanExecuteChanged();
         RemoveBroadcastCommand.NotifyCanExecuteChanged();
         SendNowCommand.NotifyCanExecuteChanged();
     }
@@ -373,6 +405,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         }
 
         OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(SendHint));
         SaveCommand.NotifyCanExecuteChanged();
         RevertCommand.NotifyCanExecuteChanged();
         SendNowCommand.NotifyCanExecuteChanged();
@@ -466,11 +499,10 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         ? _scheduler.ManualSendAsync(item.Id)
         : Task.CompletedTask;
 
-    [RelayCommand(CanExecute = nameof(HasSelection))]
-    private void EditBroadcast() => IsEditingBroadcast = true;
-
-    [RelayCommand]
-    private void ShowSchedule() => IsEditingBroadcast = false;
+    partial void OnIsChoosingConditionChanged(bool value)
+    {
+        if (!value) ProfileSearch = string.Empty;
+    }
 
     [RelayCommand]
     private void AddBroadcast()
@@ -486,7 +518,6 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         AttachBroadcast(item);
         Broadcasts.Add(item);
         SelectedBroadcast = item;
-        IsEditingBroadcast = true;
         NotifyDraft();
     }
 
@@ -500,7 +531,6 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             return;
         }
 
-        IsEditingBroadcast = false;
         var index = Broadcasts.IndexOf(item);
         item.PropertyChanged -= OnBroadcastChanged;
         Broadcasts.Remove(item);
@@ -530,7 +560,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     private void LoadBroadcastProfileChoices()
     {
-        var choices = new List<BroadcastProfileChoice> { new(null, "Все профили") };
+        var choices = new List<BroadcastProfileChoice> { new(null, "Без ограничения") };
         foreach (var profile in _profiles.Load().Profiles.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             choices.Add(new(profile.Id, profile.Name));
@@ -539,10 +569,18 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         _profileChoices = choices;
         if (!CanSearchProfiles) ProfileSearch = string.Empty;
         OnPropertyChanged(nameof(CanSearchProfiles));
-        OnPropertyChanged(nameof(VisibleProfileChoices));
-        OnPropertyChanged(nameof(SingleProfileScope));
-        OnPropertyChanged(nameof(SelectedProfileChoice));
+        NotifyCondition();
         foreach (var item in Broadcasts) UpdateSummary(item);
+    }
+
+    private void NotifyCondition()
+    {
+        if (!CanChooseCondition) IsChoosingCondition = false;
+        OnPropertyChanged(nameof(VisibleProfileChoices));
+        OnPropertyChanged(nameof(SelectedProfileChoice));
+        OnPropertyChanged(nameof(CanChooseCondition));
+        OnPropertyChanged(nameof(ConditionText));
+        OnPropertyChanged(nameof(ConditionHint));
     }
 
     private void AttachBroadcast(ScheduledBroadcastItemViewModel item)
@@ -554,19 +592,17 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private void UpdateSummary(ScheduledBroadcastItemViewModel item)
     {
         var profile = _profileChoices.FirstOrDefault(choice => choice.Id == item.BroadcastProfileId);
-        item.UpdateSummary(profile?.Name ?? "Профиль удалён", _effectiveProfileId);
+        item.UpdateSummary(profile?.Name, _effectiveProfileId);
     }
 
     private void OnBroadcastChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ScheduledBroadcastItemViewModel.ScheduleSummary) or nameof(ScheduledBroadcastItemViewModel.StateLabel) or nameof(ScheduledBroadcastItemViewModel.ScopeLabel) or nameof(ScheduledBroadcastItemViewModel.DisplayName)) return;
+        if (e.PropertyName is nameof(ScheduledBroadcastItemViewModel.RailHint) or nameof(ScheduledBroadcastItemViewModel.ScheduleSummary) or nameof(ScheduledBroadcastItemViewModel.StateLabel) or nameof(ScheduledBroadcastItemViewModel.ScopeLabel) or nameof(ScheduledBroadcastItemViewModel.DisplayName)) return;
         if (sender is ScheduledBroadcastItemViewModel item && e.PropertyName is nameof(item.Interval) or nameof(item.Enabled) or nameof(item.BroadcastProfileId))
             UpdateSummary(item);
         if (e.PropertyName == nameof(ScheduledBroadcastItemViewModel.BroadcastProfileId))
         {
-            OnPropertyChanged(nameof(VisibleProfileChoices));
-            OnPropertyChanged(nameof(SingleProfileScope));
-            OnPropertyChanged(nameof(SelectedProfileChoice));
+            NotifyCondition();
         }
         if (e.PropertyName == nameof(ScheduledBroadcastItemViewModel.MessageTemplate)) OnPropertyChanged(nameof(Preview));
         if (!_loading && e.PropertyName is nameof(ScheduledBroadcastItemViewModel.Enabled) or nameof(ScheduledBroadcastItemViewModel.BroadcastProfileId)) RefreshRuntime();
@@ -585,7 +621,6 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
                 || interval < 1 || interval > BroadcastScheduler.MaximumIntervalMinutes)
             {
                 SelectedBroadcast = item;
-                IsEditingBroadcast = true;
                 Notice = $"Для «{item.DisplayName}» укажите целый интервал от 1 до {BroadcastScheduler.MaximumIntervalMinutes} минут.";
                 return false;
             }
@@ -593,7 +628,6 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             if (string.IsNullOrWhiteSpace(item.MessageTemplate))
             {
                 SelectedBroadcast = item;
-                IsEditingBroadcast = true;
                 Notice = $"У рассылки «{item.DisplayName}» пустой текст.";
                 return false;
             }
