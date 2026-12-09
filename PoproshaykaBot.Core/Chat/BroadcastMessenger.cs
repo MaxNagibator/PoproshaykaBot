@@ -50,12 +50,15 @@ public sealed class BroadcastMessenger(
         => SendCore(messageFactory, platforms, category, trackDelivery: false);
 
     public BroadcastSendResult SendTracked(
-        Func<IChatPlatform, string?> messageFactory, IReadOnlySet<StreamingPlatform> platforms, ChatSendCategory category)
-        => SendCore(messageFactory, platforms, category, trackDelivery: true);
+        Func<IChatPlatform, string?> messageFactory,
+        IReadOnlySet<StreamingPlatform> platforms,
+        ChatSendCategory category,
+        CommandResponseMark? commandResponse = null)
+        => SendCore(messageFactory, platforms, category, trackDelivery: true, commandResponse);
 
     private BroadcastSendResult SendCore(
         Func<IChatPlatform, string?> messageFactory, IReadOnlySet<StreamingPlatform>? platforms,
-        ChatSendCategory category, bool trackDelivery)
+        ChatSendCategory category, bool trackDelivery, CommandResponseMark? commandResponse = null)
     {
         ArgumentNullException.ThrowIfNull(messageFactory);
 
@@ -101,7 +104,7 @@ public sealed class BroadcastMessenger(
                 continue;
             }
 
-            var receipt = adapter.Messenger.SendTracked(text, category);
+            var receipt = adapter.Messenger.SendTracked(text, category, commandResponse);
             results[adapter.Id] = receipt.EnqueueResult;
             if (receipt.Delivery is { } delivery)
             {

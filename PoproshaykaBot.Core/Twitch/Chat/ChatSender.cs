@@ -146,10 +146,10 @@ public sealed class ChatSender(
         return Enqueue(message, replyParentMessageId, commandResponse, null, origin);
     }
 
-    public TrackedChatSend EnqueueTracked(string message)
+    public TrackedChatSend EnqueueTracked(string message, CommandResponseMark? commandResponse = null)
     {
         List<Task<ChatDeliveryStatus>> parts = [];
-        var result = Enqueue(message, null, null, null, null, parts);
+        var result = Enqueue(message, null, commandResponse, null, null, parts);
         return new(result, result == ChatEnqueueResult.Queued ? AggregateDeliveryAsync(parts) : null);
     }
 

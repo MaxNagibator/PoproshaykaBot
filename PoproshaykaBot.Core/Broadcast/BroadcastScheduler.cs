@@ -1,9 +1,11 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Broadcasting;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings;
+using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Twitch.Chat;
 using System.Diagnostics.CodeAnalysis;
 
@@ -18,7 +20,8 @@ public sealed class BroadcastScheduler(
     SettingsManager settingsManager,
     IEventBus eventBus,
     TimeProvider timeProvider,
-    ILogger<BroadcastScheduler> logger)
+    ILogger<BroadcastScheduler> logger,
+    BroadcastProfilesStore? profilesStore = null)
     : IBroadcastScheduler, IAsyncDisposable
 {
     public const int MaximumIntervalMinutes = (int)((uint.MaxValue - 1) / 60_000);
@@ -31,9 +34,11 @@ public sealed class BroadcastScheduler(
     private string? _lastError;
     private long _dispatchVersion;
     private Dictionary<StreamingPlatform, BroadcastPlatformDelivery> _lastDispatch = [];
+    private readonly Dictionary<Guid, int> _sentPerBroadcast = [];
+    private readonly Dictionary<Guid, DateTime> _nextBroadcasts = [];
 
     private TimeSpan _interval = TimeSpan.FromMinutes(15);
-    private PeriodicTimer? _timer;
+    private List<PeriodicTimer> _timers = [];
     private string? _channel;
     private bool _disposed;
     private Task? _runnerTask;
@@ -97,7 +102,7 @@ public sealed class BroadcastScheduler(
         }
 
         CancellationTokenSource? previousCts;
-        PeriodicTimer? previousTimer;
+        List<PeriodicTimer> previousTimers;
 
         lock (_stateLock)
         {
@@ -105,23 +110,34 @@ public sealed class BroadcastScheduler(
             _lastError = null;
             _runEpoch++;
             Interlocked.Exchange(ref _sentMessagesCount, 0);
+            _sentPerBroadcast.Clear();
+            _nextBroadcasts.Clear();
 
-            var minutes = Math.Clamp(settingsManager.Current.Twitch.AutoBroadcast.BroadcastIntervalMinutes, 1, MaximumIntervalMinutes);
+            var broadcasts = GetEnabledBroadcasts();
+            var minutes = broadcasts.Count > 0 ? broadcasts.Min(item => item.IntervalMinutes) : 15;
             _interval = TimeSpan.FromMinutes(minutes);
 
-            logger.LogInformation("Рассылка запущена для канала {Channel}. Интервал: {IntervalMinutes} мин", _channel, minutes);
+            logger.LogInformation("Рассылка запущена для канала {Channel}. Активных сообщений: {BroadcastCount}", _channel, broadcasts.Count);
 
             previousCts = _stopCts;
             _stopCts = new();
 
-            previousTimer = _timer;
-            var loopTimer = new PeriodicTimer(_interval, timeProvider);
-            _timer = loopTimer;
+            previousTimers = _timers;
+            _timers = broadcasts.Select(item => new PeriodicTimer(TimeSpan.FromMinutes(item.IntervalMinutes), timeProvider)).ToList();
 
-            NextBroadcastTime = timeProvider.GetLocalNow().DateTime + _interval;
+            var now = timeProvider.GetLocalNow().DateTime;
+            foreach (var item in broadcasts)
+            {
+                _nextBroadcasts[item.Id] = now.AddMinutes(item.IntervalMinutes);
+            }
+            NextBroadcastTime = _nextBroadcasts.Values.DefaultIfEmpty().Min();
+            if (_nextBroadcasts.Count == 0)
+            {
+                NextBroadcastTime = null;
+            }
 
             var previousTask = _runnerTask;
-            _runnerTask = RunLoopAsync(previousTask, _runEpoch, _channel, loopTimer, _stopCts.Token);
+            _runnerTask = RunLoopsAsync(previousTask, _runEpoch, _channel, broadcasts, _timers, _stopCts.Token);
         }
 
         if (previousCts is not null)
@@ -130,7 +146,10 @@ public sealed class BroadcastScheduler(
             previousCts.Dispose();
         }
 
-        previousTimer?.Dispose();
+        foreach (var timer in previousTimers)
+        {
+            timer.Dispose();
+        }
 
         PublishStateChanged();
     }
@@ -146,6 +165,8 @@ public sealed class BroadcastScheduler(
             _channel = null;
             _runEpoch++;
             Interlocked.Exchange(ref _sentMessagesCount, 0);
+            _sentPerBroadcast.Clear();
+            _nextBroadcasts.Clear();
             NextBroadcastTime = null;
             ctsToCancel = _stopCts;
             _stopCts = null;
@@ -162,6 +183,29 @@ public sealed class BroadcastScheduler(
 
     public Task ManualSendAsync()
     {
+        foreach (var item in GetEnabledBroadcasts())
+        {
+            ManualSend(item);
+        }
+
+        PublishStateChanged();
+        return Task.CompletedTask;
+    }
+
+    public Task ManualSendAsync(Guid broadcastId)
+    {
+        var item = GetEnabledBroadcasts().FirstOrDefault(candidate => candidate.Id == broadcastId);
+        if (item is not null)
+        {
+            ManualSend(item);
+            PublishStateChanged();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void ManualSend(ScheduledBroadcastMessage item)
+    {
         string? currentChannel;
         lock (_stateLock)
         {
@@ -173,12 +217,10 @@ public sealed class BroadcastScheduler(
         if (string.IsNullOrWhiteSpace(currentChannel))
         {
             logger.LogWarning("Ручная отправка отменена: канал не установлен или пуст");
-            return Task.CompletedTask;
+            return;
         }
 
-        TrySend(currentChannel, true);
-        PublishStateChanged();
-        return Task.CompletedTask;
+        TrySend(item, currentChannel, true);
     }
 
     public async ValueTask DisposeAsync()
@@ -194,8 +236,11 @@ public sealed class BroadcastScheduler(
 
         lock (_stateLock)
         {
-            _timer?.Dispose();
-            _timer = null;
+            foreach (var timer in _timers)
+            {
+                timer.Dispose();
+            }
+            _timers = [];
             _stopCts?.Dispose();
             _stopCts = null;
         }
@@ -217,10 +262,22 @@ public sealed class BroadcastScheduler(
         logger.LogDebug("Освобождение ресурсов планировщика успешно завершено");
     }
 
-    private ChatEnqueueResult TrySend(string channel, bool manual, int? expectedEpoch = null)
+    private ChatEnqueueResult TrySend(
+        ScheduledBroadcastMessage broadcast,
+        string channel,
+        bool manual,
+        int? expectedEpoch = null)
     {
         lock (_sendLock)
         {
+            if (!MatchesActiveProfile(broadcast))
+            {
+                logger.LogDebug(
+                    "Рассылка {BroadcastName} пропущена: активный профиль не соответствует выбранному",
+                    broadcast.Name);
+                return ChatEnqueueResult.NotConnected;
+            }
+
             int epoch;
             int number;
 
@@ -232,14 +289,21 @@ public sealed class BroadcastScheduler(
                 }
 
                 epoch = _runEpoch;
-                number = _sentMessagesCount + 1;
+                number = _sentPerBroadcast.GetValueOrDefault(broadcast.Id) + 1;
             }
 
             var targetPlatforms = platformTargetsProvider.GetTargetPlatforms();
+            var target = CommandResponseTarget.Chat;
+            if (broadcast.ShowInOverlay)
+            {
+                target |= CommandResponseTarget.Overlay;
+            }
+            var mark = new CommandResponseMark($"broadcast:{broadcast.Id:N}", target);
             var sendResult = messenger.SendTracked(
-                platform => GetMessage(number, platform),
+                platform => GetMessage(broadcast, number, platform),
                 targetPlatforms,
-                ChatSendCategory.ScheduledBroadcast);
+                ChatSendCategory.ScheduledBroadcast,
+                mark);
 
             long? version = null;
             lock (_stateLock)
@@ -251,7 +315,8 @@ public sealed class BroadcastScheduler(
                         new BroadcastPlatformDelivery(entry.Value, sendResult.Deliveries?.ContainsKey(entry.Key) == true));
                     if (sendResult.AnyQueued)
                     {
-                        Interlocked.Exchange(ref _sentMessagesCount, number);
+                        _sentPerBroadcast[broadcast.Id] = number;
+                        Interlocked.Increment(ref _sentMessagesCount);
                         _lastBroadcastAt = timeProvider.GetUtcNow();
                     }
                 }
@@ -334,12 +399,11 @@ public sealed class BroadcastScheduler(
         PublishStateChanged();
     }
 
-    private string GetMessage(int counter, IChatPlatform platform)
+    private static string GetMessage(ScheduledBroadcastMessage broadcast, int counter, IChatPlatform platform)
     {
-        var template = settingsManager.Current.Twitch.AutoBroadcast.BroadcastMessageTemplate;
         var info = platform.StreamStatus.GetSnapshot().Stream;
 
-        return MessageTemplate.For(template)
+        return MessageTemplate.For(broadcast.MessageTemplate)
             .With("counter", counter.ToString())
             .With("title", info?.Title)
             .With("game", info?.GameName)
@@ -348,7 +412,13 @@ public sealed class BroadcastScheduler(
     }
 
     [SuppressMessage("Minor Code Smell", "S6667", Justification = "Отмена по CancellationToken – штатный ход, стек исключения диагностики не добавляет.")]
-    private async Task RunLoopAsync(Task? previousTask, int loopEpoch, string loopChannel, PeriodicTimer loopTimer, CancellationToken cancellationToken)
+    private async Task RunLoopsAsync(
+        Task? previousTask,
+        int loopEpoch,
+        string loopChannel,
+        IReadOnlyList<ScheduledBroadcastMessage> broadcasts,
+        IReadOnlyList<PeriodicTimer> timers,
+        CancellationToken cancellationToken)
     {
         if (previousTask != null)
         {
@@ -367,51 +437,13 @@ public sealed class BroadcastScheduler(
             }
         }
 
-        logger.LogDebug("Фоновый цикл рассылки запущен для канала {Channel}", loopChannel);
+        logger.LogDebug("Фоновые циклы рассылки запущены для канала {Channel}", loopChannel);
 
         try
         {
-            while (await loopTimer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
-            {
-                string? currentChannel;
-                lock (_stateLock)
-                {
-                    if (_runEpoch != loopEpoch)
-                    {
-                        break;
-                    }
-
-                    currentChannel = _channel;
-                }
-
-                if (string.IsNullOrWhiteSpace(currentChannel))
-                {
-                    logger.LogWarning("Прерывание фонового цикла: имя канала сброшено или пустое");
-                    break;
-                }
-
-                var attempt = TrySend(currentChannel, false, loopEpoch);
-
-                var stillCurrent = false;
-                lock (_stateLock)
-                {
-                    if (_runEpoch == loopEpoch)
-                    {
-                        stillCurrent = true;
-                        if (attempt is not ChatEnqueueResult.EmptyMessage)
-                        {
-                            NextBroadcastTime = timeProvider.GetLocalNow().DateTime + _interval;
-                        }
-                    }
-                }
-
-                if (!stillCurrent)
-                {
-                    break;
-                }
-
-                PublishStateChanged();
-            }
+            var loops = broadcasts.Select((item, index) =>
+                RunBroadcastLoopAsync(item, timers[index], loopEpoch, cancellationToken));
+            await Task.WhenAll(loops).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -427,7 +459,75 @@ public sealed class BroadcastScheduler(
             logger.LogError(ex, "Критическая ошибка в фоновом цикле рассылки для канала {Channel}", loopChannel);
         }
 
-        logger.LogDebug("Фоновый цикл рассылки завершен для канала {Channel}", loopChannel);
+        logger.LogDebug("Фоновые циклы рассылки завершены для канала {Channel}", loopChannel);
+    }
+
+    private async Task RunBroadcastLoopAsync(
+        ScheduledBroadcastMessage broadcast,
+        PeriodicTimer timer,
+        int loopEpoch,
+        CancellationToken cancellationToken)
+    {
+        while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+        {
+            string? currentChannel;
+            lock (_stateLock)
+            {
+                if (_runEpoch != loopEpoch)
+                {
+                    return;
+                }
+                currentChannel = _channel;
+            }
+
+            if (string.IsNullOrWhiteSpace(currentChannel))
+            {
+                logger.LogWarning("Прерывание фонового цикла: имя канала сброшено или пустое");
+                return;
+            }
+
+            var attempt = TrySend(broadcast, currentChannel, false, loopEpoch);
+            lock (_stateLock)
+            {
+                if (_runEpoch != loopEpoch)
+                {
+                    return;
+                }
+                if (attempt is not ChatEnqueueResult.EmptyMessage)
+                {
+                    _nextBroadcasts[broadcast.Id] = timeProvider.GetLocalNow().DateTime.AddMinutes(broadcast.IntervalMinutes);
+                    NextBroadcastTime = _nextBroadcasts.Values.Min();
+                }
+            }
+            PublishStateChanged();
+        }
+    }
+
+    private List<ScheduledBroadcastMessage> GetEnabledBroadcasts()
+    {
+        return settingsManager.Current.Twitch.AutoBroadcast.GetEffectiveBroadcasts()
+            .Where(item => item.Enabled && !string.IsNullOrWhiteSpace(item.MessageTemplate))
+            .Select(item => new ScheduledBroadcastMessage
+            {
+                Id = item.Id == Guid.Empty ? Guid.NewGuid() : item.Id,
+                Name = string.IsNullOrWhiteSpace(item.Name) ? "Рассылка" : item.Name.Trim(),
+                Enabled = true,
+                IntervalMinutes = Math.Clamp(item.IntervalMinutes, 1, MaximumIntervalMinutes),
+                MessageTemplate = item.MessageTemplate.Trim(),
+                ShowInOverlay = item.ShowInOverlay,
+                BroadcastProfileId = item.BroadcastProfileId,
+            })
+            .ToList();
+    }
+
+    private bool MatchesActiveProfile(ScheduledBroadcastMessage broadcast)
+    {
+        if (broadcast.BroadcastProfileId is null)
+        {
+            return true;
+        }
+
+        return profilesStore?.Load().LastAppliedProfileId == broadcast.BroadcastProfileId;
     }
 
     private void PublishStateChanged()

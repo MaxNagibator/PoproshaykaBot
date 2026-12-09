@@ -185,10 +185,15 @@ internal sealed class YouTubeMessenger(
             && PlatformAuthRoles.HasCredentials(settings.AccessToken, settings.RefreshToken);
     }
 
-    public TrackedChatSend SendTracked(string text, ChatSendCategory category)
+    public TrackedChatSend SendTracked(string text, ChatSendCategory category) => SendTracked(text, category, null);
+
+    public TrackedChatSend SendTracked(
+        string text,
+        ChatSendCategory category,
+        CommandResponseMark? commandResponse)
     {
         var completion = new TaskCompletionSource<ChatAccountSendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var result = Enqueue(text, null, category, null, null, null, completion);
+        var result = Enqueue(text, commandResponse, category, null, null, null, completion);
         return new(result, result == ChatEnqueueResult.Queued ? completion.Task : null);
     }
 

@@ -133,6 +133,15 @@ internal sealed class FakeChatPlatform : IChatPlatform
             return new(result, result == ChatEnqueueResult.Queued ? Delivery : null);
         }
 
+        public TrackedChatSend SendTracked(
+            string text,
+            ChatSendCategory category,
+            CommandResponseMark? commandResponse)
+        {
+            var result = Send(text, commandResponse, category);
+            return new(result, result == ChatEnqueueResult.Queued ? Delivery : null);
+        }
+
         public void Reply(
             string replyToMessageId,
             string callerDisplayName,

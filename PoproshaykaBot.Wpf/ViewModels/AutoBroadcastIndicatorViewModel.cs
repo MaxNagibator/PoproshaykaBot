@@ -152,7 +152,8 @@ public sealed partial class AutoBroadcastIndicatorViewModel : ObservableObject, 
             .Select(p => _platformRegistry.GetDisplayName(p))
             .ToArray();
         var targetsText = targets.Length > 0 ? string.Join(", ", targets) : "не выбраны";
-        var modeText = isAuto ? $"Авто (каждые {autoSettings.BroadcastIntervalMinutes} мин)" : "Ручной";
+        var activeMessages = autoSettings.GetEffectiveBroadcasts().Count(item => item.Enabled);
+        var modeText = isAuto ? $"Авто ({activeMessages} сообщ.)" : "Ручной";
         var statusLine = isActive
             ? (nextTime.HasValue ? $"Активна, следующая в {nextTime.Value:HH:mm:ss}" : "Активна")
             : (isAuto && !streamOnline ? "Ожидание эфира" : "Остановлена");

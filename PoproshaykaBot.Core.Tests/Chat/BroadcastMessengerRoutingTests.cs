@@ -2,6 +2,7 @@
 using NSubstitute;
 using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Chat.Handlers;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Broadcasting;
@@ -209,6 +210,105 @@ public sealed class BroadcastMessengerRoutingTests
             Assert.That(youtube.FakeMessenger.Sent.Select(x => x.Text), Is.EqualTo(new[] { "1: YouTube Title | Coding | 50" }));
             Assert.That(dualScheduler.SentMessagesCount, Is.EqualTo(1));
         });
+    }
+
+    [Test]
+    public async Task BroadcastScheduler_SendsEveryEnabledMessage_WithIndependentOverlayTarget()
+    {
+        var twitch = new FakeChatPlatform(StreamingPlatform.Twitch, "Twitch", isConnected: true);
+        var messenger = new BroadcastMessenger(new ChatPlatformRegistry([twitch]), NullLogger<BroadcastMessenger>.Instance);
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+        var settings = new AppSettings
+        {
+            Twitch =
+            {
+                AutoBroadcast =
+                {
+                    Broadcasts =
+                    [
+                        new() { Id = firstId, Name = "С оверлеем", MessageTemplate = "Первая {counter}", IntervalMinutes = 5, ShowInOverlay = true },
+                        new() { Id = secondId, Name = "Только чат", MessageTemplate = "Вторая {counter}", IntervalMinutes = 17, ShowInOverlay = false },
+                        new() { Name = "Выключена", MessageTemplate = "Не отправлять", Enabled = false },
+                    ],
+                },
+            },
+        };
+        var settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance, null);
+        settingsManager.Current.Returns(settings);
+
+        await using var scheduler = new BroadcastScheduler(
+            messenger,
+            new DefaultBroadcastPlatformTargetsProvider(),
+            settingsManager,
+            new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance),
+            TimeProvider.System,
+            NullLogger<BroadcastScheduler>.Instance);
+
+        scheduler.Start("chan");
+        await scheduler.ManualSendAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(twitch.FakeMessenger.Sent.Select(item => item.Text), Is.EqualTo(new[] { "Первая 1", "Вторая 1" }));
+            Assert.That(twitch.FakeMessenger.Sent[0].Mark?.Canonical, Is.EqualTo($"broadcast:{firstId:N}"));
+            Assert.That(twitch.FakeMessenger.Sent[0].Mark?.Target, Is.EqualTo(CommandResponseTarget.Chat | CommandResponseTarget.Overlay));
+            Assert.That(twitch.FakeMessenger.Sent[1].Mark?.Canonical, Is.EqualTo($"broadcast:{secondId:N}"));
+            Assert.That(twitch.FakeMessenger.Sent[1].Mark?.Target, Is.EqualTo(CommandResponseTarget.Chat));
+            Assert.That(scheduler.SentMessagesCount, Is.EqualTo(2));
+            Assert.That(scheduler.Interval, Is.EqualTo(TimeSpan.FromMinutes(5)));
+        });
+    }
+
+    [Test]
+    public async Task BroadcastScheduler_SendsProfileBroadcast_OnlyForSelectedActiveProfile()
+    {
+        var twitch = new FakeChatPlatform(StreamingPlatform.Twitch, "Twitch", isConnected: true);
+        var messenger = new BroadcastMessenger(new ChatPlatformRegistry([twitch]), NullLogger<BroadcastMessenger>.Instance);
+        var selectedProfileId = Guid.NewGuid();
+        var otherProfileId = Guid.NewGuid();
+        var settings = new AppSettings
+        {
+            Twitch =
+            {
+                AutoBroadcast =
+                {
+                    Broadcasts =
+                    [
+                        new()
+                        {
+                            Name = "Для выбранного профиля",
+                            MessageTemplate = "Профильная рассылка",
+                            BroadcastProfileId = selectedProfileId,
+                        },
+                    ],
+                },
+            },
+        };
+        var settingsManager = Substitute.For<SettingsManager>(NullLogger<SettingsManager>.Instance, null);
+        settingsManager.Current.Returns(settings);
+        var profilesStore = new BroadcastProfilesStore(
+            NullLogger<BroadcastProfilesStore>.Instance,
+            Path.Combine(_root, "broadcast-profiles.json"));
+        profilesStore.Save(new() { LastAppliedProfileId = otherProfileId });
+
+        await using var scheduler = new BroadcastScheduler(
+            messenger,
+            new DefaultBroadcastPlatformTargetsProvider(),
+            settingsManager,
+            new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance),
+            TimeProvider.System,
+            NullLogger<BroadcastScheduler>.Instance,
+            profilesStore);
+
+        scheduler.Start("chan");
+        await scheduler.ManualSendAsync();
+        Assert.That(twitch.FakeMessenger.Sent, Is.Empty);
+
+        profilesStore.Save(new() { LastAppliedProfileId = selectedProfileId });
+        await scheduler.ManualSendAsync();
+
+        Assert.That(twitch.FakeMessenger.Sent.Select(item => item.Text), Is.EqualTo(new[] { "Профильная рассылка" }));
     }
 
     [Test]
