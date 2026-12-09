@@ -1,4 +1,4 @@
-using CommunityToolkit.Mvvm.ComponentModel;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
 using PoproshaykaBot.Core.Broadcast;
 
 namespace PoproshaykaBot.Wpf.ViewModels;
@@ -38,6 +38,15 @@ public sealed partial class ScheduledBroadcastItemViewModel : ObservableObject
     private Guid? _broadcastProfileId;
 
     public string DisplayName => string.IsNullOrWhiteSpace(Name) ? "Без названия" : Name;
+
+    public string ScheduleSummary { get; private set => SetProperty(ref field, value); } = string.Empty;
+
+    internal void UpdateSummary(string profileName, Guid? appliedProfileId)
+    {
+        var state = !Enabled ? "Выключена" : BroadcastProfileId is { } id && id != appliedProfileId
+            ? "Ждёт профиль" : "В расписании";
+        ScheduleSummary = $"{Interval} мин · {profileName} · {state}";
+    }
 
     public ScheduledBroadcastMessage ToSettings(int interval) => new()
     {

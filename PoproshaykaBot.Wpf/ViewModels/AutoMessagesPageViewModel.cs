@@ -74,11 +74,21 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private ScheduledBroadcastItemViewModel? _selectedBroadcast;
 
     public ObservableCollection<ScheduledBroadcastItemViewModel> Broadcasts { get; } = [];
-    public ObservableCollection<BroadcastProfileChoice> BroadcastProfileChoices { get; } = [];
+    private IReadOnlyList<BroadcastProfileChoice> _profileChoices = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VisibleProfileChoices))]
+    private string _profileSearch = string.Empty;
+
+    public bool CanSearchProfiles => _profileChoices.Count > 4;
+    public IReadOnlyList<BroadcastProfileChoice> VisibleProfileChoices => string.IsNullOrWhiteSpace(ProfileSearch)
+        ? _profileChoices
+        : [.. _profileChoices.Where(choice => choice.Id == null || choice.Id == SelectedBroadcast?.BroadcastProfileId
+            || choice.Name.Contains(ProfileSearch.Trim(), StringComparison.CurrentCultureIgnoreCase))];
 
     public BroadcastProfileChoice? SelectedProfileChoice
     {
-        get => SelectedBroadcast is { } item ? BroadcastProfileChoices.FirstOrDefault(choice => choice.Id == item.BroadcastProfileId) : null;
+        get => SelectedBroadcast is { } item ? _profileChoices.FirstOrDefault(choice => choice.Id == item.BroadcastProfileId) : null;
         set
         {
             if (!_loading && value != null && SelectedBroadcast is { } item) item.BroadcastProfileId = value.Id;
@@ -111,7 +121,11 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             events.SubscribeOnUi<PlatformConnectionChanged>(_ => RefreshRuntime()),
             events.SubscribeOnUi<BroadcastSchedulerStateChanged>(_ => RefreshRuntime()),
             events.SubscribeOnUi<BroadcastProfileApplied>(_ => RefreshRuntime()),
-            events.SubscribeOnUi<BroadcastProfilesChanged>(_ => RefreshRuntime()),
+            events.SubscribeOnUi<BroadcastProfilesChanged>(_ =>
+            {
+                if (IsBroadcast) LoadBroadcastProfileChoices();
+                RefreshRuntime();
+            }),
         ];
         Load();
     }
@@ -229,8 +243,8 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         Interval = FormatInterval(_saved.Interval);
         if (IsBroadcast)
         {
-            LoadBroadcastProfileChoices();
             LoadBroadcasts();
+            LoadBroadcastProfileChoices();
         }
         Notice = null;
         _loading = false;
@@ -259,10 +273,14 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             case BotMessageAudience.ProfileTargets:
                 var profiles = _profiles.Load();
                 var profile = profiles.Profiles.FirstOrDefault(item => item.Id == profiles.LastAppliedProfileId);
-                _effectiveProfileId = profile?.Id;
+                if (_effectiveProfileId != profile?.Id)
+                {
+                    _effectiveProfileId = profile?.Id;
+                    foreach (var item in Broadcasts) UpdateSummary(item);
+                }
                 var targets = _targets.GetTargetPlatforms();
-                var source = profile is null ? "Профиль не применён" : $"Применён профиль «{profile.Name}»";
-                AudienceText = $"{source}. Цели: {FormatPlatforms(targets)}.";
+                var source = profile is null ? "Профиль не применён" : $"Текущий профиль: «{profile.Name}»";
+                AudienceText = $"{source}. Площадки: {FormatPlatforms(targets)}.";
                 AvailabilityText = FormatUnavailable(targets.Where(platform => !configured.Contains(platform)));
                 break;
             case BotMessageAudience.Twitch:
@@ -317,6 +335,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     partial void OnSelectedBroadcastChanged(ScheduledBroadcastItemViewModel? value)
     {
+        ProfileSearch = string.Empty;
         OnPropertyChanged(nameof(Preview));
         OnPropertyChanged(nameof(SelectedProfileChoice));
         if (!_loading) RefreshRuntime();
@@ -481,27 +500,45 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     private void LoadBroadcastProfileChoices()
     {
-        BroadcastProfileChoices.Clear();
-        BroadcastProfileChoices.Add(new(null, "Все профили"));
+        var choices = new List<BroadcastProfileChoice> { new(null, "Все профили") };
         foreach (var profile in _profiles.Load().Profiles.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            BroadcastProfileChoices.Add(new(profile.Id, profile.Name));
+            choices.Add(new(profile.Id, profile.Name));
         }
 
-        var knownIds = BroadcastProfileChoices.Where(choice => choice.Id.HasValue).Select(choice => choice.Id!.Value).ToHashSet();
-        foreach (var missingId in _settings.Current.Twitch.AutoBroadcast.Broadcasts
+        var knownIds = choices.Where(choice => choice.Id.HasValue).Select(choice => choice.Id!.Value).ToHashSet();
+        foreach (var missingId in Broadcasts
                      .Select(item => item.BroadcastProfileId)
                      .Where(id => id.HasValue && !knownIds.Contains(id.Value))
                      .Distinct())
         {
-            BroadcastProfileChoices.Add(new(missingId, $"Удалённый профиль ({missingId})"));
+            choices.Add(new(missingId, $"Удалённый профиль ({missingId})"));
         }
+        _profileChoices = choices;
+        if (!CanSearchProfiles) ProfileSearch = string.Empty;
+        OnPropertyChanged(nameof(CanSearchProfiles));
+        OnPropertyChanged(nameof(VisibleProfileChoices));
+        OnPropertyChanged(nameof(SelectedProfileChoice));
+        foreach (var item in Broadcasts) UpdateSummary(item);
     }
 
-    private void AttachBroadcast(ScheduledBroadcastItemViewModel item) => item.PropertyChanged += OnBroadcastChanged;
+    private void AttachBroadcast(ScheduledBroadcastItemViewModel item)
+    {
+        UpdateSummary(item);
+        item.PropertyChanged += OnBroadcastChanged;
+    }
+
+    private void UpdateSummary(ScheduledBroadcastItemViewModel item)
+    {
+        var profile = _profileChoices.FirstOrDefault(choice => choice.Id == item.BroadcastProfileId);
+        item.UpdateSummary(profile?.Name ?? "—", _effectiveProfileId);
+    }
 
     private void OnBroadcastChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(ScheduledBroadcastItemViewModel.ScheduleSummary) or nameof(ScheduledBroadcastItemViewModel.DisplayName)) return;
+        if (sender is ScheduledBroadcastItemViewModel item && e.PropertyName is nameof(item.Interval) or nameof(item.Enabled) or nameof(item.BroadcastProfileId))
+            UpdateSummary(item);
         if (e.PropertyName == nameof(ScheduledBroadcastItemViewModel.BroadcastProfileId)) OnPropertyChanged(nameof(SelectedProfileChoice));
         if (e.PropertyName == nameof(ScheduledBroadcastItemViewModel.MessageTemplate)) OnPropertyChanged(nameof(Preview));
         if (!_loading && e.PropertyName is nameof(ScheduledBroadcastItemViewModel.Enabled) or nameof(ScheduledBroadcastItemViewModel.BroadcastProfileId)) RefreshRuntime();

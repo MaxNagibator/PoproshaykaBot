@@ -181,7 +181,7 @@ public sealed class VisualPagesSmokeTests
             using var host = VisualTestHost.Show(CreateHostWindow(view), 760, 480);
             host.Settle();
 
-            var list = Descendants<ListBox>(view).Single();
+            var list = (ListBox)view.FindName("RulesList");
             var editor = Descendants<TextBox>(view).Single(box => AutomationProperties.GetName(box) == "Текст сообщения");
             editor.Text = "Привет, {username}!";
             host.Settle();
@@ -295,18 +295,48 @@ public sealed class VisualPagesSmokeTests
             using var page = new AutoMessagesPageViewModel(settings, new PollsStore(filePath: Path.Combine(directory.FullName, "polls.json")),
                 new FakeUnsavedChangesPrompt(), registry, targets, profiles, scheduler, navigation, bus, NullLogger<AutoMessagesPageViewModel>.Instance,
                 new StubBroadcastState(true), new StubDialogService());
+            profiles.Mutate(s =>
+            {
+                s.Profiles.Add(new() { Id = other, Name = "Турниры" });
+                foreach (var name in new[] { "Музыка", "Игры", "Общение" }) s.Profiles.Add(new() { Name = name });
+            });
+            using var errors = BindingErrorSink.Attach();
+            errors.Clear();
             scheduler.Start("test-channel");
             page.TryOpen("broadcast");
-            page.SelectedBroadcast = page.Broadcasts[1];
+            var view = new AutoMessagesPageView { DataContext = page };
+            using var host = VisualTestHost.Show(CreateHostWindow(view), 970, 1050);
+            host.Settle();
+            var rows = (ListBox)view.FindName("BroadcastRows");
+            var segments = (ListBox)view.FindName("ProfileSegments");
+            rows.SelectedIndex = 1;
+            host.Settle();
+            var search = (TextBox)view.FindName("ProfileSearchBox");
+            search.Text = "Муз";
+            host.Settle();
+            Assert.That(segments.Items.Cast<BroadcastProfileChoice>().Select(p => p.Name),
+                Is.EquivalentTo(new[] { "Все профили", "Турниры", "Музыка" }));
+            Assert.That(page.HasUnsavedChanges, Is.False);
+            segments.SelectedItem = segments.Items.Cast<BroadcastProfileChoice>().Single(p => p.Name == "Музыка");
+            Assert.That(page.SelectedBroadcast!.ScheduleSummary, Does.Contain("Музыка"));
+            search.Clear();
+            host.Settle();
+            segments.SelectedItem = segments.Items.Cast<BroadcastProfileChoice>().Single(p => p.Id == other);
+            Assert.That(page.SelectedBroadcast.ScheduleSummary, Does.Contain("Турниры · Ждёт профиль"));
             var id = page.SelectedBroadcast.Id;
             page.Enabled = true;
             page.SelectedBroadcast.MessageTemplate = "После {counter}";
             page.Broadcasts[0].Enabled = false;
             Assert.That(page.TrySaveDraft(), Is.True);
+            host.Settle();
             page.OpenProfileTargetsCommand.Execute(null);
             Assert.Multiple(() =>
             {
                 Assert.That(page.SelectedBroadcast!.Id, Is.EqualTo(id));
+                Assert.That(rows.SelectedIndex, Is.EqualTo(1));
+                Assert.That(((BroadcastProfileChoice)segments.SelectedItem).Id, Is.EqualTo(other));
+                Assert.That(errors.Count, Is.Zero, () => errors.Report);
+                Assert.That(page.Broadcasts[0].ScheduleSummary, Does.Contain("Выключена"));
                 Assert.That(page.Preview, Is.EqualTo("После 3"));
                 Assert.That(opened, Is.EqualTo(other));
                 Assert.That(page.SendNowCommand.CanExecute(null), Is.False);

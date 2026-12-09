@@ -64,6 +64,7 @@
                                    FontWeight="{DynamicResource Font.Weight.SemiBold}"
                                    TextWrapping="Wrap" />
                         <TextBlock Text="{Binding Trigger}"
+                                   Visibility="{Binding IsSingleMessage, Converter={StaticResource BoolToVisibility}}"
                                    Foreground="{DynamicResource Fg.Secondary}"
                                    TextWrapping="Wrap"
                                    Margin="0,6,0,0" />
@@ -73,15 +74,6 @@
                                    TextWrapping="Wrap"
                                    Margin="0,4,0,0"
                                    Visibility="{Binding AvailabilityText, Converter={StaticResource NullToVisibility}}" />
-                        <StackPanel Margin="0,6,0,0"
-                                    Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock Text="{Binding BroadcastStatus}" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding LastDispatch}"
-                                       AutomationProperties.HelpText="Результат последней рассылки"
-                                       TextWrapping="Wrap"
-                                       Margin="0,4,0,0"
-                                       Visibility="{Binding LastDispatch, Converter={StaticResource NullToVisibility}}" />
-                        </StackPanel>
                         <Button Content="Открыть команду !пока"
                                 Command="{Binding OpenFarewellCommandCommand}"
                                 Style="{StaticResource Button.Secondary}"
@@ -133,46 +125,84 @@
 
                         <StackPanel Margin="0,12,0,0"
                                     Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
-                            <CheckBox Content="Запускать рассылки автоматически во время эфира"
-                                      IsChecked="{Binding Enabled}"
-                                      Style="{StaticResource CheckBox.Default}"
-                                      Margin="0,0,0,10" />
-                            <DockPanel Margin="0,0,0,8">
-                                <Button Content="Добавить"
-                                        Command="{Binding AddBroadcastCommand}"
-                                        Style="{StaticResource Button.Secondary}"
-                                        DockPanel.Dock="Right"
-                                        Margin="8,0,0,0" />
-                                <Button Content="Удалить"
-                                        Command="{Binding RemoveBroadcastCommand}"
-                                        Style="{StaticResource Button.Secondary}"
-                                        DockPanel.Dock="Right"
-                                        Margin="8,0,0,0" />
-                                <ComboBox ItemsSource="{Binding Broadcasts}"
-                                          SelectedItem="{Binding SelectedBroadcast, Mode=TwoWay}"
-                                          AutomationProperties.Name="Выбранная рассылка"
-                                          DisplayMemberPath="DisplayName"
-                                          MinWidth="180" />
+                            <CheckBox Content="Автозапуск во время эфира"
+                                      IsChecked="{Binding Enabled}" Style="{StaticResource CheckBox.Default}" />
+                            <DockPanel Margin="0,14,0,4" LastChildFill="False">
+                                <TextBlock Text="Расписание" Style="{StaticResource Setting.GroupHeading}" Margin="0" VerticalAlignment="Center" />
+                                <Button Content="Добавить рассылку" DockPanel.Dock="Right" Command="{Binding AddBroadcastCommand}"
+                                        Style="{StaticResource Button.Secondary}" />
                             </DockPanel>
-                            <StackPanel DataContext="{Binding SelectedBroadcast}"
+                            <ListBox x:Name="BroadcastRows" ItemsSource="{Binding Broadcasts}"
+                                     SelectedItem="{Binding SelectedBroadcast, Mode=TwoWay}" MaxHeight="235"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Расписание рассылок">
+                                <ListBox.Style>
+                                    <Style TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
+                                        <Style.Triggers>
+                                            <Trigger Property="HasItems" Value="False"><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ListBox.Style>
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                        <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
+                                        <Setter Property="AutomationProperties.HelpText" Value="{Binding ScheduleSummary}" />
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding DisplayName}" FontWeight="{DynamicResource Font.Weight.SemiBold}" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding ScheduleSummary}" Foreground="{DynamicResource Fg.Secondary}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Text="Пока нет рассылок. Добавьте первую, чтобы настроить расписание." TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Broadcasts.Count}" Value="0"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <StackPanel DataContext="{Binding SelectedBroadcast}" Margin="0,12,0,0"
                                         Visibility="{Binding DataContext.SelectedBroadcast, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource NullToVisibility}}">
+                                <DockPanel Margin="0,0,0,8" LastChildFill="False">
+                                    <TextBlock Text="Выбранная рассылка" Style="{StaticResource Setting.GroupHeading}" Margin="0" VerticalAlignment="Center" />
+                                    <Button Content="Удалить" DockPanel.Dock="Right" Style="{StaticResource Button.Secondary}"
+                                            AutomationProperties.Name="Удалить выбранную рассылку"
+                                            Command="{Binding DataContext.RemoveBroadcastCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                </DockPanel>
                                 <TextBlock Text="Название" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
                                 <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
                                          Style="{StaticResource TextBox.Form}" />
-                                <CheckBox Content="Включена"
-                                          IsChecked="{Binding Enabled}"
-                                          Style="{StaticResource CheckBox.Default}"
-                                          Margin="0,10,0,0" />
-                                <CheckBox Content="Выводить в оверлей"
-                                          IsChecked="{Binding ShowInOverlay}"
-                                          Style="{StaticResource CheckBox.Default}"
-                                          Margin="0,6,0,10" />
-                                <TextBlock Text="Профиль" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
-                                <ComboBox ItemsSource="{Binding DataContext.BroadcastProfileChoices, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                          DisplayMemberPath="Name"
-                                          SelectedItem="{Binding DataContext.SelectedProfileChoice, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=TwoWay}"
-                                          AutomationProperties.Name="Профиль рассылки"
-                                          Margin="0,0,0,10" />
+                                <WrapPanel Margin="0,8,0,8">
+                                    <CheckBox Content="Участвует в расписании" IsChecked="{Binding Enabled}" Margin="0,0,16,2" Style="{StaticResource CheckBox.Default}" />
+                                    <CheckBox Content="Выводить в оверлей" IsChecked="{Binding ShowInOverlay}" Margin="0,0,0,2" Style="{StaticResource CheckBox.Default}" />
+                                </WrapPanel>
+                                <StackPanel DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}" Margin="0,0,0,8">
+                                    <TextBlock Text="Для какого профиля" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
+                                    <DockPanel Margin="0,0,0,4" Visibility="{Binding CanSearchProfiles, Converter={StaticResource BoolToVisibility}}">
+                                        <Label Content="Найти профиль" Target="{Binding ElementName=ProfileSearchBox}" VerticalAlignment="Center" />
+                                        <TextBox x:Name="ProfileSearchBox" Style="{StaticResource TextBox.Form}" AutomationProperties.Name="Найти профиль"
+                                                 Text="{Binding ProfileSearch, UpdateSourceTrigger=PropertyChanged}" />
+                                    </DockPanel>
+                                    <ScrollViewer MaxHeight="125" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                        <ListBox x:Name="ProfileSegments" ItemsSource="{Binding VisibleProfileChoices}" Style="{StaticResource ListBox.Segmented}"
+                                                 SelectedItem="{Binding SelectedProfileChoice, Mode=TwoWay}" HorizontalAlignment="Left"
+                                                 AutomationProperties.Name="Профиль выбранной рассылки">
+                                            <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                                            <ListBox.ItemContainerStyle>
+                                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem.Base}">
+                                                    <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                                                </Style>
+                                            </ListBox.ItemContainerStyle>
+                                            <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextWrapping="Wrap" /></DataTemplate></ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </ScrollViewer>
+                                </StackPanel>
                                 <TextBlock Text="Интервал, минут" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
                                 <TextBox Text="{Binding Interval, UpdateSourceTrigger=PropertyChanged}"
                                          Style="{StaticResource TextBox.Form}"
@@ -193,18 +223,22 @@
                                 <TextBlock Text="Предпросмотр на примере" Style="{StaticResource Setting.GroupHeading}" Margin="0,8,0,4" />
                                 <TextBlock Text="{Binding DataContext.Preview, RelativeSource={RelativeSource AncestorType=UserControl}}" TextWrapping="Wrap" />
                             </StackPanel>
+                            <StackPanel Visibility="{Binding SelectedBroadcast, Converter={StaticResource NullToVisibility}}">
+                                <TextBlock Text="{Binding BroadcastStatus}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                                <TextBlock Text="{Binding LastDispatch}" AutomationProperties.HelpText="Результат выбранной рассылки" TextWrapping="Wrap"
+                                           Visibility="{Binding LastDispatch, Converter={StaticResource NullToVisibility}}" />
+                                <WrapPanel Margin="0,6,0,0">
+                                    <Button Content="Открыть площадки профиля"
+                                            Command="{Binding OpenProfileTargetsCommand}"
+                                            Style="{StaticResource Button.Secondary}"
+                                            Margin="0,0,8,4" />
+                                    <Button Content="Отправить выбранную"
+                                            Command="{Binding SendNowCommand}"
+                                            Style="{StaticResource Button.Secondary}"
+                                            Margin="0,0,0,4" />
+                                </WrapPanel>
+                            </StackPanel>
                         </StackPanel>
-                        <WrapPanel Margin="0,10,0,0"
-                                   Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
-                            <Button Content="Открыть площадки профиля"
-                                    Command="{Binding OpenProfileTargetsCommand}"
-                                    Style="{StaticResource Button.Secondary}"
-                                    Margin="0,0,8,4" />
-                            <Button Content="Отправить выбранную"
-                                    Command="{Binding SendNowCommand}"
-                                    Style="{StaticResource Button.Secondary}"
-                                    Margin="0,0,0,4" />
-                        </WrapPanel>
                     </StackPanel>
                 </ScrollViewer>
                 <StackPanel Grid.Row="1" Margin="0,8,0,0">

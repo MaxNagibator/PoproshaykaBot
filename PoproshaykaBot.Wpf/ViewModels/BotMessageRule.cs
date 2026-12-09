@@ -103,7 +103,7 @@ internal sealed record BotMessageRule(
             Broadcast("stream-stats", "Итог эфира",
                 "После завершения и сохранения сессии с итоговой статистикой.",
                 stats, b => b.StreamEndStatsMessage, (b, v) => b.StreamEndStatsMessage = v),
-            new BotMessageRule("broadcast", stream, "Периодическая рассылка",
+            new BotMessageRule("broadcast", stream, "Периодические рассылки",
                 "Рассылка идёт по таймеру. В автоматическом режиме таймер запускается во время эфира. Сообщение также можно отправить вручную.",
                 BotMessageAudience.ProfileTargets, "Запускать рассылку автоматически", periodic,
                 () => new(settings.Current.Twitch.AutoBroadcast.AutoBroadcastEnabled, string.Empty), null),
