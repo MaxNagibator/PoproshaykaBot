@@ -36,7 +36,12 @@ public sealed class TwitchChatMessenger(
         _ = chatSender.Enqueue(text, replyToMessageId, commandResponse, origin);
     }
 
-    public TrackedChatSend SendTracked(string text, ChatSendCategory category) => chatSender.EnqueueTracked(text);
+    public TrackedChatSend SendTracked(string text, ChatSendCategory category) => SendTracked(text, category, null);
+
+    public TrackedChatSend SendTracked(
+        string text,
+        ChatSendCategory category,
+        CommandResponseMark? commandResponse) => chatSender.EnqueueTracked(text, commandResponse);
 
     public bool CanSendAs(ChatSenderAccount account) => chatSender.CanSendAs(account);
 

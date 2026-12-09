@@ -15,6 +15,12 @@ public interface IPlatformMessenger
     TrackedChatSend SendTracked(string text, ChatSendCategory category)
         => new(Send(text, category: category));
 
+    TrackedChatSend SendTracked(
+        string text,
+        ChatSendCategory category,
+        CommandResponseMark? commandResponse)
+        => SendTracked(text, category);
+
     void Reply(
         string replyToMessageId,
         string callerDisplayName,

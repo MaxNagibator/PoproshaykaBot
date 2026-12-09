@@ -48,5 +48,6 @@ public interface IBroadcastMessenger
     BroadcastSendResult SendTracked(
         Func<IChatPlatform, string?> messageFactory,
         IReadOnlySet<StreamingPlatform> platforms,
-        ChatSendCategory category) => Send(messageFactory, platforms, category);
+        ChatSendCategory category,
+        CommandResponseMark? commandResponse = null) => Send(messageFactory, platforms, category);
 }

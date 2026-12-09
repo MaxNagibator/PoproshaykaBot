@@ -88,12 +88,13 @@
                                 HorizontalAlignment="Left"
                                 Margin="0,8,0,0"
                                 Visibility="{Binding IsFarewell, Converter={StaticResource BoolToVisibility}}" />
-                        <CheckBox Content="{Binding ToggleLabel}"
-                                  IsChecked="{Binding Enabled}"
-                                  Style="{StaticResource CheckBox.Default}"
-                                  Margin="0,12,0,12" />
-                        <TextBlock Text="Текст сообщения" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
-                        <TextBox Text="{Binding Template, UpdateSourceTrigger=PropertyChanged}"
+                        <StackPanel Visibility="{Binding IsSingleMessage, Converter={StaticResource BoolToVisibility}}">
+                            <CheckBox Content="{Binding ToggleLabel}"
+                                      IsChecked="{Binding Enabled}"
+                                      Style="{StaticResource CheckBox.Default}"
+                                      Margin="0,12,0,12" />
+                            <TextBlock Text="Текст сообщения" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding Template, UpdateSourceTrigger=PropertyChanged}"
                                  AutomationProperties.Name="Текст сообщения"
                                  Style="{StaticResource TextBox.Form}"
                                  AcceptsReturn="True"
@@ -101,21 +102,21 @@
                                  VerticalScrollBarVisibility="Auto"
                                  MinHeight="74"
                                  MaxHeight="150" />
-                        <TextBlock Text="{Binding ApplyHint}"
+                            <TextBlock Text="{Binding ApplyHint}"
                                    Foreground="{DynamicResource Fg.Secondary}"
                                    TextWrapping="Wrap"
                                    Margin="0,4,0,0" />
-                        <TextBlock Text="{Binding Placeholders, StringFormat='Подстановки: {0}'}"
+                            <TextBlock Text="{Binding Placeholders, StringFormat='Подстановки: {0}'}"
                                    AutomationProperties.HelpText="Неизвестные подстановки останутся в тексте."
                                    Foreground="{DynamicResource Fg.Secondary}"
                                    TextWrapping="Wrap"
                                    Margin="0,4,0,0"
                                    Visibility="{Binding Placeholders, Converter={StaticResource NullToVisibility}}" />
-                        <TextBlock Text="Предпросмотр на примере" Style="{StaticResource Setting.GroupHeading}" Margin="0,12,0,4" />
-                        <TextBlock Text="{Binding Preview}"
+                            <TextBlock Text="Предпросмотр на примере" Style="{StaticResource Setting.GroupHeading}" Margin="0,12,0,4" />
+                            <TextBlock Text="{Binding Preview}"
                                    AutomationProperties.Name="Предпросмотр сообщения"
                                    TextWrapping="Wrap" />
-                        <StackPanel Margin="0,12,0,0"
+                            <StackPanel Margin="0,12,0,0"
                                     Visibility="{Binding HasInterval, Converter={StaticResource BoolToVisibility}}">
                             <TextBlock Text="{Binding IntervalLabel}" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
                             <TextBox Text="{Binding Interval, UpdateSourceTrigger=PropertyChanged}"
@@ -127,6 +128,69 @@
                                        Foreground="{DynamicResource Fg.Secondary}"
                                        TextWrapping="Wrap"
                                        Margin="0,4,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Margin="0,12,0,0"
+                                    Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
+                            <CheckBox Content="Запускать рассылки автоматически во время эфира"
+                                      IsChecked="{Binding Enabled}"
+                                      Style="{StaticResource CheckBox.Default}"
+                                      Margin="0,0,0,10" />
+                            <DockPanel Margin="0,0,0,8">
+                                <Button Content="Добавить"
+                                        Command="{Binding AddBroadcastCommand}"
+                                        Style="{StaticResource Button.Secondary}"
+                                        DockPanel.Dock="Right"
+                                        Margin="8,0,0,0" />
+                                <Button Content="Удалить"
+                                        Command="{Binding RemoveBroadcastCommand}"
+                                        Style="{StaticResource Button.Secondary}"
+                                        DockPanel.Dock="Right"
+                                        Margin="8,0,0,0" />
+                                <ComboBox ItemsSource="{Binding Broadcasts}"
+                                          SelectedItem="{Binding SelectedBroadcast, Mode=TwoWay}"
+                                          DisplayMemberPath="DisplayName"
+                                          MinWidth="180" />
+                            </DockPanel>
+                            <StackPanel DataContext="{Binding SelectedBroadcast}"
+                                        Visibility="{Binding DataContext.SelectedBroadcast, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource NullToVisibility}}">
+                                <TextBlock Text="Название" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
+                                <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource TextBox.Form}" />
+                                <CheckBox Content="Включена"
+                                          IsChecked="{Binding Enabled}"
+                                          Style="{StaticResource CheckBox.Default}"
+                                          Margin="0,10,0,0" />
+                                <CheckBox Content="Выводить в оверлей"
+                                          IsChecked="{Binding ShowInOverlay}"
+                                          Style="{StaticResource CheckBox.Default}"
+                                          Margin="0,6,0,10" />
+                                <TextBlock Text="Профиль" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
+                                <ComboBox ItemsSource="{Binding DataContext.BroadcastProfileChoices, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                          DisplayMemberPath="Name"
+                                          SelectedValuePath="Id"
+                                          SelectedValue="{Binding BroadcastProfileId, Mode=TwoWay}"
+                                          AutomationProperties.Name="Профиль рассылки"
+                                          Margin="0,0,0,10" />
+                                <TextBlock Text="Интервал, минут" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
+                                <TextBox Text="{Binding Interval, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource TextBox.Form}"
+                                         Width="125"
+                                         HorizontalAlignment="Left" />
+                                <TextBlock Text="Текст сообщения" Style="{StaticResource Setting.GroupHeading}" Margin="0,12,0,4" />
+                                <TextBox Text="{Binding MessageTemplate, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource TextBox.Form}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         MinHeight="74"
+                                         MaxHeight="150" />
+                                <TextBlock Text="Подстановки: {counter}, {title}, {game}, {viewers}"
+                                           Foreground="{DynamicResource Fg.Secondary}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                            </StackPanel>
                         </StackPanel>
                         <WrapPanel Margin="0,10,0,0"
                                    Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
