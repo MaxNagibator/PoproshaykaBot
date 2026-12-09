@@ -82,10 +82,6 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private string? _availabilityText;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SendHint))]
-    private string? _broadcastStatus;
-
-    [ObservableProperty]
     private string? _lastDispatch;
 
     [ObservableProperty]
@@ -97,8 +93,26 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     [ObservableProperty]
     private IReadOnlyList<BroadcastProfileChip> _profileChips = [];
 
-    public string? SendHint => HasUnsavedChanges ? "Перед отправкой сохраните изменения расписания." : BroadcastStatus;
-    public string TimerLabel => _scheduler.IsActive ? "Таймер работает" : "Таймер остановлен";
+    public string TimerLabel => _scheduler.IsActive ? "Идёт отправка по расписанию" : "Отправка по расписанию остановлена";
+    public string? NextScheduledSend => IsBroadcast && SelectedBroadcast is { } item && !HasUnsavedChanges
+        && _scheduler.GetNextBroadcastTime(item.Id) is { } time ? $"Следующая отправка в {time:HH:mm:ss}." : null;
+
+    public string? SendHint
+    {
+        get
+        {
+            if (!IsBroadcast || SelectedBroadcast is not { } item) return null;
+            if (HasUnsavedChanges) return "Сначала сохраните изменения расписания.";
+            if (_scheduler.CanSend(item.Id)) return null;
+            if (string.IsNullOrWhiteSpace(item.MessageTemplate)) return "Введите текст сообщения.";
+            if (!item.Enabled) return "Включите это сообщение в расписание.";
+            if (!MatchesActiveProfile(item)) return item.BroadcastProfileIds.Any(_profileNames.ContainsKey)
+                ? "Примените один из выбранных профилей эфира." : "Выберите существующий профиль рассылки.";
+            if (!_scheduler.IsActive) return _saved.Enabled ? "Дождитесь запуска рассылки с началом эфира."
+                : "Запустите рассылку на плитке «Рассылка».";
+            return "Сообщения нет в действующем расписании.";
+        }
+    }
     public string ConditionHint
     {
         get
@@ -355,17 +369,8 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         OnPropertyChanged(nameof(TimerLabel));
         OnPropertyChanged(nameof(ConditionHint));
         var selected = SelectedBroadcast;
-        var next = selected == null ? null : _scheduler.GetNextBroadcastTime(selected.Id);
-        BroadcastStatus = selected switch
-        {
-            null => "Рассылок нет.",
-            { Enabled: false } => "Выбранная рассылка выключена.",
-            _ when string.IsNullOrWhiteSpace(selected.MessageTemplate) => "Черновик без текста не отправляется.",
-            _ when !MatchesActiveProfile(selected) => null,
-            _ when next is { } time => $"Следующая отправка «{selected.DisplayName}» в {time:HH:mm:ss}.",
-            _ when _saved.Enabled => "Таймер остановлен. Автоматический режим включён.",
-            _ => "Таймер остановлен. Запустить его можно на плитке «Рассылка».",
-        };
+        OnPropertyChanged(nameof(NextScheduledSend));
+        OnPropertyChanged(nameof(SendHint));
         LastDispatch = selected is null ? null : BroadcastDeliveryText.Format(_scheduler.GetLastDispatch(selected.Id), _platforms);
         SendNowCommand.NotifyCanExecuteChanged();
     }
@@ -410,6 +415,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         }
 
         OnPropertyChanged(nameof(HasUnsavedChanges));
+        OnPropertyChanged(nameof(NextScheduledSend));
         OnPropertyChanged(nameof(SendHint));
         SaveCommand.NotifyCanExecuteChanged();
         RevertCommand.NotifyCanExecuteChanged();
@@ -497,7 +503,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         }
     }
 
-    private bool CanSendNow() => IsBroadcast && SelectedBroadcast is { } selected && !HasUnsavedChanges && _scheduler.CanSend(selected.Id);
+    private bool CanSendNow() => IsBroadcast && SelectedBroadcast is not null && SendHint is null;
 
     [RelayCommand(CanExecute = nameof(CanSendNow))]
     private Task SendNowAsync() => SelectedBroadcast is { } item
@@ -609,7 +615,6 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         if (e.PropertyName == nameof(ScheduledBroadcastItemViewModel.MessageTemplate))
         {
             OnPropertyChanged(nameof(Preview));
-            OnPropertyChanged(nameof(SendHint));
         }
         if (!_loading && e.PropertyName is nameof(ScheduledBroadcastItemViewModel.Enabled) or nameof(ScheduledBroadcastItemViewModel.BroadcastProfileIds)) RefreshRuntime();
         NotifyDraft();

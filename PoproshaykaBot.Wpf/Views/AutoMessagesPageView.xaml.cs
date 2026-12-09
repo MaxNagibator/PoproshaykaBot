@@ -40,6 +40,15 @@ public partial class AutoMessagesPageView : UserControl, IView<AutoMessagesPageV
         }
     }
 
+    private void OnBroadcastMenuClick(object sender, RoutedEventArgs args)
+    {
+        if (sender is Button { ContextMenu: { } menu } button)
+        {
+            menu.PlacementTarget = button;
+            menu.IsOpen = true;
+        }
+    }
+
     private void OnBroadcastSelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (DataContext is not AutoMessagesPageViewModel page || BroadcastRows.SelectedItem is not ScheduledBroadcastItemViewModel row

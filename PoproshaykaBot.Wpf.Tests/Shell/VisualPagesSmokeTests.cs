@@ -313,6 +313,16 @@ public sealed class VisualPagesSmokeTests
             host.Settle();
             var rows = (ListBox)view.FindName("BroadcastRows");
             var choices = (ItemsControl)view.FindName("ProfileChips");
+            var send = Descendants<Button>(view).Single(b => Equals(b.Content, "Отправить сейчас"));
+            var menuButton = (Button)view.FindName("BroadcastMenuButton");
+            void Invoke(Button button)
+            {
+                ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)!).Invoke();
+                host.Settle();
+            }
+            Assert.That(send.IsEnabled, Is.True);
+            Assert.That(AutomationProperties.GetHelpText(send), Is.Null.Or.Empty);
+            Assert.That(page.NextScheduledSend, Does.Contain("Следующая отправка"));
             var editor = (TextBox)view.FindName("BroadcastMessage");
             var save = (Button)view.FindName("SaveButton");
             rows.SelectedIndex = 1;
@@ -353,10 +363,13 @@ public sealed class VisualPagesSmokeTests
             Assert.That(page.Preview, Is.EqualTo("После 3"));
             Assert.That(page.HasUnsavedChanges, Is.True);
             page.Broadcasts[0].Enabled = false;
+            Assert.That(send.IsEnabled, Is.False);
+            Assert.That(AutomationProperties.GetHelpText(send), Does.Contain("сохраните изменения"));
+            Assert.That(page.NextScheduledSend, Is.Null);
             Assert.That(save.IsEnabled, Is.True);
-            ((IInvokeProvider)new ButtonAutomationPeer(save).GetPattern(PatternInterface.Invoke)!).Invoke();
-            host.Settle();
-            page.OpenProfileTargetsCommand.Execute(null);
+            Invoke(save);
+            opened = Guid.Empty;
+            Invoke(Descendants<Button>(view).Single(b => b.Command == page.OpenProfileTargetsCommand));
             Assert.Multiple(() =>
             {
                 Assert.That(page.SelectedBroadcast!.Id, Is.EqualTo(id));
@@ -371,7 +384,7 @@ public sealed class VisualPagesSmokeTests
                 Assert.That(page.Preview, Is.EqualTo("После 3"));
                 Assert.That(opened, Is.Null);
                 Assert.That(page.SendNowCommand.CanExecute(null), Is.False);
-                Assert.That(page.SendHint, Is.Null);
+                Assert.That(AutomationProperties.GetHelpText(send), Does.Contain("Примените один из выбранных профилей"));
                 Assert.That(page.ConditionHint, Does.Contain("сообщение будет пропущено"));
                 Assert.That(scheduler.EligibleCount, Is.Zero);
                 Assert.That(scheduler.IsActive, Is.True);
@@ -421,7 +434,15 @@ public sealed class VisualPagesSmokeTests
             Assert.That(rows.SelectedItem, Is.SameAs(page.SelectedBroadcast));
             Assert.That(rules.SelectedItem, Is.Null);
             Assert.That(page.Broadcasts, Has.Count.EqualTo(3));
-            page.RemoveBroadcastCommand.Execute(null);
+            Invoke(menuButton);
+            var menu = menuButton.ContextMenu!;
+            Assert.That(menu.IsOpen, Is.True);
+            var remove = menu.Items.OfType<MenuItem>().Single();
+            Assert.That(remove.Header, Is.EqualTo("Удалить рассылку"));
+            ((IInvokeProvider)new MenuItemAutomationPeer(remove).GetPattern(PatternInterface.Invoke)!).Invoke();
+            host.Settle();
+            Assert.That(page.Broadcasts.Select(item => item.Id), Does.Not.Contain(id));
+            Assert.That(ReadDisk().Twitch.AutoBroadcast.Broadcasts.Any(item => item.Id == id), Is.True);
             page.RemoveBroadcastCommand.Execute(null);
             page.RemoveBroadcastCommand.Execute(null);
             host.Settle();
@@ -505,6 +526,11 @@ public sealed class VisualPagesSmokeTests
             }
 
             Assert.That(page.TryOpen("broadcast"), Is.True);
+            if (!initiallyActive)
+            {
+                Assert.That(page.SendNowCommand.CanExecute(null), Is.False);
+                Assert.That(page.SendHint, Does.Contain("на плитке «Рассылка»"));
+            }
             page.Enabled = true;
             Assert.That(page.TrySaveDraft(), Is.EqualTo(expectedEnabled));
 
@@ -514,7 +540,9 @@ public sealed class VisualPagesSmokeTests
                 Assert.That(scheduler.IsActive, Is.EqualTo(expectedActive));
                 if (expectedEnabled && !expectedActive)
                 {
-                    Assert.That(page.BroadcastStatus, Does.Contain("Автоматический режим включён"));
+                    Assert.That(page.TimerLabel, Is.EqualTo("Отправка по расписанию остановлена"));
+                    Assert.That(page.SendHint, Does.Contain("с началом эфира"));
+                    Assert.That(page.SendNowCommand.CanExecute(null), Is.False);
                 }
             });
         }
