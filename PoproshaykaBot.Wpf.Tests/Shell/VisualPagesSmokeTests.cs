@@ -311,6 +311,12 @@ public sealed class VisualPagesSmokeTests
             var segments = (ListBox)view.FindName("ProfileSegments");
             rows.SelectedIndex = 1;
             host.Settle();
+            Assert.That(rows.IsVisible, Is.True);
+            Assert.That(segments.IsVisible, Is.False);
+            page.EditBroadcastCommand.Execute(null);
+            host.Settle();
+            Assert.That(rows.IsVisible, Is.False);
+            Assert.That(segments.IsVisible, Is.True);
             var search = (TextBox)view.FindName("ProfileSearchBox");
             search.Text = "Муз";
             host.Settle();
@@ -326,6 +332,9 @@ public sealed class VisualPagesSmokeTests
             var id = page.SelectedBroadcast.Id;
             page.Enabled = true;
             page.SelectedBroadcast.MessageTemplate = "После {counter}";
+            page.ShowScheduleCommand.Execute(null);
+            Assert.That(page.Preview, Is.EqualTo("После 3"));
+            Assert.That(page.HasUnsavedChanges, Is.True);
             page.Broadcasts[0].Enabled = false;
             Assert.That(page.TrySaveDraft(), Is.True);
             host.Settle();
@@ -344,6 +353,24 @@ public sealed class VisualPagesSmokeTests
                 Assert.That(scheduler.EligibleCount, Is.Zero);
                 Assert.That(scheduler.IsActive, Is.True);
             });
+            page.AddBroadcastCommand.Execute(null);
+            var added = page.SelectedBroadcast!;
+            Assert.That(page.IsEditingBroadcast, Is.True);
+            page.ShowScheduleCommand.Execute(null);
+            page.SelectedBroadcast = page.Broadcasts[0];
+            Assert.That(page.TrySaveDraft(), Is.False);
+            Assert.That(page.IsEditingBroadcast, Is.True);
+            Assert.That(page.SelectedBroadcast, Is.SameAs(added));
+            var missing = Guid.NewGuid();
+            added.BroadcastProfileId = missing;
+            Assert.That(page.SelectedProfileChoice?.IsMissing, Is.True);
+            Assert.That(added.ScopeLabel, Is.EqualTo("Профиль удалён"));
+            page.ShowScheduleCommand.Execute(null);
+            page.SelectedBroadcast = page.Broadcasts[0];
+            Assert.That(page.VisibleProfileChoices.Any(choice => choice.Id == missing), Is.False);
+            page.RevertCommand.Execute(null);
+            Assert.That(page.Broadcasts, Has.Count.EqualTo(2));
+            Assert.That(page.ShowsSchedule, Is.True);
         }
         finally
         {

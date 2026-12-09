@@ -177,7 +177,8 @@ public sealed class GalleryHost : IGalleryHost
             return await CaptureSettingsSectionAsync(item.Name, settingsSection, context).ConfigureAwait(true);
         }
 
-        if (string.Equals(item.Name, SectionKeys.BotMessages, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(item.Name, SectionKeys.BotMessages, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item.Name, SectionKeys.BotBroadcastEditor, StringComparison.OrdinalIgnoreCase))
         {
             return await CaptureBotMessagesAsync(item.Name, context).ConfigureAwait(true);
         }
@@ -547,14 +548,22 @@ public sealed class GalleryHost : IGalleryHost
     {
         _shell.OpenBotRule("broadcast");
 
+        var page = _services.GetRequiredService<AutoMessagesPageViewModel>();
         try
         {
+            if (string.Equals(name, SectionKeys.BotBroadcastEditor, StringComparison.OrdinalIgnoreCase))
+            {
+                if (page.SelectedBroadcast is null) page.AddBroadcastCommand.Execute(null);
+                else page.EditBroadcastCommand.Execute(null);
+            }
             await context.SettleAsync().ConfigureAwait(true);
 
             return context.Save(ViewCapture.Slug(name));
         }
         finally
         {
+            if (page.HasUnsavedChanges) page.DiscardUnsavedChanges();
+            else page.ShowScheduleCommand.Execute(null);
             _shell.OpenBotCommand();
 
             await context.SettleAsync().ConfigureAwait(true);

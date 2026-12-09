@@ -203,7 +203,7 @@ public class GalleryPageCaseTests
                 Assert.That(GalleryHost.Parse(["--pages", key], "gallery-out").Unknown, Is.Empty);
             }
 
-            foreach (var extra in new[] { SectionKeys.MultistreamYouTubeError, SectionKeys.BotMessages, SectionKeys.OverviewRailChats })
+            foreach (var extra in new[] { SectionKeys.MultistreamYouTubeError, SectionKeys.BotMessages, SectionKeys.BotBroadcastEditor, SectionKeys.OverviewRailChats })
             {
                 Assert.That(SectionKeys.Full, Contains.Item(extra));
                 Assert.That(GalleryHost.Parse(["--pages", extra], "gallery-out").Unknown, Is.Empty);
@@ -211,6 +211,7 @@ public class GalleryPageCaseTests
 
             Assert.That(SectionKeys.PageOf(SectionKeys.OverviewRailChats), Is.EqualTo(SectionKeys.Overview));
             Assert.That(SectionKeys.PageOf(SectionKeys.BotMessages), Is.EqualTo(SectionKeys.Bot));
+            Assert.That(SectionKeys.PageOf(SectionKeys.BotBroadcastEditor), Is.EqualTo(SectionKeys.Bot));
         }
     }
 

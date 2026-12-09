@@ -9,6 +9,7 @@ public static class SectionKeys
     public const string Commands = "commands";
     public const string Bot = "bot";
     public const string BotMessages = Bot + ":messages";
+    public const string BotBroadcastEditor = BotMessages + ":edit";
     public const string Logs = "logs";
     public const string Diagnostics = "diagnostics";
     public const string Settings = "settings";
@@ -176,6 +177,7 @@ public static class SectionKeys
         Commands,
         .. Params,
         BotMessages,
+        BotBroadcastEditor,
         .. SettingsSections,
         .. GalleryDialogs.All.Select(static dialog => dialog.Key),
     ];
@@ -296,7 +298,7 @@ public static class SectionKeys
             return Settings;
         }
 
-        if (string.Equals(key, BotMessages, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(key, BotMessages, StringComparison.OrdinalIgnoreCase) || string.Equals(key, BotBroadcastEditor, StringComparison.OrdinalIgnoreCase))
         {
             return Bot;
         }

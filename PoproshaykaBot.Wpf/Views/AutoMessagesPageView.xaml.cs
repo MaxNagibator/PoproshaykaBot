@@ -61,6 +61,17 @@ public partial class AutoMessagesPageView : UserControl, IView<AutoMessagesPageV
 
     private void OnPropertyChanged(object? sender, PropertyChangedEventArgs args)
     {
+        if (args.PropertyName == nameof(AutoMessagesPageViewModel.IsEditingBroadcast))
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (!IsLoaded || DataContext is not AutoMessagesPageViewModel { IsBroadcast: true } page) return;
+                if (page.IsEditingBroadcast) BroadcastName.Focus();
+                else if (EditBroadcastButton.IsVisible) EditBroadcastButton.Focus();
+                ContentScroll.ScrollToTop();
+            }));
+        }
+
         if (args.PropertyName != nameof(AutoMessagesPageViewModel.Notice) || sender is not AutoMessagesPageViewModel { Notice: not null })
         {
             return;
