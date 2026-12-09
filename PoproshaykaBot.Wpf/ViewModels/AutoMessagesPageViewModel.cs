@@ -76,6 +76,15 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     public ObservableCollection<ScheduledBroadcastItemViewModel> Broadcasts { get; } = [];
     public ObservableCollection<BroadcastProfileChoice> BroadcastProfileChoices { get; } = [];
 
+    public BroadcastProfileChoice? SelectedProfileChoice
+    {
+        get => SelectedBroadcast is { } item ? BroadcastProfileChoices.FirstOrDefault(choice => choice.Id == item.BroadcastProfileId) : null;
+        set
+        {
+            if (!_loading && value != null && SelectedBroadcast is { } item) item.BroadcastProfileId = value.Id;
+        }
+    }
+
     public AutoMessagesPageViewModel(
         SettingsManager settings, PollsStore polls, IUnsavedChangesPrompt prompt, IChatPlatformRegistry platforms,
         IBroadcastPlatformTargetsProvider targets, BroadcastProfilesStore profiles, BroadcastScheduler scheduler,
@@ -123,7 +132,6 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         ? Rule.BlankHint : $"{Rule.BlankHint} Правка действует со следующего события.";
     public string? IntervalHint => _activeOption.Key switch
     {
-        "broadcast" => "Новый интервал действует со следующего запуска таймера. Текст применяется при следующей отправке.",
         "poll-progress" => "От 15 до 3600 секунд. Изменение действует при следующем обновлении голосов.",
         _ => null,
     };
@@ -139,7 +147,8 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     {
         get
         {
-            var text = string.IsNullOrWhiteSpace(Template) && Template != _saved.Text
+            var text = IsBroadcast ? SelectedBroadcast?.MessageTemplate ?? string.Empty
+                : string.IsNullOrWhiteSpace(Template) && Template != _saved.Text
                 ? Rule.DefaultForBlank ?? string.Empty
                 : Template;
             var template = MessageTemplate.For(text);
@@ -268,13 +277,19 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
                 break;
         }
 
-        BroadcastStatus = (_scheduler.IsActive, _saved.Enabled) switch
+        var selected = SelectedBroadcast;
+        var next = selected == null ? null : _scheduler.GetNextBroadcastTime(selected.Id);
+        var profileName = SelectedProfileChoice?.Name;
+        BroadcastStatus = selected switch
         {
-            (true, _) => $"Таймер: {_scheduler.Interval.TotalMinutes:0} мин. Следующая отправка в {_scheduler.NextBroadcastTime:HH:mm:ss}.",
-            (false, true) => "Таймер остановлен. Автоматический режим включён.",
+            null => "Рассылок нет.",
+            { Enabled: false } => "Выбранная рассылка выключена.",
+            { BroadcastProfileId: { } id } when id != _effectiveProfileId => $"Ожидание профиля «{profileName}».",
+            _ when next is { } time => $"Следующая отправка «{selected.DisplayName}» в {time:HH:mm:ss}.",
+            _ when _saved.Enabled => "Таймер остановлен. Автоматический режим включён.",
             _ => "Таймер остановлен. Запустить его можно на плитке «Рассылка».",
         };
-        LastDispatch = BroadcastDeliveryText.Format(_scheduler.GetLastDispatch(), _platforms);
+        LastDispatch = selected is null ? null : BroadcastDeliveryText.Format(_scheduler.GetLastDispatch(selected.Id), _platforms);
         SendNowCommand.NotifyCanExecuteChanged();
     }
 
@@ -302,6 +317,9 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     partial void OnSelectedBroadcastChanged(ScheduledBroadcastItemViewModel? value)
     {
+        OnPropertyChanged(nameof(Preview));
+        OnPropertyChanged(nameof(SelectedProfileChoice));
+        if (!_loading) RefreshRuntime();
         RemoveBroadcastCommand.NotifyCanExecuteChanged();
         SendNowCommand.NotifyCanExecuteChanged();
     }
@@ -344,7 +362,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             return true;
         }
 
-        if (IsBroadcast)
+        if (Rule.Save is not { } save)
         {
             return SaveBroadcastDraft();
         }
@@ -364,16 +382,9 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             interval = value;
         }
 
-        var enablingAutomaticBroadcast = IsBroadcast && Enabled && !_saved.Enabled;
-        if (enablingAutomaticBroadcast && _scheduler.IsActive && !_broadcastState.IsAnyLive
-            && !_dialogs.Confirm("Переключение режима", "При включении автоматического режима рассылка остановится до начала эфира. Продолжить?"))
-        {
-            return false;
-        }
-
         try
         {
-            if (!Rule.Save(_saved, new(Enabled, Template, interval)))
+            if (!save(_saved, new(Enabled, Template, interval)))
             {
                 Notice = "Файл настроек обновляется извне. Изменения не применились. После импорта перезапустите приложение.";
                 return false;
@@ -386,34 +397,28 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             return false;
         }
 
-        if (enablingAutomaticBroadcast)
-        {
-            ApplyAutomaticMode();
-        }
-
         Load();
         Notice = "Сохранено.";
-        if (IsBroadcast)
-        {
-            _ = _events.PublishAsync(new BroadcastScheduleSettingsChanged());
-        }
-
         return true;
     }
 
-    private void ApplyAutomaticMode()
+    private void ApplySchedule(bool enablingAutomaticBroadcast)
     {
-        if (!_broadcastState.IsAnyLive)
+        if (enablingAutomaticBroadcast && !_broadcastState.IsAnyLive)
         {
             _scheduler.Stop();
         }
-        else if (!_scheduler.IsActive && BroadcastChannelSelection.Resolve(_broadcastState, _platforms) is { } channel)
+        else if (_scheduler.IsActive)
+        {
+            _scheduler.RefreshSchedule();
+        }
+        else if (enablingAutomaticBroadcast && _broadcastState.IsAnyLive && BroadcastChannelSelection.Resolve(_broadcastState, _platforms) is { } channel)
         {
             _scheduler.Start(channel);
         }
     }
 
-    private bool CanSendNow() => IsBroadcast && SelectedBroadcast is not null && !HasUnsavedChanges && _scheduler.IsActive;
+    private bool CanSendNow() => IsBroadcast && SelectedBroadcast is { } selected && !HasUnsavedChanges && _scheduler.CanSend(selected.Id);
 
     [RelayCommand(CanExecute = nameof(CanSendNow))]
     private Task SendNowAsync() => SelectedBroadcast is { } item
@@ -456,6 +461,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     private void LoadBroadcasts()
     {
+        var selectedId = SelectedBroadcast?.Id;
         foreach (var item in Broadcasts)
         {
             item.PropertyChanged -= OnBroadcastChanged;
@@ -469,7 +475,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             Broadcasts.Add(item);
         }
 
-        SelectedBroadcast = Broadcasts.FirstOrDefault();
+        SelectedBroadcast = Broadcasts.FirstOrDefault(item => item.Id == selectedId) ?? Broadcasts.FirstOrDefault();
         _savedBroadcasts = SerializeBroadcasts();
     }
 
@@ -494,7 +500,13 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     private void AttachBroadcast(ScheduledBroadcastItemViewModel item) => item.PropertyChanged += OnBroadcastChanged;
 
-    private void OnBroadcastChanged(object? sender, PropertyChangedEventArgs e) => NotifyDraft();
+    private void OnBroadcastChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ScheduledBroadcastItemViewModel.BroadcastProfileId)) OnPropertyChanged(nameof(SelectedProfileChoice));
+        if (e.PropertyName == nameof(ScheduledBroadcastItemViewModel.MessageTemplate)) OnPropertyChanged(nameof(Preview));
+        if (!_loading && e.PropertyName is nameof(ScheduledBroadcastItemViewModel.Enabled) or nameof(ScheduledBroadcastItemViewModel.BroadcastProfileId)) RefreshRuntime();
+        NotifyDraft();
+    }
 
     private string SerializeBroadcasts() => string.Join('\n', Broadcasts.Select(item =>
         $"{item.Id:N}|{item.Name}|{item.Enabled}|{item.Interval}|{item.ShowInOverlay}|{item.BroadcastProfileId}|{item.MessageTemplate}"));
@@ -547,16 +559,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             return false;
         }
 
-        if (enablingAutomaticBroadcast)
-        {
-            ApplyAutomaticMode();
-        }
-        else if (_scheduler.IsActive
-                 && BroadcastChannelSelection.Resolve(_broadcastState, _platforms) is { } channel)
-        {
-            _scheduler.Start(channel);
-        }
-
+        ApplySchedule(enablingAutomaticBroadcast);
         Load();
         Notice = "Сохранено.";
         _ = _events.PublishAsync(new BroadcastScheduleSettingsChanged());
@@ -564,7 +567,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     }
 
     [RelayCommand]
-    private void OpenProfileTargets() => _navigation.OpenProfileTargets(_effectiveProfileId);
+    private void OpenProfileTargets() => _navigation.OpenProfileTargets(SelectedBroadcast?.BroadcastProfileId ?? _effectiveProfileId);
 
     [RelayCommand]
     private void OpenFarewellCommand() => _navigation.OpenCommand("пока");

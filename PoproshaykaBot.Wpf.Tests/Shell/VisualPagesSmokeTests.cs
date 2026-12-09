@@ -274,6 +274,53 @@ public sealed class VisualPagesSmokeTests
         }
     }
 
+    [Test]
+    public async Task AutoMessages_вторая_рассылка_сохраняет_выбор_профиль_и_предпросмотр()
+    {
+        var directory = Directory.CreateTempSubdirectory("pb-selected-rule-");
+        try
+        {
+            var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(directory.FullName, "settings.json"));
+            var profiles = new BroadcastProfilesStore(filePath: Path.Combine(directory.FullName, "profiles.json"));
+            var other = Guid.NewGuid();
+            settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts.Add(new() { MessageTemplate = "До правки", BroadcastProfileId = other }));
+            var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+            var registry = new ChatPlatformRegistry([new StubBroadcastPlatform()]);
+            var targets = new DefaultBroadcastPlatformTargetsProvider();
+            await using var scheduler = new BroadcastScheduler(new BroadcastMessenger(registry, NullLogger<BroadcastMessenger>.Instance),
+                targets, settings, bus, TimeProvider.System, NullLogger<BroadcastScheduler>.Instance, profiles);
+            var navigation = new BotMessagingNavigation();
+            Guid? opened = null;
+            navigation.ProfileTargetsRequested += id => opened = id;
+            using var page = new AutoMessagesPageViewModel(settings, new PollsStore(filePath: Path.Combine(directory.FullName, "polls.json")),
+                new FakeUnsavedChangesPrompt(), registry, targets, profiles, scheduler, navigation, bus, NullLogger<AutoMessagesPageViewModel>.Instance,
+                new StubBroadcastState(true), new StubDialogService());
+            scheduler.Start("test-channel");
+            page.TryOpen("broadcast");
+            page.SelectedBroadcast = page.Broadcasts[1];
+            var id = page.SelectedBroadcast.Id;
+            page.Enabled = true;
+            page.SelectedBroadcast.MessageTemplate = "После {counter}";
+            page.Broadcasts[0].Enabled = false;
+            Assert.That(page.TrySaveDraft(), Is.True);
+            page.OpenProfileTargetsCommand.Execute(null);
+            Assert.Multiple(() =>
+            {
+                Assert.That(page.SelectedBroadcast!.Id, Is.EqualTo(id));
+                Assert.That(page.Preview, Is.EqualTo("После 3"));
+                Assert.That(opened, Is.EqualTo(other));
+                Assert.That(page.SendNowCommand.CanExecute(null), Is.False);
+                Assert.That(page.BroadcastStatus, Does.Contain("Ожидание профиля"));
+                Assert.That(scheduler.EligibleCount, Is.Zero);
+                Assert.That(scheduler.IsActive, Is.True);
+            });
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [TestCase(true, false, false, true, true)]
     [TestCase(false, true, true, true, false)]
     [TestCase(false, true, false, false, true)]

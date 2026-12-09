@@ -79,6 +79,7 @@ public sealed partial class AutoBroadcastIndicatorViewModel : ObservableObject, 
         _countdownTimer = uiDispatcher.CreateTimer(TimeSpan.FromSeconds(30), RefreshState);
 
         _subscriptions.Add(eventBus.SubscribeOnUi<BroadcastSchedulerStateChanged>(_ => RefreshState()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<BroadcastProfileApplied>(_ => RefreshState()));
         _subscriptions.Add(eventBus.SubscribeOnUi<BroadcastScheduleSettingsChanged>(_ => RefreshState()));
         _subscriptions.Add(eventBus.SubscribeOnUi<StreamWentOnline>(_ => RefreshState()));
         _subscriptions.Add(eventBus.SubscribeOnUi<StreamWentOffline>(_ => RefreshState()));
@@ -128,7 +129,7 @@ public sealed partial class AutoBroadcastIndicatorViewModel : ObservableObject, 
         }
         else if (isActive)
         {
-            ShortText = "Рассылка: активна";
+            ShortText = "Рассылка: ожидание";
             Severity = StatusSeverity.Success;
         }
         else if (isAuto && !streamOnline)
@@ -152,10 +153,11 @@ public sealed partial class AutoBroadcastIndicatorViewModel : ObservableObject, 
             .Select(p => _platformRegistry.GetDisplayName(p))
             .ToArray();
         var targetsText = targets.Length > 0 ? string.Join(", ", targets) : "не выбраны";
-        var activeMessages = autoSettings.Broadcasts.Count(item => item.Enabled);
-        var modeText = isAuto ? $"Авто ({activeMessages} сообщ.)" : "Ручной";
+        var activeMessages = autoSettings.Broadcasts.Where(item => item.CanSchedule).ToArray();
+        var modeText = !isAuto ? "Ручной" : activeMessages.Length == 1
+            ? $"Авто (каждые {activeMessages[0].IntervalMinutes} мин)" : $"Авто ({activeMessages.Length} сообщ.)";
         var statusLine = isActive
-            ? (nextTime.HasValue ? $"Активна, следующая в {nextTime.Value:HH:mm:ss}" : "Активна")
+            ? (nextTime.HasValue ? $"Активна, следующая в {nextTime.Value:HH:mm:ss}" : "Нет подходящих сообщений")
             : (isAuto && !streamOnline ? "Ожидание эфира" : "Остановлена");
 
         Tooltip = $"Авто-рассылка: {statusLine}\nРежим: {modeText}\nПлощадки: {targetsText}\nОтправлено за эфир: {sentCount}";

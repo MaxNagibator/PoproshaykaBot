@@ -150,6 +150,7 @@
                                         Margin="8,0,0,0" />
                                 <ComboBox ItemsSource="{Binding Broadcasts}"
                                           SelectedItem="{Binding SelectedBroadcast, Mode=TwoWay}"
+                                          AutomationProperties.Name="Выбранная рассылка"
                                           DisplayMemberPath="DisplayName"
                                           MinWidth="180" />
                             </DockPanel>
@@ -169,8 +170,7 @@
                                 <TextBlock Text="Профиль" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
                                 <ComboBox ItemsSource="{Binding DataContext.BroadcastProfileChoices, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                           DisplayMemberPath="Name"
-                                          SelectedValuePath="Id"
-                                          SelectedValue="{Binding BroadcastProfileId, Mode=TwoWay}"
+                                          SelectedItem="{Binding DataContext.SelectedProfileChoice, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=TwoWay}"
                                           AutomationProperties.Name="Профиль рассылки"
                                           Margin="0,0,0,10" />
                                 <TextBlock Text="Интервал, минут" Style="{StaticResource Setting.GroupHeading}" Margin="0,0,0,4" />
@@ -186,19 +186,21 @@
                                          VerticalScrollBarVisibility="Auto"
                                          MinHeight="74"
                                          MaxHeight="150" />
-                                <TextBlock Text="Подстановки: {counter}, {title}, {game}, {viewers}"
+                                <TextBlock Text="{Binding DataContext.Placeholders, RelativeSource={RelativeSource AncestorType=UserControl}, StringFormat='Подстановки: {0}'}"
                                            Foreground="{DynamicResource Fg.Secondary}"
                                            TextWrapping="Wrap"
                                            Margin="0,4,0,0" />
+                                <TextBlock Text="Предпросмотр на примере" Style="{StaticResource Setting.GroupHeading}" Margin="0,8,0,4" />
+                                <TextBlock Text="{Binding DataContext.Preview, RelativeSource={RelativeSource AncestorType=UserControl}}" TextWrapping="Wrap" />
                             </StackPanel>
                         </StackPanel>
                         <WrapPanel Margin="0,10,0,0"
                                    Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
-                            <Button Content="Открыть цели в «Каналах и профилях»"
+                            <Button Content="Открыть площадки профиля"
                                     Command="{Binding OpenProfileTargetsCommand}"
                                     Style="{StaticResource Button.Secondary}"
                                     Margin="0,0,8,4" />
-                            <Button Content="Отправить сейчас"
+                            <Button Content="Отправить выбранную"
                                     Command="{Binding SendNowCommand}"
                                     Style="{StaticResource Button.Secondary}"
                                     Margin="0,0,0,4" />
