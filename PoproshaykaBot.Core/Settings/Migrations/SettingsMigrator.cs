@@ -70,7 +70,18 @@ public static class SettingsMigrator
 
         var removedText = settings.Remove("broadcastMessageTemplate");
         var removedInterval = settings.Remove("broadcastIntervalMinutes");
-        return missing || removedText || removedInterval;
+        var changed = missing || removedText || removedInterval;
+        if (settings["broadcasts"] is JsonArray rules)
+        {
+            foreach (var rule in rules.OfType<JsonObject>())
+            {
+                if (!rule.Remove("broadcastProfileId", out var legacyId)) continue;
+                if (!rule.ContainsKey("broadcastProfileIds"))
+                    rule["broadcastProfileIds"] = legacyId is null ? new JsonArray() : new JsonArray(legacyId.DeepClone());
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     internal static IReadOnlyList<string> GetSplitTargets(JsonObject root)

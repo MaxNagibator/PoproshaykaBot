@@ -26,6 +26,9 @@ using PoproshaykaBot.Wpf.Views.Settings;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls.Primitives;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -283,7 +286,7 @@ public sealed class VisualPagesSmokeTests
             var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(directory.FullName, "settings.json"));
             var profiles = new BroadcastProfilesStore(filePath: Path.Combine(directory.FullName, "profiles.json"));
             var other = Guid.NewGuid();
-            settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts.Add(new() { MessageTemplate = "До правки", BroadcastProfileId = other }));
+            settings.Mutate(s => s.Twitch.AutoBroadcast.Broadcasts.Add(new() { MessageTemplate = "До правки", BroadcastProfileIds = [other] }));
             var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
             var registry = new ChatPlatformRegistry([new StubBroadcastPlatform()]);
             var targets = new DefaultBroadcastPlatformTargetsProvider();
@@ -292,8 +295,9 @@ public sealed class VisualPagesSmokeTests
             var navigation = new BotMessagingNavigation();
             Guid? opened = null;
             navigation.ProfileTargetsRequested += id => opened = id;
+            var prompt = new FakeUnsavedChangesPrompt { Answer = UnsavedChangesDecision.Save };
             using var page = new AutoMessagesPageViewModel(settings, new PollsStore(filePath: Path.Combine(directory.FullName, "polls.json")),
-                new FakeUnsavedChangesPrompt(), registry, targets, profiles, scheduler, navigation, bus, NullLogger<AutoMessagesPageViewModel>.Instance,
+                prompt, registry, targets, profiles, scheduler, navigation, bus, NullLogger<AutoMessagesPageViewModel>.Instance,
                 new StubBroadcastState(true), new StubDialogService());
             profiles.Mutate(s =>
             {
@@ -308,79 +312,99 @@ public sealed class VisualPagesSmokeTests
             using var host = VisualTestHost.Show(CreateHostWindow(view), 970, 1050);
             host.Settle();
             var rows = (ListBox)view.FindName("BroadcastRows");
-            var choices = (ListBox)view.FindName("ConditionChoices");
-            var toggle = (System.Windows.Controls.Primitives.ToggleButton)view.FindName("ConditionToggle");
+            var choices = (ItemsControl)view.FindName("ProfileChips");
             var editor = (TextBox)view.FindName("BroadcastMessage");
+            var save = (Button)view.FindName("SaveButton");
             rows.SelectedIndex = 1;
             host.Settle();
-            Assert.That(rows.IsVisible && editor.IsVisible, Is.True);
-            Assert.That(rows.TranslatePoint(new Point(rows.ActualWidth, 0), view).X,
-                Is.LessThan(editor.TranslatePoint(new Point(0, 0), view).X));
+            ToggleButton Chip(string name) => Descendants<ToggleButton>(choices).Single(button => Equals(button.Content, name));
+            void ClickChip(string name)
+            {
+                ((IToggleProvider)new ToggleButtonAutomationPeer(Chip(name)).GetPattern(PatternInterface.Toggle)!).Toggle();
+                host.Settle();
+            }
+            AppSettings ReadDisk() => new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(directory.FullName, "settings.json")).Current;
+            Assert.That(rows.IsVisible && editor.IsVisible && choices.IsVisible, Is.True);
+            Assert.That(rows.TranslatePoint(new Point(rows.ActualWidth, 0), view).X, Is.LessThan(editor.TranslatePoint(new Point(0, 0), view).X));
             Assert.That(editor.Text, Is.EqualTo("До правки"));
-            Assert.That(page.ConditionText, Does.Contain("только при профиле «Турниры»"));
-            Assert.That(choices.IsVisible, Is.False);
-            toggle.IsChecked = true;
-            host.Settle();
-            Assert.That(choices.IsVisible, Is.True);
-            var search = (TextBox)view.FindName("ProfileSearchBox");
-            search.Text = "Муз";
-            host.Settle();
-            Assert.That(choices.Items.Cast<BroadcastProfileChoice>().Select(p => p.Name),
-                Is.EquivalentTo(new[] { "Без ограничения", "Турниры", "Музыка" }));
+            Assert.That(Chip("Турниры").IsChecked, Is.True);
             Assert.That(page.HasUnsavedChanges, Is.False);
-            choices.SelectedItem = choices.Items.Cast<BroadcastProfileChoice>().Single(p => p.Name == "Музыка");
-            Assert.That(page.SelectedBroadcast!.ScheduleSummary, Does.Contain("Музыка"));
-            toggle.IsChecked = true;
-            search.Clear();
-            host.Settle();
-            choices.SelectedItem = choices.Items.Cast<BroadcastProfileChoice>().Single(p => p.Id == other);
-            Assert.That(page.SelectedBroadcast.ScheduleSummary, Does.Contain("Турниры · Ждёт профиль"));
-            var id = page.SelectedBroadcast.Id;
+            ClickChip("Музыка");
+            Assert.That(Chip("Турниры").IsChecked, Is.True);
+            Assert.That(Chip("Музыка").IsChecked, Is.True);
+            var music = page.ProfileChips.Single(chip => chip.Name == "Музыка").Id!.Value;
+            ClickChip("Все профили");
+            Assert.That(Chip("Музыка").IsChecked, Is.False);
+            Assert.That(Chip("Турниры").IsChecked, Is.False);
+            Assert.That(Chip("Все профили").IsChecked, Is.True);
+            ClickChip("Все профили");
+            Assert.That(Chip("Все профили").IsChecked, Is.True);
+            ClickChip("Турниры");
+            ClickChip("Музыка");
+            var id = page.SelectedBroadcast!.Id;
             page.Enabled = true;
             editor.Text = "После {counter}";
             rows.SelectedIndex = 0;
             host.Settle();
-            Assert.That(page.ConditionText, Is.EqualTo("Отправлять независимо от профиля."));
+            Assert.That(Chip("Все профили").IsChecked, Is.True);
             rows.SelectedIndex = 1;
             host.Settle();
             Assert.That(editor.Text, Is.EqualTo("После {counter}"));
             Assert.That(page.Preview, Is.EqualTo("После 3"));
             Assert.That(page.HasUnsavedChanges, Is.True);
             page.Broadcasts[0].Enabled = false;
-            Assert.That(page.TrySaveDraft(), Is.True);
+            Assert.That(save.IsEnabled, Is.True);
+            ((IInvokeProvider)new ButtonAutomationPeer(save).GetPattern(PatternInterface.Invoke)!).Invoke();
             host.Settle();
             page.OpenProfileTargetsCommand.Execute(null);
             Assert.Multiple(() =>
             {
                 Assert.That(page.SelectedBroadcast!.Id, Is.EqualTo(id));
                 Assert.That(rows.SelectedIndex, Is.EqualTo(1));
-                Assert.That(((BroadcastProfileChoice)choices.SelectedItem).Id, Is.EqualTo(other));
+                Assert.That(Chip("Турниры").IsChecked, Is.True);
+                Assert.That(page.HasUnsavedChanges || save.IsEnabled, Is.False);
+                var saved = ReadDisk().Twitch.AutoBroadcast.Broadcasts.Single(rule => rule.Id == id);
+                Assert.That(saved.BroadcastProfileIds, Is.EquivalentTo(new[] { other, music }));
+                Assert.That(saved.MessageTemplate, Is.EqualTo("После {counter}"));
                 Assert.That(errors.Count, Is.Zero, () => errors.Report);
                 Assert.That(page.Broadcasts[0].ScheduleSummary, Does.Contain("Выключена"));
                 Assert.That(page.Preview, Is.EqualTo("После 3"));
-                Assert.That(opened, Is.EqualTo(other));
+                Assert.That(opened, Is.Null);
                 Assert.That(page.SendNowCommand.CanExecute(null), Is.False);
                 Assert.That(page.BroadcastStatus, Does.Contain("Ожидание профиля"));
                 Assert.That(scheduler.EligibleCount, Is.Zero);
                 Assert.That(scheduler.IsActive, Is.True);
             });
+            var rules = (ListBox)view.FindName("RulesList");
             page.AddBroadcastCommand.Execute(null);
             var added = page.SelectedBroadcast!;
-            Assert.That(rows.SelectedItem, Is.SameAs(added));
-            page.SelectedBroadcast = page.Broadcasts[0];
-            Assert.That(page.TrySaveDraft(), Is.False);
-            Assert.That(editor.IsVisible, Is.True);
-            Assert.That(page.SelectedBroadcast, Is.SameAs(added));
             var missing = Guid.NewGuid();
-            added.BroadcastProfileId = missing;
-            Assert.That(page.SelectedProfileChoice?.IsMissing, Is.True);
-            Assert.That(added.ScopeLabel, Is.EqualTo("Профиль удалён"));
-            Assert.That(page.ConditionText, Does.Contain("профиль удалён"));
-            page.SelectedBroadcast = page.Broadcasts[0];
-            Assert.That(page.VisibleProfileChoices.Any(choice => choice.Id == missing), Is.False);
-            page.RevertCommand.Execute(null);
-            Assert.That(page.Broadcasts, Has.Count.EqualTo(2));
-            Assert.That(rows.IsVisible && editor.IsVisible, Is.True);
+            added.BroadcastProfileIds = [missing];
+            host.Settle();
+            Assert.That(Chip("Профиль удалён").IsChecked, Is.True);
+            Assert.That(page.ConditionHint, Does.Contain("удалены"));
+            ClickChip("Игры");
+            rows.SelectedIndex = 1;
+            host.Settle();
+            Assert.That(page.ProfileChips.Any(chip => chip.Id == missing), Is.False);
+            editor.Text = "Через диалог";
+            rules.SelectedItem = page.OtherOptions.Single(o => o.Key == "farewell");
+            host.Settle();
+            Assert.Multiple(() =>
+            {
+                Assert.That(page.SelectedOption.Key, Is.EqualTo("farewell"));
+                Assert.That(rules.SelectedItem, Is.SameAs(page.SelectedOption));
+                Assert.That(prompt.AskCount, Is.EqualTo(1));
+                Assert.That(page.HasUnsavedChanges, Is.False);
+                var saved = ReadDisk().Twitch.AutoBroadcast.Broadcasts;
+                Assert.That(saved.Single(rule => rule.Id == id).MessageTemplate, Is.EqualTo("Через диалог"));
+                Assert.That(saved.Single(rule => rule.Id == added.Id).CanSchedule, Is.False);
+                Assert.That(saved.Single(rule => rule.Id == added.Id).BroadcastProfileIds, Does.Contain(missing));
+            });
+            page.OpenScheduleCommand.Execute(null);
+            host.Settle();
+            Assert.That(page.Broadcasts, Has.Count.EqualTo(3));
+            page.RemoveBroadcastCommand.Execute(null);
             page.RemoveBroadcastCommand.Execute(null);
             page.RemoveBroadcastCommand.Execute(null);
             host.Settle();

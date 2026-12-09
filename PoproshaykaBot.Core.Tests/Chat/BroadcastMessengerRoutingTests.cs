@@ -345,6 +345,7 @@ public sealed class BroadcastMessengerRoutingTests
         var messenger = new BroadcastMessenger(new ChatPlatformRegistry([twitch]), NullLogger<BroadcastMessenger>.Instance);
         var selectedProfileId = Guid.NewGuid();
         var otherProfileId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
         var settings = new AppSettings
         {
             Twitch =
@@ -357,7 +358,7 @@ public sealed class BroadcastMessengerRoutingTests
                         {
                             Name = "Для выбранного профиля",
                             MessageTemplate = "Профильная рассылка",
-                            BroadcastProfileId = selectedProfileId,
+                            BroadcastProfileIds = [selectedProfileId, secondId],
                         },
                     ],
                 },
@@ -368,7 +369,7 @@ public sealed class BroadcastMessengerRoutingTests
         var profilesStore = new BroadcastProfilesStore(
             NullLogger<BroadcastProfilesStore>.Instance,
             Path.Combine(_root, "broadcast-profiles.json"));
-        profilesStore.Save(new() { LastAppliedProfileId = otherProfileId });
+        profilesStore.Save(new() { LastAppliedProfileId = otherProfileId, Profiles = [new() { Id = otherProfileId }] });
 
         await using var scheduler = new BroadcastScheduler(
             messenger,
@@ -385,11 +386,15 @@ public sealed class BroadcastMessengerRoutingTests
 
         Assert.That(scheduler.NextBroadcastTime, Is.Null);
         Assert.That(scheduler.EligibleCount, Is.Zero);
-        profilesStore.Save(new() { LastAppliedProfileId = selectedProfileId });
+        profilesStore.Save(new() { LastAppliedProfileId = selectedProfileId, Profiles = [new() { Id = selectedProfileId }] });
         Assert.That(scheduler.NextBroadcastTime, Is.Not.Null);
         await scheduler.ManualSendAsync();
 
-        Assert.That(twitch.FakeMessenger.Sent.Select(item => item.Text), Is.EqualTo(new[] { "Профильная рассылка" }));
+        profilesStore.Save(new() { LastAppliedProfileId = secondId, Profiles = [new() { Id = secondId }] });
+        await scheduler.ManualSendAsync();
+        Assert.That(twitch.FakeMessenger.Sent, Has.Count.EqualTo(2));
+        profilesStore.Save(new() { LastAppliedProfileId = secondId });
+        Assert.That(scheduler.EligibleCount, Is.Zero, "Удалённый профиль не должен подходить по оставшемуся ID");
     }
 
     [Test]

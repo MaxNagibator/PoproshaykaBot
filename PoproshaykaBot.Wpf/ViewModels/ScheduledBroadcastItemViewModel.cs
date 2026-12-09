@@ -13,7 +13,7 @@ public sealed partial class ScheduledBroadcastItemViewModel : ObservableObject
         _interval = source.IntervalMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _messageTemplate = source.MessageTemplate;
         _showInOverlay = source.ShowInOverlay;
-        _broadcastProfileId = source.BroadcastProfileId;
+        _broadcastProfileIds = [.. source.BroadcastProfileIds.Distinct().Order()];
     }
 
     public Guid Id { get; }
@@ -35,7 +35,7 @@ public sealed partial class ScheduledBroadcastItemViewModel : ObservableObject
     private bool _showInOverlay;
 
     [ObservableProperty]
-    private Guid? _broadcastProfileId;
+    private Guid[] _broadcastProfileIds;
 
     public string DisplayName => string.IsNullOrWhiteSpace(Name) ? "Без названия" : Name;
 
@@ -44,14 +44,12 @@ public sealed partial class ScheduledBroadcastItemViewModel : ObservableObject
     public string RailHint { get; private set => SetProperty(ref field, value); } = string.Empty;
     public string ScheduleSummary => $"{Interval} мин · {ScopeLabel} · {StateLabel}";
 
-    internal void UpdateSummary(string? profileName, Guid? appliedProfileId)
+    internal void UpdateSummary(string scope, bool matches)
     {
-        ScopeLabel = profileName ?? "Профиль удалён";
-        var scope = BroadcastProfileId is null ? "Без ограничения по профилю"
-            : profileName is null ? ScopeLabel : $"Только «{profileName}»";
-        RailHint = Enabled ? scope : $"Выключена · {scope}";
-        StateLabel = !Enabled ? "Выключена" : BroadcastProfileId is { } id && id != appliedProfileId
-            ? "Ждёт профиль" : "В расписании";
+        ScopeLabel = scope;
+        StateLabel = !Enabled ? "Выключена" : string.IsNullOrWhiteSpace(MessageTemplate) ? "Нет текста"
+            : matches ? "В расписании" : "Ждёт профиль";
+        RailHint = StateLabel == "В расписании" ? scope : $"{StateLabel} · {scope}";
         OnPropertyChanged(nameof(ScheduleSummary));
     }
 
@@ -63,6 +61,6 @@ public sealed partial class ScheduledBroadcastItemViewModel : ObservableObject
         IntervalMinutes = interval,
         MessageTemplate = MessageTemplate.Trim(),
         ShowInOverlay = ShowInOverlay,
-        BroadcastProfileId = BroadcastProfileId,
+        BroadcastProfileIds = [.. BroadcastProfileIds],
     };
 }

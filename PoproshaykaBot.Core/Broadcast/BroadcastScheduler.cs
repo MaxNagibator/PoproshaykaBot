@@ -54,14 +54,14 @@ public sealed class BroadcastScheduler(
         lock (_stateLock)
         {
             var active = ActiveProfileId();
-            return _slots.Values.Where(slot => (id == null || slot.Message.Id == id) && Matches(slot.Message, active))
+            return _slots.Values.Where(slot => (id == null || slot.Message.Id == id) && slot.Message.MatchesProfile(active))
                 .Select(slot => (DateTime?)slot.Next).Min();
         }
     }
 
     public bool CanSend(Guid id)
     {
-        lock (_stateLock) return _slots.TryGetValue(id, out var slot) && Matches(slot.Message, ActiveProfileId());
+        lock (_stateLock) return _slots.TryGetValue(id, out var slot) && slot.Message.MatchesProfile(ActiveProfileId());
     }
 
     public int EligibleCount
@@ -71,7 +71,7 @@ public sealed class BroadcastScheduler(
             lock (_stateLock)
             {
                 var active = ActiveProfileId();
-                return _slots.Values.Count(slot => Matches(slot.Message, active));
+                return _slots.Values.Count(slot => slot.Message.MatchesProfile(active));
             }
         }
     }
@@ -236,8 +236,11 @@ public sealed class BroadcastScheduler(
     }
 
     private bool IsCurrent(Slot slot) => _slots.GetValueOrDefault(slot.Message.Id) == slot;
-    private Guid? ActiveProfileId() => profilesStore?.Load().LastAppliedProfileId;
-    private static bool Matches(ScheduledBroadcastMessage rule, Guid? active) => rule.BroadcastProfileId == null || rule.BroadcastProfileId == active;
+    private Guid? ActiveProfileId()
+    {
+        var profiles = profilesStore?.Load();
+        return profiles?.LastAppliedProfileId is { } id && profiles.Profiles.Exists(profile => profile.Id == id) ? id : null;
+    }
 
     private void Attempt(Slot slot, bool manual)
     {
@@ -245,7 +248,7 @@ public sealed class BroadcastScheduler(
         var broadcast = slot.Message;
         try
         {
-            if (!Matches(broadcast, ActiveProfileId())) return;
+            if (!broadcast.MatchesProfile(ActiveProfileId())) return;
             var number = _sentPerBroadcast.GetValueOrDefault(broadcast.Id) + 1;
             var targetPlatforms = platformTargetsProvider.GetTargetPlatforms();
             var target = CommandResponseTarget.Chat;

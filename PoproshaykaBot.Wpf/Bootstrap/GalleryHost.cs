@@ -554,8 +554,7 @@ public sealed class GalleryHost : IGalleryHost
             if (string.Equals(name, SectionKeys.BotBroadcastEditor, StringComparison.OrdinalIgnoreCase))
             {
                 if (page.SelectedBroadcast is null) page.AddBroadcastCommand.Execute(null);
-                else page.SelectedBroadcast = page.Broadcasts.FirstOrDefault(item => item.BroadcastProfileId is not null) ?? page.SelectedBroadcast;
-                page.IsChoosingCondition = page.CanChooseCondition;
+                else page.SelectedBroadcast = page.Broadcasts.FirstOrDefault(item => item.BroadcastProfileIds.Length != 0) ?? page.SelectedBroadcast;
             }
             await context.SettleAsync().ConfigureAwait(true);
 
@@ -564,7 +563,6 @@ public sealed class GalleryHost : IGalleryHost
         finally
         {
             if (page.HasUnsavedChanges) page.DiscardUnsavedChanges();
-            page.IsChoosingCondition = false;
             _shell.OpenBotCommand();
 
             await context.SettleAsync().ConfigureAwait(true);

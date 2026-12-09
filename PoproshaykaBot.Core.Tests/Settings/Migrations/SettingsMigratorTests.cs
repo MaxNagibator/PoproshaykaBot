@@ -12,6 +12,19 @@ public sealed class SettingsMigratorTests
         return node.AsObject();
     }
 
+    [Test]
+    public void BroadcastMigrationPreservesProfileScopeAndPrefersExplicitNewList()
+    {
+        var id = Guid.NewGuid();
+        var root = Parse($$$$"""{"twitch":{"autoBroadcast":{"broadcasts":[{"broadcastProfileId":"{{{{id}}}}"},{"broadcastProfileId":null},{"broadcastProfileId":"{{{{id}}}}","broadcastProfileIds":[]}]}}}""");
+        var rules = root["twitch"]!["autoBroadcast"]!["broadcasts"]!.AsArray();
+        Assert.That(SettingsMigrator.Migrate(root).Changed, Is.True);
+        Assert.That(rules[0]!["broadcastProfileIds"]!.AsArray().Single()!.GetValue<Guid>(), Is.EqualTo(id));
+        Assert.That(rules.Skip(1).All(rule => rule!["broadcastProfileIds"]!.AsArray().Count == 0), Is.True);
+        Assert.That(rules.All(rule => !rule!.AsObject().ContainsKey("broadcastProfileId")), Is.True);
+        Assert.That(SettingsMigrator.Migrate(root).Changed, Is.False);
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void BroadcastMigrationDistinguishesMissingListFromEmptyList(bool explicitEmpty)

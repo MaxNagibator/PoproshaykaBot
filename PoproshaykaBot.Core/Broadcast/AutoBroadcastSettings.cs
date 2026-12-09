@@ -54,5 +54,8 @@ public sealed class ScheduledBroadcastMessage
     [JsonIgnore]
     public bool CanSchedule => Enabled && !string.IsNullOrWhiteSpace(MessageTemplate);
 
-    public Guid? BroadcastProfileId { get; set; }
+    public Guid[] BroadcastProfileIds { get; set; } = [];
+
+    public bool MatchesProfile(Guid? active) => BroadcastProfileIds.Length == 0
+        || active is { } id && BroadcastProfileIds.Contains(id);
 }
