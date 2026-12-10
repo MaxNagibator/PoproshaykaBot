@@ -1,6 +1,7 @@
 ﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 using Microsoft.Win32;
 using PoproshaykaBot.Wpf.Infrastructure;
 
@@ -17,23 +18,36 @@ public partial class OverlayImagePicker : UserControl
 
     public OverlayImagePicker() => InitializeComponent();
 
-    private static void OnEditorChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => ((OverlayImagePicker)d)._revision++;
+    private static void OnEditorChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var picker = (OverlayImagePicker)d;
+        picker._revision++;
+        if (picker.Choice is null) picker.Hint.Text = string.Empty;
+    }
+
     private static void OnChoiceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) => _ = ((OverlayImagePicker)d).RefreshAsync();
     private async Task RefreshAsync()
     {
         _revision++;
         var choice = Choice;
         Preview.Source = null;
-        Pick.Content = choice is null ? "Изображение для OBS…" : "Заменить изображение…";
+        AttachmentIcon.Visibility = Visibility.Visible;
+        var action = choice is null ? "Прикрепить картинку для OBS" : "Заменить картинку для OBS";
+        AutomationProperties.SetName(Pick, action);
+        Pick.ToolTip = $"{action}. Только PNG и JPEG; в чат уйдёт текст.";
         Remove.Visibility = choice is null ? Visibility.Collapsed : Visibility.Visible;
-        Hint.Text = "В чаты отправляется только текст.";
+        Hint.Text = string.Empty;
         if (choice is null) return;
         try
         {
             var thumbnail = await Task.Run(choice.Thumbnail);
             if (Choice != choice) return;
             Preview.Source = thumbnail;
-            if (thumbnail is not null) return;
+            if (thumbnail is not null)
+            {
+                AttachmentIcon.Visibility = Visibility.Collapsed;
+                return;
+            }
         }
         catch (Exception ex) when (IsImageError(ex)) { /* Keep the editable reference to a missing or damaged file. */ }
         if (Choice == choice) Hint.Text = "Копия изображения недоступна. Выберите файл заново.";
@@ -58,5 +72,9 @@ public partial class OverlayImagePicker : UserControl
     }
 
     private static bool IsImageError(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException or FormatException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException;
-    private void RemoveImage(object sender, RoutedEventArgs e) => SetCurrentValue(ChoiceProperty, null);
+    private void RemoveImage(object sender, RoutedEventArgs e)
+    {
+        SetCurrentValue(ChoiceProperty, null);
+        Pick.Focus();
+    }
 }

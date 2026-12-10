@@ -160,6 +160,7 @@
                                  VerticalScrollBarVisibility="Auto"
                                  MinHeight="74"
                                  MaxHeight="150" />
+                            <overlayMedia:OverlayImagePicker EditorKey="{Binding SelectedOption}" Choice="{Binding Image}" />
                             <TextBlock Text="{Binding ApplyHint}"
                                    Foreground="{DynamicResource Fg.Secondary}"
                                    TextWrapping="Wrap"
@@ -170,7 +171,6 @@
                                    TextWrapping="Wrap"
                                    Margin="0,4,0,0"
                                    Visibility="{Binding Placeholders, Converter={StaticResource NullToVisibility}}" />
-                            <overlayMedia:OverlayImagePicker EditorKey="{Binding SelectedOption}" Choice="{Binding Image}" />
                             <TextBlock Text="Предпросмотр на примере" Style="{StaticResource Setting.GroupHeading}" Margin="0,12,0,4" />
                             <TextBlock Text="{Binding Preview}"
                                    AutomationProperties.Name="Предпросмотр сообщения"
@@ -229,6 +229,7 @@
                                 <TextBox x:Name="BroadcastMessage" Text="{Binding SelectedBroadcast.MessageTemplate, UpdateSourceTrigger=PropertyChanged}"
                                          Style="{StaticResource TextBox.Form}" AutomationProperties.Name="Текст рассылки" AcceptsReturn="True"
                                          TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MinLines="2" MaxLines="5" />
+                                <overlayMedia:OverlayImagePicker EditorKey="{Binding SelectedBroadcast}" Choice="{Binding SelectedBroadcast.Image}" ToolTip="Изображение появится, если включено «Показать и в OBS»." />
                                 <Border BorderBrush="{DynamicResource Border.Default}" BorderThickness="2,0,0,0" Padding="10,0,0,0" Margin="0,10,0,12">
                                     <TextBlock TextWrapping="Wrap"><Run Text="Пример в чате: " Foreground="{DynamicResource Fg.Secondary}" /><Run Text="{Binding Preview, Mode=OneWay}" /></TextBlock>
                                 </Border>
@@ -244,7 +245,6 @@
                                     <CheckBox Content="Включить в расписание" IsChecked="{Binding SelectedBroadcast.Enabled}" Margin="0,0,14,4" Style="{StaticResource CheckBox.Default}" />
                                     <CheckBox Content="Показать и в OBS" IsChecked="{Binding SelectedBroadcast.ShowInOverlay}" Margin="0,0,0,4" Style="{StaticResource CheckBox.Default}" />
                                 </WrapPanel>
-                                <overlayMedia:OverlayImagePicker EditorKey="{Binding SelectedBroadcast}" Choice="{Binding SelectedBroadcast.Image}" ToolTip="Изображение появится, если включено «Показать и в OBS»." />
                                 <TextBlock Text="Показ в OBS выключен. Выбранная картинка сохранится, но не появится в эфире."
                                            TextWrapping="Wrap" Margin="0,0,0,4">
                                     <TextBlock.Style>

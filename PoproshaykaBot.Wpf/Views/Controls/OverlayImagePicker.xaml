@@ -1,12 +1,34 @@
 ﻿<UserControl x:Class="PoproshaykaBot.Wpf.Views.Controls.OverlayImagePicker"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <StackPanel Margin="0,4">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:icons="http://metro.mahapps.com/winfx/xaml/iconpacks">
+    <StackPanel Margin="0,2,0,0">
         <WrapPanel>
-            <Image x:Name="Preview" MaxWidth="96" MaxHeight="60" Stretch="Uniform" Margin="0,0,6,0" />
-            <Button x:Name="Pick" Content="Изображение для OBS…" Style="{StaticResource Button.Secondary}" Click="PickImage" />
-            <Button x:Name="Remove" Content="Убрать" Style="{StaticResource Button.Ghost}" Click="RemoveImage" Visibility="Collapsed" />
+            <Button x:Name="Pick" Click="PickImage" Style="{StaticResource Button.Ghost}"
+                    Padding="6,2" MinHeight="28" VerticalAlignment="Center"
+                    AutomationProperties.Name="Прикрепить картинку для OBS"
+                    ToolTip="Выбрать PNG или JPEG. Картинку увидят только в оверлее, в чат уйдёт текст.">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <icons:PackIconLucide x:Name="AttachmentIcon" Kind="{x:Static icons:PackIconLucideKind.Paperclip}"
+                                          Width="16" Height="16" VerticalAlignment="Center" />
+                    <Image x:Name="Preview" MaxWidth="40" MaxHeight="26" Stretch="Uniform" VerticalAlignment="Center" />
+                    <TextBlock Text="Картинка для OBS" Margin="6,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button x:Name="Remove" Click="RemoveImage" Style="{StaticResource Button.Icon}"
+                    VerticalAlignment="Center" Visibility="Collapsed" Width="28" Height="28" MinHeight="28"
+                    AutomationProperties.Name="Убрать картинку для OBS" ToolTip="Убрать картинку">
+                <icons:PackIconLucide Kind="{x:Static icons:PackIconLucideKind.X}" Width="14" Height="14" />
+            </Button>
         </WrapPanel>
-        <TextBlock x:Name="Hint" Text="В чаты отправляется только текст." Foreground="{DynamicResource Fg.Secondary}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <TextBlock x:Name="Hint" Foreground="{DynamicResource State.WarningText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                    <Style.Triggers>
+                        <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
     </StackPanel>
 </UserControl>
