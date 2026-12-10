@@ -89,7 +89,7 @@ public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewMode
 
         _startItem = new ToolbarItemViewModel(PackIconLucideKind.Play, StartCommand, "Запустить рассылку");
         _stopItem = new ToolbarItemViewModel(PackIconLucideKind.Square, StopCommand, "Остановить рассылку");
-        _sendNowItem = new ToolbarItemViewModel(PackIconLucideKind.Send, SendNowCommand, "Отправить сейчас");
+        _sendNowItem = new ToolbarItemViewModel(PackIconLucideKind.Send, SendNowCommand, "Отправить все подходящие рассылки");
 
         HeaderActions.Add(_startItem);
         HeaderActions.Add(_stopItem);
@@ -101,6 +101,7 @@ public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewMode
 
         _subscriptions.Add(eventBus.SubscribeOnUi<BroadcastSchedulerStateChanged>(_ => RefreshState()));
         _subscriptions.Add(eventBus.SubscribeOnUi<BroadcastScheduleSettingsChanged>(_ => RefreshState()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<BroadcastProfileApplied>(_ => RefreshState()));
         _subscriptions.Add(eventBus.SubscribeOnUi<BroadcastProfilesChanged>(_ => RefreshState()));
         _subscriptions.Add(eventBus.SubscribeOnUi<StreamWentOnline>(_ => RefreshState()));
         _subscriptions.Add(eventBus.SubscribeOnUi<StreamWentOffline>(_ => RefreshState()));
@@ -180,10 +181,10 @@ public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewMode
     {
         _sendNowItem.IsEnabled = false;
         await _scheduler.ManualSendAsync();
-        _sendNowItem.IsEnabled = IsActive;
+        _sendNowItem.IsEnabled = CanSendNow();
     }
 
-    private bool CanSendNow() => IsActive;
+    private bool CanSendNow() => _scheduler.EligibleCount > 0;
 
     private void RefreshState()
     {
@@ -197,7 +198,10 @@ public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewMode
         PlatformsText = FormatTargetPlatforms(targets);
         RefreshTargetPlatformChips(targets);
         SentCount = _scheduler.QueuedDispatchCount;
-        LastDispatch = BroadcastDeliveryText.Format(_scheduler.GetLastDispatch(), _platformRegistry);
+        var receipts = _settings.Current.Twitch.AutoBroadcast.Broadcasts.Select(item =>
+            BroadcastDeliveryText.Format(_scheduler.GetLastDispatch(item.Id), _platformRegistry) is { } result
+                ? $"{item.Name}: {result}" : null).OfType<string>();
+        LastDispatch = string.Join(Environment.NewLine, receipts) is { Length: > 0 } text ? text : null;
 
         var nextTime = _scheduler.NextBroadcastTime;
         NextBroadcastText = nextTime.HasValue ? nextTime.Value.ToString("HH:mm:ss") : "–";
@@ -207,7 +211,7 @@ public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewMode
         _startItem.IsVisible = !isActive;
         _startItem.IsEnabled = !isAuto && !string.IsNullOrEmpty(ResolvePrimaryChannel());
         _stopItem.IsVisible = isActive;
-        _sendNowItem.IsEnabled = isActive;
+        _sendNowItem.IsEnabled = CanSendNow();
 
         StartCommand.NotifyCanExecuteChanged();
         SendNowCommand.NotifyCanExecuteChanged();

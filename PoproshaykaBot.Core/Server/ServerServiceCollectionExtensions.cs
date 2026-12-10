@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
+using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Server.Endpoints;
 using PoproshaykaBot.Core.Server.Images;
 using PoproshaykaBot.Core.Settings;
@@ -49,6 +50,8 @@ public static class ServerServiceCollectionExtensions
         services.AddSingleton<IEndpointMapper, ChatSettingsEndpoint>();
         services.AddSingleton<IEndpointMapper, AnimationsEndpoint>();
         services.AddSingleton<IEndpointMapper, AvatarEndpoint>();
+        services.AddSingleton(_ => OverlayImageStore.Current);
+        services.AddSingleton<IEndpointMapper, OverlayImageEndpoint>();
         services.AddSingleton<IEndpointMapper, ImageProxyEndpoint>();
         services.AddSingleton<IEndpointMapper, StaticAssetsEndpoint>();
 

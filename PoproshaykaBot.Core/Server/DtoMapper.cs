@@ -1,4 +1,5 @@
 ﻿using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Server.Images;
 using PoproshaykaBot.Core.Settings.Obs;
 using PoproshaykaBot.Core.Users;
@@ -51,6 +52,9 @@ public static class DtoMapper
                     imageUrl = chatMessage.BadgeUrls.GetValueOrDefault($"{b.Key}/{b.Value}", ""),
                 })
                 .ToArray(),
+            overlayImage = chatMessage.IsBot && chatMessage.CommandResponse is { Image: { } image } mark
+                && mark.Target.GoesToOverlay() && !mark.Target.WhispersToCaller() && OverlayImageStore.IsId(image.ImageId) && image.PublicationId != Guid.Empty
+                ? new { id = image.ImageId, publication = image.PublicationId.ToString("N") } : null,
             images = images.Select(i => i.Url).ToArray(),
             imageLinks = images.Select(i => new
                 {

@@ -29,6 +29,6 @@ public interface IChatAccountMessenger
     Task<ChatAccountSendResult> SendAsAsync(ChatSenderAccount account, string streamId, string text);
 
     Task<ChatAccountSendResult> SendToAsync(
-        ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null) =>
+        ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null, CommandResponseMark? mark = null) =>
         Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.NotConnected, ChatDeliveryStatus.ChatUnavailable));
 }

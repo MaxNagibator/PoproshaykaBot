@@ -112,6 +112,9 @@ public sealed class PersistedBadgeEntry
 
 public sealed class PersistedCommandResponseMark
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OverlayImageAttachment? Image { get; set; }
+
     public string Canonical { get; set; } = string.Empty;
 
     [JsonConverter(typeof(CommandResponseTargetJsonConverter))]

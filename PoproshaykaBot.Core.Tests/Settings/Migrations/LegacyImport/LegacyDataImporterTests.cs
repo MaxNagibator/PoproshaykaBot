@@ -22,6 +22,21 @@ public sealed class LegacyDataImporterTests
     private string _source = null!;
     private string _target = null!;
 
+    [Test]
+    public void ImageImportCopiesOnlyVerifiedContentAddressedImages()
+    {
+        var images = Path.Combine(_source, "overlay-images");
+        var store = new PoproshaykaBot.Core.Chat.OverlayImageStore(images);
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
+        var id = store.Save(png);
+        File.WriteAllBytes(Path.Combine(images, "draft.png"), png);
+        File.WriteAllBytes(Path.Combine(images, new string('a', 64) + ".png"), png);
+        var result = LegacyDataImporter.Import(_source, _target, overwrite: false, null);
+        Assert.That(result.Failures, Has.Count.EqualTo(1));
+        Assert.That(File.ReadAllBytes(Path.Combine(_target, "overlay-images", id + ".png")), Is.EqualTo(png));
+        Assert.That(Directory.GetFiles(Path.Combine(_target, "overlay-images")), Has.Length.EqualTo(1));
+    }
+
     private string TargetSettings(string fileName)
     {
         return Path.Combine(_target, "settings", fileName);

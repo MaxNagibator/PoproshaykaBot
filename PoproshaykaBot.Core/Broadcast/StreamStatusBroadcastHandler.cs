@@ -44,6 +44,7 @@ public sealed class StreamStatusBroadcastHandler :
     private readonly Dictionary<StreamingPlatform, long> _activeStartSends = [];
     private readonly HashSet<StreamingPlatform> _retryRequestedDuringSend = [];
     private readonly Dictionary<StreamingPlatform, string> _platformChannels = [];
+    private CommandResponseMark? _startMark;
     private long _broadcastGeneration;
     private long _nextSendId;
 
@@ -222,12 +223,14 @@ public sealed class StreamStatusBroadcastHandler :
         var targets = _targetsProvider.GetTargetPlatforms();
         Dictionary<StreamingPlatform, long>? sendIds = null;
         long generation;
+        CommandResponseMark? startMark;
         var checkScheduler = false;
 
         lock (_stateLock)
         {
             _broadcastGeneration++;
             generation = _broadcastGeneration;
+            startMark = _startMark = _settingsManager.Current.Twitch.AutoBroadcast.MarkFor(BotMessageKeys.StreamStart);
             _pendingStartNotifications.Clear();
             _activeStartSends.Clear();
             _retryRequestedDuringSend.Clear();
@@ -265,7 +268,7 @@ public sealed class StreamStatusBroadcastHandler :
         {
             if (sendIds is { Count: > 0 })
             {
-                SendStartNotification(@event.Channel, sendIds, generation);
+                SendStartNotification(@event.Channel, sendIds, generation, startMark);
             }
         }
         finally
@@ -339,7 +342,7 @@ public sealed class StreamStatusBroadcastHandler :
             && !string.IsNullOrEmpty(settings.StreamStopMessage))
         {
             _logger.LogDebug("Отправка уведомления об окончании эфира на подключённые площадки");
-            _messenger.SendToConnected(settings.StreamStopMessage, ChatSendCategory.EventNotification);
+            _messenger.SendToConnected(settings.StreamStopMessage, ChatSendCategory.EventNotification, settings.MarkFor(BotMessageKeys.StreamStop));
         }
 
         return Task.CompletedTask;
@@ -432,7 +435,7 @@ public sealed class StreamStatusBroadcastHandler :
         }
     }
 
-    private void SendStartNotification(string channel, Dictionary<StreamingPlatform, long> sendIds, long generation)
+    private void SendStartNotification(string channel, Dictionary<StreamingPlatform, long> sendIds, long generation, CommandResponseMark? startMark)
     {
         var settings = _settingsManager.Current.Twitch.AutoBroadcast;
 
@@ -443,7 +446,7 @@ public sealed class StreamStatusBroadcastHandler :
         }
 
         _logger.LogDebug("Отправка уведомления о начале стрима в канал {Channel}", channel);
-        var sendResult = _messenger.SendToConnected(settings.StreamStartMessage, ChatSendCategory.EventNotification);
+        var sendResult = _messenger.SendToConnected(settings.StreamStartMessage, ChatSendCategory.EventNotification, startMark);
 
         if (sendResult.PerPlatform is not { } perPlatform)
         {
@@ -484,8 +487,10 @@ public sealed class StreamStatusBroadcastHandler :
         {
             while (true)
             {
+                CommandResponseMark? startMark;
                 lock (_stateLock)
                 {
+                    startMark = _startMark;
                     if (!_broadcastState.IsAnyLive
                         || _broadcastGeneration != generation
                         || !_connectedPlatforms.Contains(platform)
@@ -505,7 +510,7 @@ public sealed class StreamStatusBroadcastHandler :
                 }
 
                 _logger.LogDebug("Отправка отложенного уведомления о начале стрима на площадку {Platform}", platform);
-                var enqueueResult = _messenger.Send(platform, settings.StreamStartMessage, ChatSendCategory.EventNotification);
+                var enqueueResult = _messenger.Send(platform, settings.StreamStartMessage, ChatSendCategory.EventNotification, startMark);
 
                 lock (_stateLock)
                 {

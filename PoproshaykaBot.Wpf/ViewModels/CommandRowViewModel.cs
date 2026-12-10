@@ -95,6 +95,15 @@ public sealed partial class CommandRowViewModel : ObservableObject
         HasAliases = aliases.Count > 0;
     }
 
+    [ObservableProperty]
+    private OverlayImageChoice? _image;
+
+    public event EventHandler? ImageChanged;
+    partial void OnImageChanged(OverlayImageChoice? value)
+    {
+        if (!_applying) ImageChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     public event EventHandler? EnabledChanged;
 
     public event EventHandler? TargetChanged;
@@ -263,6 +272,8 @@ public sealed partial class CommandRowViewModel : ObservableObject
             ApplyPlatformEnablement(platform is { } id ? settings.ReadPlatformEnabled(Canonical, id) : null);
             TargetOption = CommandResponseTargetOption.ForCommandTarget(ReadOverride(settings));
             AccessOption = CommandAccessOption.For(settings.ReadAccess(Canonical));
+            var imageId = settings.Commands.GetValueOrDefault(Canonical)?.OverlayImageId;
+            if (Image?.Id != imageId || Image?.IsPending == true) Image = OverlayImageChoice.Stored(imageId);
             EffectiveTarget = settings.ResolveResponseTarget(Canonical);
         }
         finally

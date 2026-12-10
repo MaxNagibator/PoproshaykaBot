@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Dashboard;
+using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Infrastructure;
 using PoproshaykaBot.Core.Infrastructure.Persistence;
 using PoproshaykaBot.Core.Settings.Stores;
@@ -417,6 +418,11 @@ public static class LegacyDataImporter
 
     private static void CopyAtomic(string source, string target, string fileName, string relativeTargetPath, ILogger? logger)
     {
+        if (Path.GetDirectoryName(relativeTargetPath) == OverlayImageStore.FolderName)
+        {
+            AtomicFile.Save(target, tmp => OverlayImageStore.CopyVerified(source, tmp, Path.GetFileNameWithoutExtension(fileName)), logger, keepBackup: false);
+            return;
+        }
         AtomicFile.Save(target,
             temporaryPath => File.Copy(source, temporaryPath, true),
             logger,

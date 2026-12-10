@@ -29,7 +29,7 @@ public interface IBroadcastMessenger
     ChatEnqueueResult Send(
         StreamingPlatform platform,
         string text,
-        ChatSendCategory category = ChatSendCategory.None);
+        ChatSendCategory category = ChatSendCategory.None, CommandResponseMark? commandResponse = null);
 
     BroadcastSendResult Send(
         string text,
@@ -38,7 +38,7 @@ public interface IBroadcastMessenger
 
     BroadcastSendResult SendToConnected(
         string text,
-        ChatSendCategory category = ChatSendCategory.None);
+        ChatSendCategory category = ChatSendCategory.None, CommandResponseMark? commandResponse = null);
 
     BroadcastSendResult Send(
         Func<IChatPlatform, string?> messageFactory,

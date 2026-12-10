@@ -1,6 +1,6 @@
 ﻿namespace PoproshaykaBot.Core.Chat;
 
-public sealed class MessageSettings
+public sealed class MessageSettings : BotImageSettings
 {
     private const string PirateFlag = "\U0001F3F4\u200D\u2620\uFE0F";
 

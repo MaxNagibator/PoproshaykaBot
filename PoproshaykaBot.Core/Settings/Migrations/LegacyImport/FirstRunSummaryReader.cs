@@ -136,7 +136,7 @@ public static class FirstRunSummaryReader
             ObsAudioSourcesCount: obs?.GetDashboardSourceNames().Count ?? 0,
             HasAutoBroadcast: appSettings is not null,
             AutoBroadcastEnabled: appSettings?.Twitch.AutoBroadcast.AutoBroadcastEnabled ?? false,
-            AutoBroadcastIntervalMinutes: appSettings?.Twitch.AutoBroadcast.BroadcastIntervalMinutes ?? 0,
+            AutoBroadcastIntervalMinutes: appSettings?.Twitch.AutoBroadcast.Broadcasts.FirstOrDefault()?.IntervalMinutes ?? 0,
             HasPlatformLifecycle: hasLifecycle,
             HasAppSettings: appSettings is not null,
             RanksCount: appSettings?.Ranks.Ranks.Count ?? 0,
@@ -270,7 +270,14 @@ public static class FirstRunSummaryReader
 
         try
         {
-            return JsonSerializer.Deserialize<T>(File.ReadAllText(filePath), SummaryJsonOptions);
+            var json = File.ReadAllText(filePath);
+            if (typeof(T) == typeof(AppSettings) && JsonSerializer.Deserialize<JsonObject>(json, SummaryJsonOptions) is { } root
+                && root["twitch"] is JsonObject twitch)
+            {
+                SettingsMigrator.MigrateBroadcasts(twitch);
+                return root.Deserialize<T>(SummaryJsonOptions);
+            }
+            return JsonSerializer.Deserialize<T>(json, SummaryJsonOptions);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {

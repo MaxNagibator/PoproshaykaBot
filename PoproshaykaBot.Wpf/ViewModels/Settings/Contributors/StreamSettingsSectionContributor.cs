@@ -29,7 +29,7 @@ public sealed class StreamSettingsSectionContributor : ISettingsSectionContribut
         ArgumentNullException.ThrowIfNull(polls);
 
         _autoBroadcast = new(
-            ("Периодическая рассылка", () => messaging.OpenRule("broadcast")),
+            ("Периодические рассылки", () => messaging.OpenRule("broadcast")),
             ("Начало эфира", () => messaging.OpenRule("stream-start")),
             ("Окончание эфира", () => messaging.OpenRule("stream-stop")),
             ("Итог эфира", () => messaging.OpenRule("stream-stats")));

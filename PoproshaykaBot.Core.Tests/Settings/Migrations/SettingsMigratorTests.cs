@@ -13,6 +13,44 @@ public sealed class SettingsMigratorTests
     }
 
     [Test]
+    public void BroadcastMigrationPreservesProfileScopeAndPrefersExplicitNewList()
+    {
+        var id = Guid.NewGuid();
+        var root = Parse($$$$"""{"twitch":{"autoBroadcast":{"broadcasts":[{"broadcastProfileId":"{{{{id}}}}"},{"broadcastProfileId":null},{"broadcastProfileId":"{{{{id}}}}","broadcastProfileIds":[]}]}}}""");
+        var rules = root["twitch"]!["autoBroadcast"]!["broadcasts"]!.AsArray();
+        Assert.That(SettingsMigrator.Migrate(root).Changed, Is.True);
+        Assert.That(rules[0]!["broadcastProfileIds"]!.AsArray().Single()!.GetValue<Guid>(), Is.EqualTo(id));
+        Assert.That(rules.Skip(1).All(rule => rule!["broadcastProfileIds"]!.AsArray().Count == 0), Is.True);
+        Assert.That(rules.All(rule => !rule!.AsObject().ContainsKey("broadcastProfileId")), Is.True);
+        Assert.That(SettingsMigrator.Migrate(root).Changed, Is.False);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void BroadcastMigrationDistinguishesMissingListFromEmptyList(bool explicitEmpty)
+    {
+        var root = Parse("""{"twitch":{"autoBroadcast":{"broadcastMessageTemplate":"Старый текст","broadcastIntervalMinutes":17}}}""");
+        var settings = root["twitch"]!["autoBroadcast"]!.AsObject();
+        if (explicitEmpty) settings["broadcasts"] = new JsonArray();
+        Assert.That(SettingsMigrator.Migrate(root).Changed, Is.True);
+        var list = settings["broadcasts"]!.AsArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(list, Has.Count.EqualTo(explicitEmpty ? 0 : 1));
+            Assert.That(settings.ContainsKey("broadcastMessageTemplate"), Is.False);
+            Assert.That(settings.ContainsKey("broadcastIntervalMinutes"), Is.False);
+            Assert.That(SettingsMigrator.Migrate(root).Changed, Is.False);
+        });
+        if (!explicitEmpty)
+        {
+            var rule = list[0]!;
+            Assert.That((string?)rule["messageTemplate"], Is.EqualTo("Старый текст"));
+            Assert.That((int?)rule["intervalMinutes"], Is.EqualTo(17));
+            Assert.That((bool?)rule["showInOverlay"], Is.True);
+        }
+    }
+
+    [Test]
     public void Migrate_LegacySingleAccount_KeepsLoginAndDropsTokensWithScopes()
     {
         const string Legacy = """

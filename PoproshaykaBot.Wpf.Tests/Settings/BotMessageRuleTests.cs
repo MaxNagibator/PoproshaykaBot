@@ -29,7 +29,6 @@ public sealed class BotMessageRuleTests
     [TestCase("stream-start")]
     [TestCase("stream-stop")]
     [TestCase("stream-stats")]
-    [TestCase("broadcast")]
     [TestCase("punishment")]
     [TestCase("reward")]
     [TestCase("poll-start")]
@@ -44,9 +43,9 @@ public sealed class BotMessageRuleTests
         var rule = rules.Single(item => item.Key == key);
         var previous = rules.ToDictionary(item => item.Key, item => item.Read(), StringComparer.Ordinal);
         var saved = previous[key];
-        var changed = saved with { Text = "Новый текст", Interval = saved.Interval + 1 };
+        var changed = saved with { ImageId = new string('a', 64), Text = "Новый текст", Interval = saved.Interval + 1 };
 
-        Assert.That(rule.Save(saved, changed), Is.True);
+        Assert.That(rule.Save!(saved, changed), Is.True);
 
         var reread = CreateRules().ToDictionary(item => item.Key, item => item.Read(), StringComparer.Ordinal);
         Assert.That(reread[key], Is.EqualTo(changed));
@@ -72,11 +71,11 @@ public sealed class BotMessageRuleTests
         var welcome = rules.Single(rule => rule.Key == "welcome");
         var previous = welcome.Read();
         Assert.That(previous, Is.EqualTo(new BotMessageValues(true, "Старое приветствие, {username}")));
-        Assert.That(welcome.Save(previous, previous with { Text = " " }), Is.True);
+        Assert.That(welcome.Save!(previous, previous with { Text = " " }), Is.True);
 
         var start = rules.Single(rule => rule.Key == "stream-start");
         var before = start.Read();
-        Assert.That(start.Save(before, before with { Enabled = false, Text = " " }), Is.True);
+        Assert.That(start.Save!(before, before with { Enabled = false, Text = " " }), Is.True);
 
         Assert.Multiple(() =>
         {
@@ -95,19 +94,19 @@ public sealed class BotMessageRuleTests
         var rule = CreateRules().Single(item => item.Key == key);
         var initial = rule.Read();
         var saved = initial with { Text = "Сохранённый текст" };
-        Assert.That(rule.Save(initial, saved), Is.True);
+        Assert.That(rule.Save!(initial, saved), Is.True);
 
         var path = Path.Combine(_directory.FullName, fileName);
         var oldFile = path + ".original";
         File.Move(path, oldFile);
         Directory.CreateDirectory(path);
 
-        Assert.That(() => rule.Save(saved, saved with { Text = "Утерянная правка" }), Throws.Exception);
+        Assert.That(() => rule.Save!(saved, saved with { Text = "Утерянная правка" }), Throws.Exception);
         Assert.That(rule.Read(), Is.EqualTo(saved));
 
         Directory.Delete(path);
         File.Move(oldFile, path);
-        Assert.That(rule.Save(saved, saved with { Enabled = !saved.Enabled }), Is.True);
+        Assert.That(rule.Save!(saved, saved with { Enabled = !saved.Enabled }), Is.True);
         Assert.That(CreateRules().Single(item => item.Key == key).Read().Text, Is.EqualTo(saved.Text));
     }
 

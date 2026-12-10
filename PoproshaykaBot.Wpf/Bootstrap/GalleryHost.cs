@@ -177,7 +177,9 @@ public sealed class GalleryHost : IGalleryHost
             return await CaptureSettingsSectionAsync(item.Name, settingsSection, context).ConfigureAwait(true);
         }
 
-        if (string.Equals(item.Name, SectionKeys.BotMessages, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(item.Name, SectionKeys.BotMessages, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item.Name, SectionKeys.BotBroadcastEditor, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item.Name, SectionKeys.BotFarewell, StringComparison.OrdinalIgnoreCase))
         {
             return await CaptureBotMessagesAsync(item.Name, context).ConfigureAwait(true);
         }
@@ -545,16 +547,23 @@ public sealed class GalleryHost : IGalleryHost
 
     private async Task<GalleryShot> CaptureBotMessagesAsync(string name, GalleryContext context)
     {
-        _shell.OpenBotRule("broadcast");
+        _shell.OpenBotRule(string.Equals(name, SectionKeys.BotFarewell, StringComparison.OrdinalIgnoreCase) ? "farewell" : "broadcast");
 
+        var page = _services.GetRequiredService<AutoMessagesPageViewModel>();
         try
         {
+            if (string.Equals(name, SectionKeys.BotBroadcastEditor, StringComparison.OrdinalIgnoreCase))
+            {
+                if (page.SelectedBroadcast is null) page.AddBroadcastCommand.Execute(null);
+                else page.SelectedBroadcast = page.Broadcasts.FirstOrDefault(item => item.BroadcastProfileIds.Length != 0) ?? page.SelectedBroadcast;
+            }
             await context.SettleAsync().ConfigureAwait(true);
 
             return context.Save(ViewCapture.Slug(name));
         }
         finally
         {
+            if (page.HasUnsavedChanges) page.DiscardUnsavedChanges();
             _shell.OpenBotCommand();
 
             await context.SettleAsync().ConfigureAwait(true);

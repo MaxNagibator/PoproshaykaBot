@@ -584,13 +584,13 @@ internal sealed class Stage8Layer2Tests
     {
         private static readonly BroadcastSendResult EmptyResult = new(new Dictionary<StreamingPlatform, ChatEnqueueResult>().ToFrozenDictionary());
 
-        public ChatEnqueueResult Send(StreamingPlatform platform, string text, ChatSendCategory category = ChatSendCategory.None)
+        public ChatEnqueueResult Send(StreamingPlatform platform, string text, ChatSendCategory category = ChatSendCategory.None, CommandResponseMark? commandResponse = null)
             => ChatEnqueueResult.Queued;
 
         public BroadcastSendResult Send(string text, IReadOnlySet<StreamingPlatform> platforms, ChatSendCategory category = ChatSendCategory.None)
             => EmptyResult;
 
-        public BroadcastSendResult SendToConnected(string text, ChatSendCategory category = ChatSendCategory.None)
+        public BroadcastSendResult SendToConnected(string text, ChatSendCategory category = ChatSendCategory.None, CommandResponseMark? commandResponse = null)
             => EmptyResult;
 
         public BroadcastSendResult Send(Func<IChatPlatform, string?> messageFactory, IReadOnlySet<StreamingPlatform>? platforms = null, ChatSendCategory category = ChatSendCategory.None)

@@ -79,10 +79,12 @@ public sealed class FarewellMessageHandler : IEventHandler<PlatformConnectionCha
             }
         }
 
+        var image = messages.Count > 0 ? messageSettings.MarkFor(BotMessageKeys.Farewell) : null;
         if (messageSettings.DisconnectionEnabled
             && !string.IsNullOrWhiteSpace(messageSettings.Disconnection))
         {
             messages.Add(messageSettings.Disconnection);
+            image = messageSettings.MarkFor(BotMessageKeys.Disconnect) ?? image;
         }
 
         if (messages.Count == 0)
@@ -95,7 +97,7 @@ public sealed class FarewellMessageHandler : IEventHandler<PlatformConnectionCha
 
         try
         {
-            var result = _messenger.Send(platform.Id, text, ChatSendCategory.Greeting);
+            var result = _messenger.Send(platform.Id, text, ChatSendCategory.Greeting, image);
 
             if (result is ChatEnqueueResult.Queued)
             {

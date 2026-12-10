@@ -1,5 +1,6 @@
 ﻿<UserControl x:Class="PoproshaykaBot.Wpf.Views.CommandsPageView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:overlayMedia="clr-namespace:PoproshaykaBot.Wpf.Views.Controls"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:PoproshaykaBot.Wpf.ViewModels"
              xmlns:controls="clr-namespace:KeepShell.Views.Controls;assembly=KeepShell"
@@ -635,6 +636,7 @@
                                           DisplayMemberPath="Title"
                                           AutomationProperties.Name="{Binding SelectedRow.TargetAutomationName}"
                                           ToolTip="{Binding SelectedRow.TargetTooltip}" />
+                                <overlayMedia:OverlayImagePicker EditorKey="{Binding SelectedRow}" Choice="{Binding SelectedRow.Image}" ToolTip="Только для ответов, видимых в OBS." />
 
                             </StackPanel>
 

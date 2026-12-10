@@ -53,7 +53,7 @@ public sealed class PollChatAnnouncementHandler :
         }
 
         var message = Render(templates.StartTemplate, @event.Snapshot, null, false);
-        SendIfNotEmpty(message);
+        SendIfNotEmpty(message, templates.MarkFor(BotMessageKeys.PollStart));
         return Task.CompletedTask;
     }
 
@@ -72,7 +72,7 @@ public sealed class PollChatAnnouncementHandler :
         }
 
         var message = Render(templates.ProgressTemplate, @event.Snapshot, null, false);
-        SendIfNotEmpty(message);
+        SendIfNotEmpty(message, templates.MarkFor(BotMessageKeys.PollProgress));
         return Task.CompletedTask;
     }
 
@@ -86,7 +86,7 @@ public sealed class PollChatAnnouncementHandler :
         }
 
         var message = Render(templates.EndTemplate, @event.Snapshot, @event.Winner, @event.WinnerIsTie);
-        SendIfNotEmpty(message);
+        SendIfNotEmpty(message, templates.MarkFor(BotMessageKeys.PollEnd));
         return Task.CompletedTask;
     }
 
@@ -100,7 +100,7 @@ public sealed class PollChatAnnouncementHandler :
         }
 
         var message = Render(templates.TerminatedTemplate, @event.Snapshot, null, false);
-        SendIfNotEmpty(message);
+        SendIfNotEmpty(message, templates.MarkFor(BotMessageKeys.PollTerminated));
         return Task.CompletedTask;
     }
 
@@ -114,7 +114,7 @@ public sealed class PollChatAnnouncementHandler :
         }
 
         var message = Render(templates.ArchivedTemplate, @event.Snapshot, null, false);
-        SendIfNotEmpty(message);
+        SendIfNotEmpty(message, templates.MarkFor(BotMessageKeys.PollArchived));
         return Task.CompletedTask;
     }
 
@@ -162,11 +162,11 @@ public sealed class PollChatAnnouncementHandler :
         }
     }
 
-    private void SendIfNotEmpty(string message)
+    private void SendIfNotEmpty(string message, CommandResponseMark? mark)
     {
         if (!string.IsNullOrWhiteSpace(message))
         {
-            _messenger.Send(StreamingPlatform.Twitch, message, ChatSendCategory.EventNotification);
+            _messenger.Send(StreamingPlatform.Twitch, message, ChatSendCategory.EventNotification, mark);
         }
     }
 

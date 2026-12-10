@@ -699,6 +699,7 @@ public sealed class ChatHistoryBuffer
                 {
                     Canonical = mark.Canonical,
                     Target = mark.Target,
+                    Image = mark.Image,
                 }
                 : null,
             Color = message.Color,
@@ -735,7 +736,7 @@ public sealed class ChatHistoryBuffer
             IsHistorical = true,
             IsBot = persisted.IsBot,
             CommandResponse = persisted.CommandResponse is { } mark
-                ? new(mark.Canonical ?? string.Empty, mark.Target)
+                ? new(mark.Canonical ?? string.Empty, mark.Target) { Image = mark.Image }
                 : null,
             Color = persisted.Color,
             AvatarUrl = persisted.AvatarUrl,

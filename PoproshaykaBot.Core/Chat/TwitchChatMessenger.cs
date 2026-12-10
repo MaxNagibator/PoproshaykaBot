@@ -49,8 +49,8 @@ public sealed class TwitchChatMessenger(
         SendToAsync(account, new ChannelKey(StreamingPlatform.Twitch, streamId), null, text);
 
     public Task<ChatAccountSendResult> SendToAsync(
-        ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null) =>
-        chatSender.SendToAsync(account, channel, text, replyToMessageId);
+        ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null, CommandResponseMark? mark = null) =>
+        chatSender.SendToAsync(account, channel, text, replyToMessageId, account.Role == PlatformAuthRole.Bot ? mark : null);
 
     public void Whisper(
         string toUserId,
