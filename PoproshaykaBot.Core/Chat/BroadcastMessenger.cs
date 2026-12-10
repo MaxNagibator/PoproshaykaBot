@@ -11,7 +11,7 @@ public sealed class BroadcastMessenger(
     public ChatEnqueueResult Send(
         StreamingPlatform platform,
         string text,
-        ChatSendCategory category = ChatSendCategory.None)
+        ChatSendCategory category = ChatSendCategory.None, CommandResponseMark? commandResponse = null)
     {
         if (!platformRegistry.TryGet(platform, out var adapter) || !adapter.IsConnected)
         {
@@ -24,7 +24,7 @@ public sealed class BroadcastMessenger(
             return ChatEnqueueResult.EmptyMessage;
         }
 
-        return adapter.Messenger.Send(text, category: category);
+        return adapter.Messenger.Send(text, commandResponse, category);
     }
 
     public BroadcastSendResult Send(
@@ -38,9 +38,9 @@ public sealed class BroadcastMessenger(
 
     public BroadcastSendResult SendToConnected(
         string text,
-        ChatSendCategory category = ChatSendCategory.None)
+        ChatSendCategory category = ChatSendCategory.None, CommandResponseMark? commandResponse = null)
     {
-        return Send(_ => text, platforms: null, category);
+        return SendCore(_ => text, null, category, trackDelivery: false, commandResponse);
     }
 
     public BroadcastSendResult Send(
@@ -100,7 +100,7 @@ public sealed class BroadcastMessenger(
 
             if (deliveries is null)
             {
-                results[adapter.Id] = adapter.Messenger.Send(text, category: category);
+                results[adapter.Id] = adapter.Messenger.Send(text, commandResponse, category);
                 continue;
             }
 

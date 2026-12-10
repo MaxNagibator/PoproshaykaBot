@@ -193,6 +193,7 @@ public sealed class BroadcastMessengerRoutingTests
         var dualTargets = Substitute.For<IBroadcastPlatformTargetsProvider>();
         dualTargets.GetTargetPlatforms().Returns(new HashSet<StreamingPlatform> { StreamingPlatform.Twitch, StreamingPlatform.YouTube });
 
+        settings.Twitch.AutoBroadcast.Broadcasts[0].OverlayImageId = new string('a', 64);
         await using var dualScheduler = new BroadcastScheduler(
             messenger,
             dualTargets,
@@ -209,7 +210,11 @@ public sealed class BroadcastMessengerRoutingTests
             Assert.That(twitch.FakeMessenger.Sent.Select(x => x.Text), Is.EqualTo(new[] { "1: Twitch Title | Chess | 100" }));
             Assert.That(youtube.FakeMessenger.Sent.Select(x => x.Text), Is.EqualTo(new[] { "1: YouTube Title | Coding | 50" }));
             Assert.That(dualScheduler.SentMessagesCount, Is.EqualTo(1));
+            Assert.That(twitch.FakeMessenger.Sent[0].Mark?.Image?.ImageId, Is.EqualTo(settings.Twitch.AutoBroadcast.Broadcasts[0].OverlayImageId));
+            Assert.That(youtube.FakeMessenger.Sent[0].Mark?.Image, Is.EqualTo(twitch.FakeMessenger.Sent[0].Mark?.Image));
         });
+        await dualScheduler.ManualSendAsync();
+        Assert.That(twitch.FakeMessenger.Sent[1].Mark?.Image?.PublicationId, Is.Not.EqualTo(twitch.FakeMessenger.Sent[0].Mark?.Image?.PublicationId));
     }
 
     [Test]

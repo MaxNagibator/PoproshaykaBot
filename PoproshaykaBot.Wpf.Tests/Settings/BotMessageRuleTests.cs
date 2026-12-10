@@ -43,7 +43,7 @@ public sealed class BotMessageRuleTests
         var rule = rules.Single(item => item.Key == key);
         var previous = rules.ToDictionary(item => item.Key, item => item.Read(), StringComparer.Ordinal);
         var saved = previous[key];
-        var changed = saved with { Text = "Новый текст", Interval = saved.Interval + 1 };
+        var changed = saved with { ImageId = new string('a', 64), Text = "Новый текст", Interval = saved.Interval + 1 };
 
         Assert.That(rule.Save!(saved, changed), Is.True);
 

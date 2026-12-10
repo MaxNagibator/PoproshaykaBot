@@ -481,6 +481,8 @@
                 addRectToBoxes(badge.getBoundingClientRect(), boxes);
             }
             if (sys && sys.offsetHeight > 0) lineBoxes(sys, boxes);
+            const attachment = node.querySelector(':scope > .bot-overlay-image');
+            if (attachment?.offsetHeight) addRectToBoxes(attachment.getBoundingClientRect(), boxes);
         } else {
             const header = node.querySelector('.message-header');
             if (header) {
@@ -1117,6 +1119,24 @@
         });
     }
 
+    // A broadcast has one illustration even when both platform echoes (or several chunks) arrive.
+    const illustratedPublications = new Set();
+    function attachOverlayImage(node, message) {
+        const image = message.overlayImage;
+        if (message.messageType !== 'BotResponse' || !image || typeof image.id !== 'string' || typeof image.publication !== 'string'
+            || !/^[0-9a-f]{64}$/.test(image.id) || !/^[0-9a-f]{32}$/.test(image.publication) || illustratedPublications.has(image.publication)) return;
+        illustratedPublications.add(image.publication);
+        if (illustratedPublications.size > seenMessageIdsLimit) illustratedPublications.delete(illustratedPublications.values().next().value);
+        node.dataset.illustratedPublication = image.publication;
+        const img = document.createElement('img');
+        img.className = 'bot-overlay-image';
+        img.alt = '';
+        img.addEventListener('load', () => scheduleFlowShape(node), { once: true });
+        img.addEventListener('error', () => { img.remove(); scheduleFlowShape(node); }, { once: true });
+        img.src = '/api/overlay-images/' + image.id;
+        node.append(img);
+    }
+
     function addMessage(message, isHistoryMessage = false) {
         if (rememberMessageId(message.messageId)) {
             return;
@@ -1238,6 +1258,8 @@
             attachMessageImage(messageDiv);
         }
 
+        attachOverlayImage(messageDiv, message);
+
         if (insertBeforeEl) {
             chatContainer.insertBefore(messageDiv, insertBeforeEl);
         } else {
@@ -1289,8 +1311,10 @@
                 }
             });
 
+            illustratedPublications.clear();
             const survivingIds = new Set();
             chatContainer.querySelectorAll('.message').forEach(el => {
+                if (el.dataset.illustratedPublication) illustratedPublications.add(el.dataset.illustratedPublication);
                 if (el.dataset.messageId) {
                     survivingIds.add(el.dataset.messageId);
                 }
@@ -1314,6 +1338,7 @@
 
         chatContainer.querySelectorAll('.message').forEach(removeMessageNode);
         chatContainer.replaceChildren();
+        illustratedPublications.clear();
         seenMessageIds.clear();
         seenMessageIdsOrder.length = 0;
         clearScrollPauseTimer();

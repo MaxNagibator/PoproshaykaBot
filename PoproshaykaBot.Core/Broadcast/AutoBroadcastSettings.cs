@@ -1,8 +1,10 @@
 ﻿using System.Text.Json.Serialization;
 
+using PoproshaykaBot.Core.Chat;
+
 namespace PoproshaykaBot.Core.Broadcast;
 
-public sealed class AutoBroadcastSettings
+public sealed class AutoBroadcastSettings : BotImageSettings
 {
     public static readonly Guid LegacyBroadcastId = new("7e815b61-0744-46db-9234-27f04bce34f8");
 
@@ -50,6 +52,9 @@ public sealed class ScheduledBroadcastMessage
     public bool Enabled { get; set; } = true;
     public int IntervalMinutes { get; set; } = 15;
     public string MessageTemplate { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OverlayImageId { get; set; }
+
     public bool ShowInOverlay { get; set; }
     [JsonIgnore]
     public bool CanSchedule => Enabled && !string.IsNullOrWhiteSpace(MessageTemplate);

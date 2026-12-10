@@ -256,7 +256,7 @@ public sealed class BroadcastScheduler(
             {
                 target |= CommandResponseTarget.Overlay;
             }
-            var mark = new CommandResponseMark($"broadcast:{broadcast.Id:N}", target);
+            var mark = new CommandResponseMark($"broadcast:{broadcast.Id:N}", target).WithImage(broadcast.OverlayImageId);
             var sendResult = messenger.SendTracked(
                 platform => GetMessage(broadcast, number, platform),
                 targetPlatforms,

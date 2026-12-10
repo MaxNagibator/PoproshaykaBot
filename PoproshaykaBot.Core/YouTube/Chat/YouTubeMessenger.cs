@@ -213,7 +213,7 @@ internal sealed class YouTubeMessenger(
     }
 
     public async Task<ChatAccountSendResult> SendToAsync(
-        ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null)
+        ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null, CommandResponseMark? mark = null)
     {
         var broadcast = activeBroadcastSource.CurrentBroadcast;
         if (replyToMessageId is not null || string.IsNullOrWhiteSpace(streamId)
@@ -231,7 +231,7 @@ internal sealed class YouTubeMessenger(
 
         var completion = new TaskCompletionSource<ChatAccountSendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var origin = new ChatOrigin(channel, broadcast.LiveChatId);
-        var result = Enqueue(text, null, ChatSendCategory.None, origin, account, streamId, completion);
+        var result = Enqueue(text, account.Role == PlatformAuthRole.Bot ? mark : null, ChatSendCategory.Greeting, origin, account, streamId, completion);
         return result == ChatEnqueueResult.Queued
             ? await completion.Task.ConfigureAwait(false)
             : new(result);
@@ -583,6 +583,7 @@ internal sealed class YouTubeMessenger(
             {
                 using var _ = PlatformAuthRequestOptions.UseContext(
                     item.Sender?.ContextId ?? sessionContext?.Current?.BotContextId, item.Sender?.AccountId);
+                using var pendingMark = commandResponseTracker.BeginSend(item.CommandResponse, StreamingPlatform.YouTube, item.Channel, item.TargetLiveChatId);
                 var result = item.Sender?.Role == PlatformAuthRole.Broadcaster
                     ? await sendClient.InsertMessageAsAsync(item.TargetLiveChatId, chunk, item.Priority, PlatformAuthRole.Broadcaster, ct).ConfigureAwait(false)
                     : await sendClient.InsertMessageAsync(item.TargetLiveChatId, chunk, item.Priority, ct).ConfigureAwait(false);
@@ -590,10 +591,7 @@ internal sealed class YouTubeMessenger(
                 Interlocked.Increment(ref _sentCount);
                 Interlocked.Exchange(ref _lastSentAtUtcTicks, timeProvider.GetUtcNow().UtcTicks);
 
-                if (item.CommandResponse is { } mark && !string.IsNullOrEmpty(result.MessageId))
-                {
-                    commandResponseTracker.Expect(StreamingPlatform.YouTube, result.MessageId, mark, item.Channel, item.TargetLiveChatId);
-                }
+                pendingMark?.Confirm(result.MessageId);
 
                 inFlightScope.CompleteConfirmed(result.MessageId);
 

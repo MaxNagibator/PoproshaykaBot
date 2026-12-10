@@ -1,5 +1,6 @@
 ﻿<UserControl x:Class="PoproshaykaBot.Wpf.Views.Tiles.MultiplatformChatTileView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:overlayMedia="clr-namespace:PoproshaykaBot.Wpf.Views.Controls"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Tiles"
              xmlns:chat="clr-namespace:PoproshaykaBot.Wpf.ViewModels.Tiles.Chat"
@@ -586,6 +587,7 @@
                         </TextBox.InputBindings>
                     </TextBox>
                 </DockPanel>
+                <overlayMedia:OverlayImagePicker EditorKey="{Binding SelectedComposeTarget}" Choice="{Binding DraftImage}" Visibility="{Binding IsBotComposeTarget, Converter={StaticResource BoolToVisibility}}" />
                 <ItemsControl ItemsSource="{Binding ComposeSuggestions}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>

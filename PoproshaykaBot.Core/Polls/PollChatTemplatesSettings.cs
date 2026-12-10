@@ -1,6 +1,8 @@
-﻿namespace PoproshaykaBot.Core.Polls;
+﻿using PoproshaykaBot.Core.Chat;
 
-public sealed class PollChatTemplatesSettings
+namespace PoproshaykaBot.Core.Polls;
+
+public sealed class PollChatTemplatesSettings : BotImageSettings
 {
     public bool StartEnabled { get; set; } = true;
     public string StartTemplate { get; set; } = "📊 Голосование: «{title}». Варианты: {choices}. Длительность: {durationLeft}. Голосуйте в Twitch!";

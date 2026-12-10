@@ -5,13 +5,14 @@ using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Twitch.Chat;
 using PoproshaykaBot.Wpf.Bootstrap;
+using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels.Tiles.Chat;
 
 namespace PoproshaykaBot.Wpf.ViewModels.Tiles;
 
 public sealed partial class MultiplatformChatTileViewModel
 {
-    private readonly Dictionary<ChatComposeAddress, (string Text, ChatFeedMessageItemViewModel? Reply)> _drafts = [];
+    private readonly Dictionary<ChatComposeAddress, (string Text, ChatFeedMessageItemViewModel? Reply, OverlayImageChoice? Image)> _drafts = [];
 
     [ObservableProperty]
     private bool _isComposerOpen;
@@ -22,6 +23,7 @@ public sealed partial class MultiplatformChatTileViewModel
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SendDraftCommand))]
     [NotifyPropertyChangedFor(nameof(HasComposeTarget))]
+    [NotifyPropertyChangedFor(nameof(IsBotComposeTarget))]
     private ChatComposeTarget? _selectedComposeTarget;
 
     [ObservableProperty]
@@ -37,6 +39,11 @@ public sealed partial class MultiplatformChatTileViewModel
 
     [ObservableProperty]
     private IReadOnlyList<string> _composeSuggestions = [];
+
+    [ObservableProperty]
+    private OverlayImageChoice? _draftImage;
+
+    public bool IsBotComposeTarget => SelectedComposeTarget?.Address.Account.Role == PlatformAuthRole.Bot;
 
     public bool HasComposeTarget => SelectedComposeTarget is not null;
 
@@ -124,10 +131,11 @@ public sealed partial class MultiplatformChatTileViewModel
 
         if (oldValue is not null)
         {
-            _drafts[oldValue.Address] = (DraftText, ReplyTarget);
+            _drafts[oldValue.Address] = (DraftText, ReplyTarget, DraftImage);
         }
 
         var draft = newValue is not null ? _drafts.GetValueOrDefault(newValue.Address) : default;
+        DraftImage = draft.Image;
         ReplyTarget = draft.Reply;
         DraftText = draft.Text ?? string.Empty;
         DeliveryNotice = string.Empty;
@@ -147,6 +155,7 @@ public sealed partial class MultiplatformChatTileViewModel
             return;
         }
 
+        var image = IsBotComposeTarget ? DraftImage : null;
         var text = DraftText;
         var reply = ReplyTarget;
         if (reply is not null && new ChannelKey(reply.Platform, reply.Key.ChannelId) != target.Address.Channel)
@@ -166,15 +175,17 @@ public sealed partial class MultiplatformChatTileViewModel
         try
         {
             var address = target.Address;
-            var result = await messenger.SendToAsync(address.Account, address.Channel, address.StreamId, text, reply?.Key.MessageId);
+            var mark = CommandResponseMark.ForImage("manual", image?.Commit());
+            var result = await messenger.SendToAsync(address.Account, address.Channel, address.StreamId, text, reply?.Key.MessageId, mark);
             if (result.DeliveryStatus == ChatDeliveryStatus.Sent)
             {
-                if (SelectedComposeTarget?.Address == address && DraftText == text && ReplyTarget == reply)
+                if (SelectedComposeTarget?.Address == address && DraftText == text && ReplyTarget == reply && DraftImage == image)
                 {
+                    DraftImage = null;
                     DraftText = string.Empty;
                     ReplyTarget = null;
                 }
-                else if (_drafts.TryGetValue(address, out var saved) && saved.Text == text && saved.Reply == reply)
+                else if (_drafts.TryGetValue(address, out var saved) && saved.Text == text && saved.Reply == reply && saved.Image == image)
                 {
                     _drafts.Remove(address);
                 }

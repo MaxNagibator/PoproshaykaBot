@@ -479,7 +479,8 @@ body::-webkit-scrollbar {
     margin-top: 4px;
 }
 
-.message-image {
+.message-image,
+.bot-overlay-image {
     display: block;
     max-width: 100%;
     max-height: var(--message-image-max-height);
@@ -495,6 +496,10 @@ body::-webkit-scrollbar {
 .message.has-message-image:not(.no-message-images) .message-image-link,
 .message.has-message-image:not(.no-message-images) .message-text.message-text-link-only {
     display: none;
+}
+
+.bot-overlay-image {
+    margin-top: 4px;
 }
 
 .system-message {

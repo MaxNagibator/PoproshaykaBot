@@ -6,6 +6,9 @@ public sealed class CommandOverride
 {
     private Dictionary<string, bool>? _enabledByPlatform;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OverlayImageId { get; set; }
+
     public bool Enabled { get; set; } = true;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

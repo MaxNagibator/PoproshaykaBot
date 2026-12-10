@@ -1,6 +1,7 @@
 ﻿using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Tests.Polls;
+using PoproshaykaBot.Core.Platforms;
 
 namespace PoproshaykaBot.Core.Tests.Chat;
 
@@ -16,6 +17,24 @@ public sealed class CommandResponseTrackerTests
         };
 
         _tracker = new(_time);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task EarlyEchoIsMatchedOnlyToTheExactReceiptAndCurrentChannel(bool reset)
+    {
+        var channel = new ChannelKey(StreamingPlatform.Twitch, "123");
+        var mark = CommandResponseMark.ForImage("manual", new string('a', 64));
+        using var pending = _tracker.BeginSend(mark, channel.Platform, channel)!;
+        var echo = _tracker.ConsumeEchoAsync(channel.Platform, "receipt", channel, null, CancellationToken.None).AsTask();
+        var other = _tracker.ConsumeEchoAsync(channel.Platform, "other", channel, null, CancellationToken.None).AsTask();
+        Assert.That(echo.IsCompleted, Is.False);
+        Assert.That(await _tracker.ConsumeEchoAsync(channel.Platform, "receipt", channel, "another-session", CancellationToken.None), Is.Null);
+        if (reset) _tracker.Clear(channel.Platform);
+        pending.Confirm("receipt");
+        Assert.That(await echo, Is.EqualTo(reset ? null : mark));
+        Assert.That(await other, Is.Null);
+        Assert.That(_tracker.PendingCount, Is.Zero);
     }
 
     private TestTimeProvider _time = null!;

@@ -165,7 +165,7 @@ public sealed class ChatSender(
     }
 
     public async Task<ChatAccountSendResult> SendToAsync(
-        ChatSenderAccount account, ChannelKey channel, string text, string? replyToMessageId)
+        ChatSenderAccount account, ChannelKey channel, string text, string? replyToMessageId, CommandResponseMark? mark = null)
     {
         if (channelRegistry?.GetBinding(StreamingPlatform.Twitch) is not { } binding || binding.Key != channel)
         {
@@ -178,7 +178,7 @@ public sealed class ChatSender(
         }
 
         var parts = new List<Task<ChatDeliveryStatus>>();
-        var result = Enqueue(text, replyToMessageId, null, null, null, parts, new(binding, account));
+        var result = Enqueue(text, replyToMessageId, mark, null, null, parts, new(binding, account));
         return result == ChatEnqueueResult.Queued
             ? await AggregateDeliveryAsync(parts).ConfigureAwait(false)
             : new(result);
@@ -475,15 +475,13 @@ public sealed class ChatSender(
             }
 
             var client = addressed?.Account.Role == PlatformAuthRole.Broadcaster ? broadcasterHelix! : helix;
+            using var pendingMark = commandResponseTracker.BeginSend(item.CommandResponse, StreamingPlatform.Twitch, new ChannelKey(StreamingPlatform.Twitch, broadcasterId));
             var messageId = await client.SendChatMessageAsync(broadcasterId, senderId, item.Message, item.ReplyParentMessageId, ct);
 
             Interlocked.Increment(ref _sentCount);
             Interlocked.Exchange(ref _lastSentAtUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
 
-            if (item.CommandResponse is { } commandResponse && !string.IsNullOrEmpty(messageId))
-            {
-                commandResponseTracker.Expect(StreamingPlatform.Twitch, messageId, commandResponse, new ChannelKey(StreamingPlatform.Twitch, broadcasterId));
-            }
+            pendingMark?.Confirm(messageId);
 
             if (string.IsNullOrEmpty(item.ReplyParentMessageId))
             {

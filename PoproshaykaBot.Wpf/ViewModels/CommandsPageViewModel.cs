@@ -124,6 +124,7 @@ public sealed partial class CommandsPageViewModel : ObservableObject, IPageHeade
             var row = new CommandRowViewModel(command, processor.Prefix, ProbeCodeLevel(command, ProbePlatform, capabilities));
             row.EnabledChanged += OnRowEnabledChanged;
             row.TargetChanged += OnRowTargetChanged;
+            row.ImageChanged += OnRowImageChanged;
             row.AccessChanged += OnRowAccessChanged;
 
             _allRows.Add(row);
@@ -435,7 +436,7 @@ public sealed partial class CommandsPageViewModel : ObservableObject, IPageHeade
     private static void DropRedundantOverride(CommandSettings settings, string canonical)
     {
         if (settings.Commands.TryGetValue(canonical, out var existing)
-            && existing is { Enabled: true, ResponseTarget: null, Access: null }
+            && existing is { Enabled: true, ResponseTarget: null, Access: null, OverlayImageId: null }
             && (existing.EnabledByPlatform is null or { Count: 0 }))
         {
             settings.Commands.Remove(canonical);
@@ -668,11 +669,26 @@ public sealed partial class CommandsPageViewModel : ObservableObject, IPageHeade
         UpdateSummaries();
     }
 
+    private void OnRowImageChanged(object? sender, EventArgs e)
+    {
+        if (sender is not CommandRowViewModel row) return;
+        if (TryMutate(settings =>
+        {
+            GetOrAddOverride(settings, row.Canonical).OverlayImageId = row.Image?.Commit();
+            DropRedundantOverride(settings, row.Canonical);
+        })) row.ApplySettings(_settingsStore.Load(), CommandScope.Platform);
+    }
+
     private bool TryMutate(Action<CommandSettings> mutator)
     {
         try
         {
-            _settingsStore.Mutate(mutator);
+            if (!_settingsStore.Mutate(mutator))
+            {
+                ReloadRows();
+                Notice = "Файл настроек обновляется извне. Изменения не применились.";
+                return false;
+            }
             Notice = null;
 
             return true;

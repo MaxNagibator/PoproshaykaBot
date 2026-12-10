@@ -14,7 +14,7 @@ internal enum BotMessageAudience
     Twitch = 3,
 }
 
-internal sealed record BotMessageValues(bool Enabled, string Text, int? Interval = null);
+internal sealed record BotMessageValues(bool Enabled, string Text, int? Interval = null, string? ImageId = null);
 
 internal sealed record BotMessageRule(
     string Key,
@@ -78,57 +78,57 @@ internal sealed record BotMessageRule(
 
         return
         [
-            Chat("welcome", audience, "Приветствие зрителя",
+            Chat(BotMessageKeys.Welcome, audience, "Приветствие зрителя",
                 "После первого подходящего сообщения зрителя за сессию чата. Публикуется отдельно от ответа команды.",
                 viewer, m => m.WelcomeEnabled, (m, v) => m.WelcomeEnabled = v,
                 m => m.Welcome, (m, v) => m.Welcome = v, defaults.Welcome),
-            Chat("farewell", audience, "Прощание со зрителями",
+            Chat(BotMessageKeys.Farewell, audience, "Прощание со зрителями",
                 "При отключении бота, если за сессию были активные зрители. Этот же текст и переключатель использует !пока. {usernames} подставляется при коллективном прощании.",
                 farewell, m => m.FarewellEnabled, (m, v) => m.FarewellEnabled = v,
                 m => m.Farewell, (m, v) => m.Farewell = v, defaults.Farewell),
-            Chat("connect", connection, "Подключение бота",
+            Chat(BotMessageKeys.Connect, connection, "Подключение бота",
                 "Когда бот успешно входит в чат площадки.",
                 noExamples, m => m.ConnectionEnabled, (m, v) => m.ConnectionEnabled = v,
                 m => m.Connection, (m, v) => m.Connection = v, defaults.Connection),
-            Chat("disconnect", connection, "Отключение бота",
+            Chat(BotMessageKeys.Disconnect, connection, "Отключение бота",
                 "Когда бот начинает выходить из подключённого чата. Может объединиться с прощанием со зрителями.",
                 noExamples, m => m.DisconnectionEnabled, (m, v) => m.DisconnectionEnabled = v,
                 m => m.Disconnection, (m, v) => m.Disconnection = v, defaults.Disconnection),
-            Broadcast("stream-start", "Начало эфира",
+            Broadcast(BotMessageKeys.StreamStart, "Начало эфира",
                 "При начале первого эфира. Если чат площадки был недоступен, уведомление может прийти при его подключении. Обнаружение уже идущего эфира само по себе уведомление не публикует.",
                 noExamples, b => b.StreamStartMessage, (b, v) => b.StreamStartMessage = v),
-            Broadcast("stream-stop", "Окончание эфира",
+            Broadcast(BotMessageKeys.StreamStop, "Окончание эфира",
                 "При окончании последнего эфира. Уведомление и итог эфира обрабатываются отдельно.",
                 noExamples, b => b.StreamStopMessage, (b, v) => b.StreamStopMessage = v),
-            Broadcast("stream-stats", "Итог эфира",
+            Broadcast(BotMessageKeys.StreamStats, "Итог эфира",
                 "После завершения и сохранения сессии с итоговой статистикой.",
                 stats, b => b.StreamEndStatsMessage, (b, v) => b.StreamEndStatsMessage = v),
             new BotMessageRule("broadcast", stream, "Периодические рассылки",
                 "Рассылка идёт по таймеру. В автоматическом режиме таймер запускается во время эфира. Сообщение также можно отправить вручную.",
                 BotMessageAudience.ProfileTargets, "Запускать рассылку автоматически", periodic,
                 () => new(settings.Current.Twitch.AutoBroadcast.AutoBroadcastEnabled, string.Empty), null),
-            Chat("punishment", points, "Снятие баллов",
+            Chat(BotMessageKeys.Punishment, points, "Снятие баллов",
                 "После снятия баллов. Чат получит сообщение, если открытый канал совпадает с каналом события.",
                 noExamples, m => m.PunishmentEnabled, (m, v) => m.PunishmentEnabled = v,
                 m => m.PunishmentMessage, (m, v) => m.PunishmentMessage = v) with { DynamicExamples = PointExamples },
-            Chat("reward", points, "Начисление баллов",
+            Chat(BotMessageKeys.Reward, points, "Начисление баллов",
                 "После начисления баллов. Чат получит сообщение, если открытый канал совпадает с каналом события.",
                 noExamples, m => m.RewardEnabled, (m, v) => m.RewardEnabled = v,
                 m => m.RewardMessage, (m, v) => m.RewardMessage = v) with { DynamicExamples = PointExamples },
-            Poll("poll-start", "Начало опроса", "Когда опрос опубликован в Twitch.", pollExamples,
+            Poll(BotMessageKeys.PollStart, "Начало опроса", "Когда опрос опубликован в Twitch.", pollExamples,
                 t => t.StartEnabled, (t, v) => t.StartEnabled = v, t => t.StartTemplate, (t, v) => t.StartTemplate = v),
-            Poll("poll-progress", "Ход опроса", "При обновлении голосов с учётом интервала объявлений.", pollExamples,
+            Poll(BotMessageKeys.PollProgress, "Ход опроса", "При обновлении голосов с учётом интервала объявлений.", pollExamples,
                 t => t.ProgressEnabled, (t, v) => t.ProgressEnabled = v,
                 t => t.ProgressTemplate, (t, v) => t.ProgressTemplate = v,
                 "Минимальный интервал объявлений, с",
                 t => Math.Clamp(t.ProgressAnnounceIntervalSeconds, 15, 3600),
                 (t, v) => t.ProgressAnnounceIntervalSeconds = v),
-            Poll("poll-end", "Результат опроса", "Когда Twitch завершает подсчёт голосов.", finalizedPoll,
+            Poll(BotMessageKeys.PollEnd, "Результат опроса", "Когда Twitch завершает подсчёт голосов.", finalizedPoll,
                 t => t.EndEnabled, (t, v) => t.EndEnabled = v, t => t.EndTemplate, (t, v) => t.EndTemplate = v),
-            Poll("poll-terminated", "Досрочное завершение опроса", "Когда опрос прерван.", pollExamples,
+            Poll(BotMessageKeys.PollTerminated, "Досрочное завершение опроса", "Когда опрос прерван.", pollExamples,
                 t => t.TerminatedEnabled, (t, v) => t.TerminatedEnabled = v,
                 t => t.TerminatedTemplate, (t, v) => t.TerminatedTemplate = v),
-            Poll("poll-archived", "Архивирование опроса", "Когда Twitch переводит опрос в архив.", pollExamples,
+            Poll(BotMessageKeys.PollArchived, "Архивирование опроса", "Когда Twitch переводит опрос в архив.", pollExamples,
                 t => t.ArchivedEnabled, (t, v) => t.ArchivedEnabled = v,
                 t => t.ArchivedTemplate, (t, v) => t.ArchivedTemplate = v),
         ];
@@ -156,7 +156,7 @@ internal sealed record BotMessageRule(
             IReadOnlyDictionary<string, string> examples, Func<AppSettings, T> select,
             Func<T, bool> enabled, Action<T, bool> setEnabled, Func<T, string> text, Action<T, string> setText,
             string? defaultForBlank = null, string? intervalLabel = null, Func<T, int>? getInterval = null,
-            Action<T, int>? setInterval = null, int maximumInterval = int.MaxValue)
+            Action<T, int>? setInterval = null, int maximumInterval = int.MaxValue) where T : BotImageSettings
             => Build(key, group, title, trigger, targets, toggle, examples, () => select(settings.Current),
                 change => settings.Mutate(s => change(select(s))), enabled, setEnabled, text, setText,
                 value => string.IsNullOrWhiteSpace(value) ? (defaultForBlank ?? string.Empty) : value.Trim(),
@@ -178,14 +178,16 @@ internal sealed record BotMessageRule(
         IReadOnlyDictionary<string, string> examples, Func<T> read, Func<Action<T>, bool> save,
         Func<T, bool> enabled, Action<T, bool> setEnabled, Func<T, string> text, Action<T, string> setText,
         Func<string, string> normalize, string? defaultForBlank, string? intervalLabel,
-        Func<T, int>? getInterval, Action<T, int>? setInterval, int minimum = 1, int maximum = int.MaxValue)
+        Func<T, int>? getInterval, Action<T, int>? setInterval, int minimum = 1, int maximum = int.MaxValue) where T : BotImageSettings
     {
         return new(key, group, title, trigger, targets, toggle, examples, () =>
         {
             var settings = read();
-            return new(enabled(settings), text(settings), getInterval?.Invoke(settings));
+            return new(enabled(settings), text(settings), getInterval?.Invoke(settings), settings.ImageFor(key));
         }, (original, draft) => save(settings =>
         {
+            if (draft.ImageId != original.ImageId) settings.SetImage(key, draft.ImageId);
+
             if (draft.Enabled != original.Enabled)
             {
                 setEnabled(settings, draft.Enabled);

@@ -12,6 +12,50 @@ public sealed class CommandResponseTracker(TimeProvider timeProvider)
     private readonly Dictionary<MessageKey, LinkedListNode<Entry>> _byMessageId = [];
     private readonly LinkedList<Entry> _order = new();
 
+    private readonly HashSet<PendingSend> _sending = [];
+
+    internal PendingSend? BeginSend(CommandResponseMark? mark, StreamingPlatform platform, ChannelKey? channel, string? chatId = null)
+    {
+        if (mark is null) return null;
+        var send = new PendingSend(this, platform, channel, chatId, mark);
+        lock (_lock) _sending.Add(send);
+        return send;
+    }
+
+    internal sealed class PendingSend(CommandResponseTracker owner, StreamingPlatform platform, ChannelKey? channel, string? chatId, CommandResponseMark mark) : IDisposable
+    {
+        private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Task Finished => _finished.Task;
+        internal StreamingPlatform Platform => platform;
+        internal bool Matches(StreamingPlatform p, ChannelKey? ch, string? session) => platform == p && channel == ch && chatId == session;
+        internal void Confirm(string? messageId)
+        {
+            lock (owner._lock)
+            {
+                if (!owner._sending.Remove(this)) return;
+                if (!string.IsNullOrEmpty(messageId)) owner.Expect(platform, messageId, mark, channel, chatId);
+                _finished.TrySetResult();
+            }
+        }
+        public void Dispose() => Confirm(null);
+    }
+
+    internal async ValueTask<CommandResponseMark?> ConsumeEchoAsync(StreamingPlatform platform, string id, ChannelKey? channel, string? chatId, CancellationToken ct)
+    {
+        Task[] pending;
+        lock (_lock)
+        {
+            if (TryConsume(platform, id, channel, chatId) is { } mark) return mark;
+            if (_sending.Count == 0) return null;
+            pending = [.. _sending.Where(s => s.Matches(platform, channel, chatId)).Select(s => s.Finished)];
+        }
+        if (pending.Length == 0) return null;
+        // The echo can precede the REST receipt. Only the exact returned ID can claim an image.
+        try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(5), timeProvider, ct).ConfigureAwait(false); }
+        catch (TimeoutException) { /* Unconfirmed messages remain ordinary text. */ }
+        return TryConsume(platform, id, channel, chatId);
+    }
+
     public int PendingCount
     {
         get
@@ -92,6 +136,7 @@ public sealed class CommandResponseTracker(TimeProvider timeProvider)
     {
         lock (_lock)
         {
+            foreach (var send in _sending.ToArray()) send.Dispose();
             _byMessageId.Clear();
             _order.Clear();
         }
@@ -101,6 +146,7 @@ public sealed class CommandResponseTracker(TimeProvider timeProvider)
     {
         lock (_lock)
         {
+            foreach (var send in _sending.Where(s => s.Platform == platform).ToArray()) send.Dispose();
             var current = _order.First;
 
             while (current != null)

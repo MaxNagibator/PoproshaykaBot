@@ -1,4 +1,5 @@
 ﻿using PoproshaykaBot.Core.Chat.History;
+using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Statistics;
 
 namespace PoproshaykaBot.Core.Settings.Migrations.LegacyImport;
@@ -125,6 +126,16 @@ internal static class LegacyDataCatalog
             }
         }
 
+        var imagesDirectory = new DirectoryInfo(Path.Combine(sourceDirectory, OverlayImageStore.FolderName));
+        if (imagesDirectory.Exists && !imagesDirectory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            foreach (var image in imagesDirectory.EnumerateFiles("*.png"))
+            {
+                if (!image.Attributes.HasFlag(FileAttributes.ReparsePoint) && OverlayImageStore.IsId(Path.GetFileNameWithoutExtension(image.Name))
+                    && TryDescribe(image.Name, image.FullName, Path.Combine(OverlayImageStore.FolderName, image.Name)) is { } file)
+                    files.Add(file);
+            }
+        }
         return files;
     }
 

@@ -20,6 +20,6 @@ public sealed class ByeCommand(AudienceTracker audienceTracker) : IChatCommand
             return Task.FromResult<OutgoingMessage?>(null);
         }
 
-        return Task.FromResult<OutgoingMessage?>(OutgoingMessage.Reply(farewell, context.MessageId));
+        return Task.FromResult<OutgoingMessage?>(OutgoingMessage.Reply(farewell, context.MessageId) with { TemplateKey = BotMessageKeys.Farewell });
     }
 }

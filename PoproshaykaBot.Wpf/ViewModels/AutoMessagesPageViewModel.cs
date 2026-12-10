@@ -76,6 +76,11 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private string? _notice;
 
     [ObservableProperty]
+    private OverlayImageChoice? _image;
+
+    partial void OnImageChanged(OverlayImageChoice? value) => NotifyDraft();
+
+    [ObservableProperty]
     private string _audienceText = string.Empty;
 
     [ObservableProperty]
@@ -246,7 +251,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     public bool HasUnsavedChanges => IsBroadcast
         ? Enabled != _saved.Enabled || SerializeBroadcasts() != _savedBroadcasts
-        : Enabled != _saved.Enabled || Template != _saved.Text || Interval != FormatInterval(_saved.Interval);
+        : Enabled != _saved.Enabled || Template != _saved.Text || Image?.Id != _saved.ImageId || Image?.IsPending == true || Interval != FormatInterval(_saved.Interval);
 
     public string UnsavedChangesSubject => $"Изменены параметры «{_activeOption.Title}».";
 
@@ -307,6 +312,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     {
         _loading = true;
         _saved = Rule.Read();
+        Image = OverlayImageChoice.Stored(_saved.ImageId);
         Enabled = _saved.Enabled;
         Template = _saved.Text;
         Interval = FormatInterval(_saved.Interval);
@@ -469,7 +475,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
         try
         {
-            if (!save(_saved, new(Enabled, Template, interval)))
+            if (!save(_saved, new(Enabled, Template, interval, Image?.Commit())))
             {
                 Notice = "Файл настроек обновляется извне. Изменения не применились. После импорта перезапустите приложение.";
                 return false;
@@ -621,7 +627,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     }
 
     private string SerializeBroadcasts() => string.Join('\n', Broadcasts.Select(item =>
-        $"{item.Id:N}|{item.Name}|{item.Enabled}|{item.Interval}|{item.ShowInOverlay}|{string.Join(',', item.BroadcastProfileIds)}|{item.MessageTemplate}"));
+        $"{item.Id:N}|{item.Name}|{item.Enabled}|{item.Interval}|{item.ShowInOverlay}|{item.Image?.Id}:{item.Image?.IsPending}|{string.Join(',', item.BroadcastProfileIds)}|{item.MessageTemplate}"));
 
     private bool SaveBroadcastDraft(bool reload)
     {
@@ -648,6 +654,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
         try
         {
+            foreach (var item in Broadcasts) item.Image?.Commit();
             if (!_settings.Mutate(settings =>
                 {
                     settings.Twitch.AutoBroadcast.AutoBroadcastEnabled = Enabled;

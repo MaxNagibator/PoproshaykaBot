@@ -437,6 +437,7 @@ public sealed class CommandContext
 
 public sealed record OutgoingMessage
 {
+    public string? TemplateKey { get; init; }
     public string Text { get; init; } = string.Empty;
     public DeliveryType Delivery { get; init; }
     public string? ReplyToMessageId { get; init; }

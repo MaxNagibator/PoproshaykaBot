@@ -173,8 +173,10 @@ public sealed class ChatPipelineHandler :
                           && !seenBeforeInStream;
 
         var commandResponse = !isActivity && chatMessage.IsBot
-            ? _commandResponseTracker.TryConsume(chatMessage.Platform, chatMessage.Id, @event.ChannelKey, chatMessage.ChatSessionId)
+            ? await _commandResponseTracker.ConsumeEchoAsync(chatMessage.Platform, chatMessage.Id, @event.ChannelKey, chatMessage.ChatSessionId, cancellationToken)
             : null;
+
+        if (origin is { IsCurrent: false } || chatMessage.IsBot && _chatHistoryManager?.IsBlockedByModeration(historyScope, chatMessage.Id, chatMessage.UserId, @event.Timestamp) == true) return;
 
         var historyEntry = ChatMessageDataFactory.Create(
             chatMessage,
@@ -241,8 +243,11 @@ public sealed class ChatPipelineHandler :
         var response = commandResult.Response;
         var canonical = commandResult.Canonical ?? string.Empty;
 
-        var target = response != null
-            ? _commandSettingsStore.Load().ResolveResponseTarget(canonical)
+        var commandSettings = response is null ? null : _commandSettingsStore.Load();
+        var imageId = commandSettings?.Commands.GetValueOrDefault(canonical)?.OverlayImageId;
+        if (imageId is null && response?.TemplateKey is { } templateKey) imageId = messages.ImageFor(templateKey);
+        var target = commandSettings != null
+            ? commandSettings.ResolveResponseTarget(canonical)
             : CommandResponseTarget.None;
 
         if (messages.WelcomeEnabled && isFirstSeen)
@@ -253,11 +258,12 @@ public sealed class ChatPipelineHandler :
             {
                 if (response != null && target.GoesToChat())
                 {
+                    imageId ??= messages.ImageFor(BotMessageKeys.Welcome);
                     response = response with { Text = $"{welcomeMessage} {response.Text}" };
                 }
                 else
                 {
-                    platform.Messenger.Reply(chatMessage.Id, chatMessage.DisplayName, welcomeMessage, category: ChatSendCategory.Greeting, origin: origin);
+                    platform.Messenger.Reply(chatMessage.Id, chatMessage.DisplayName, welcomeMessage, messages.MarkFor(BotMessageKeys.Welcome), category: ChatSendCategory.Greeting, origin: origin);
                 }
             }
         }
@@ -266,8 +272,7 @@ public sealed class ChatPipelineHandler :
         {
             await DeliverCommandResponseAsync(platform,
                 response,
-                canonical,
-                target,
+                new CommandResponseMark(canonical, target).WithImage(imageId),
                 chatMessage,
                 context,
                 cancellationToken);
@@ -279,12 +284,12 @@ public sealed class ChatPipelineHandler :
     private async Task DeliverCommandResponseAsync(
         IChatPlatform platform,
         OutgoingMessage response,
-        string canonical,
-        CommandResponseTarget target,
+        CommandResponseMark mark,
         ChatMessage source,
         CommandContext context,
         CancellationToken cancellationToken)
     {
+        var (canonical, target) = mark;
         var decision = CommandResponseRouting.Resolve(target, response, context.MessageId, platform.Capabilities);
 
         if (decision.Action == CommandDeliveryAction.None)
@@ -299,8 +304,6 @@ public sealed class ChatPipelineHandler :
                 canonical,
                 platform.Id);
         }
-
-        var mark = new CommandResponseMark(canonical, target);
 
         switch (decision.Action)
         {

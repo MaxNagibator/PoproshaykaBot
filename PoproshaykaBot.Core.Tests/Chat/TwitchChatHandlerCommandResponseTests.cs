@@ -183,6 +183,8 @@ public sealed class TwitchChatHandlerCommandResponseTests
     public async Task Цель_оверлей_в_твич_не_пишет_и_публикует_ответ_сама()
     {
         SetTarget(CommandResponseTarget.Overlay);
+        var imageId = new string('a', 64);
+        _commandSettingsStore.Mutate(s => s.Commands["ранг"].OverlayImageId = imageId);
 
         await _sender.StartAsync(new Progress<string>(), CancellationToken.None);
         await _handler.HandleAsync(CreateRaw("!ранг"), CancellationToken.None);
@@ -196,7 +198,9 @@ public sealed class TwitchChatHandlerCommandResponseTests
             Assert.That(SentTexts(), Is.EqualTo(new[] { SentinelText }), "В чат Twitch ответ уходить не должен");
             Assert.That(published, Is.Not.Null);
             Assert.That(published!.Text, Is.EqualTo(FakeCommand.ResponseText));
-            Assert.That(published.CommandResponse, Is.EqualTo(new CommandResponseMark("ранг", CommandResponseTarget.Overlay)));
+            Assert.That(published.CommandResponse?.Target, Is.EqualTo(CommandResponseTarget.Overlay));
+            Assert.That(published.CommandResponse?.Canonical, Is.EqualTo("ранг"));
+            Assert.That(published.HistoryEntry.CommandResponse?.Image?.ImageId, Is.EqualTo(imageId));
             Assert.That(published.HistoryEntry.MessageType, Is.EqualTo(ChatMessageType.BotResponse));
         });
     }

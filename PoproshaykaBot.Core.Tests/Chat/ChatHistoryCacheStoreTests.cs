@@ -70,6 +70,7 @@ public sealed class ChatHistoryCacheStoreTests
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero));
         var settingsPath = Path.Combine(_directory.FullName, "settings.json");
         var chatPath = Path.Combine(_directory.FullName, "chat.json");
+        var imageMark = CommandResponseMark.ForImage("broadcast:42", new string('a', 64));
 
         using (var store = new ChatHistoryCacheStore(NullLogger<ChatHistoryCacheStore>.Instance, _cacheDir, clock))
         using (var manager = CreateManager(settingsPath, chatPath, store, clock, out _))
@@ -86,6 +87,7 @@ public sealed class ChatHistoryCacheStoreTests
                 Message = "hello",
                 MessageType = ChatMessageType.ChannelActivity,
                 ActivityLabel = "Объявление",
+                CommandResponse = imageMark,
             });
 
             manager.AddMessage(new()
@@ -138,6 +140,7 @@ public sealed class ChatHistoryCacheStoreTests
             Assert.That(restored.Single(static m => m.Platform == StreamingPlatform.Twitch),
                 Has.Property(nameof(ChatMessageData.ActivityLabel)).EqualTo("Объявление")
                     .And.Property(nameof(ChatMessageData.MessageType)).EqualTo(ChatMessageType.ChannelActivity));
+            Assert.That(restored.Single(static m => m.Platform == StreamingPlatform.Twitch).CommandResponse, Is.EqualTo(imageMark));
             Assert.That(ytRestored.IsBot, Is.True);
             Assert.That(ytRestored.CommandResponse, Is.EqualTo(new CommandResponseMark("ранг", CommandSettings.WhisperToCaller)));
         }

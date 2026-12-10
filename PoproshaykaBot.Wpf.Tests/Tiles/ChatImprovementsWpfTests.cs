@@ -596,10 +596,15 @@ internal sealed class ChatImprovementsWpfTests
             Is.EqualTo(new[] { "parent", "reply" }));
         tile.StartReplyCommand.Execute(reply);
         tile.DraftText = "Длинный исходный текст";
+        var image = OverlayImageChoice.Stored(new string('f', 64));
+        tile.DraftImage = image;
         messenger.Delivery = Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Rejected, sentParts));
         await tile.SendDraftCommand.ExecuteAsync(null);
 
         Assert.That(tile.DraftText, Is.EqualTo("Длинный исходный текст"));
+        Assert.That(tile.DraftImage, Is.SameAs(image));
+        Assert.That(messenger.LastMark?.Image?.ImageId, Is.EqualTo(image!.Id));
+        Assert.That(messenger.LastText, Is.EqualTo("Длинный исходный текст"));
         Assert.That(tile.DeliveryNotice, Does.Contain(notice));
         Assert.That(messenger.LastAddress?.ChannelId, Is.EqualTo("100"));
         Assert.That(messenger.LastReplyTo, Is.EqualTo("reply"));
@@ -608,6 +613,7 @@ internal sealed class ChatImprovementsWpfTests
         messenger.Delivery = delivery.Task;
         var sending = tile.SendDraftCommand.ExecuteAsync(null);
         await ChangeChannel("100", "200", "Второй");
+        Assert.That(tile.DraftImage, Is.Null);
         Assert.That(tile.DraftText, Is.Empty);
         Assert.That(tile.ReplyTarget, Is.Null);
         tile.DraftText = "Сообщение для второго";
@@ -972,14 +978,18 @@ internal sealed class ChatImprovementsWpfTests
     {
         public ChannelKey? LastAddress { get; private set; }
         public string? LastReplyTo { get; private set; }
+        public string? LastText { get; private set; }
+        public CommandResponseMark? LastMark { get; private set; }
         public Task<ChatAccountSendResult> Delivery { get; set; } =
             Task.FromResult(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent, 1));
 
         public Task<ChatAccountSendResult> SendToAsync(
-            ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null)
+            ChatSenderAccount account, ChannelKey channel, string? streamId, string text, string? replyToMessageId = null, CommandResponseMark? mark = null)
         {
             LastAddress = channel;
             LastReplyTo = replyToMessageId;
+            LastText = text;
+            LastMark = mark;
             return Delivery;
         }
 

@@ -1,6 +1,8 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using PoproshaykaBot.Core.Broadcast;
 
+using PoproshaykaBot.Wpf.Infrastructure;
+
 namespace PoproshaykaBot.Wpf.ViewModels;
 
 public sealed partial class ScheduledBroadcastItemViewModel : ObservableObject
@@ -12,9 +14,13 @@ public sealed partial class ScheduledBroadcastItemViewModel : ObservableObject
         _enabled = source.Enabled;
         _interval = source.IntervalMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _messageTemplate = source.MessageTemplate;
+        _image = OverlayImageChoice.Stored(source.OverlayImageId);
         _showInOverlay = source.ShowInOverlay;
         _broadcastProfileIds = [.. source.BroadcastProfileIds.Distinct().Order()];
     }
+
+    [ObservableProperty]
+    private OverlayImageChoice? _image;
 
     public Guid Id { get; }
 
@@ -60,6 +66,7 @@ public sealed partial class ScheduledBroadcastItemViewModel : ObservableObject
         Enabled = Enabled,
         IntervalMinutes = interval,
         MessageTemplate = MessageTemplate.Trim(),
+        OverlayImageId = Image?.Id,
         ShowInOverlay = ShowInOverlay,
         BroadcastProfileIds = [.. BroadcastProfileIds],
     };

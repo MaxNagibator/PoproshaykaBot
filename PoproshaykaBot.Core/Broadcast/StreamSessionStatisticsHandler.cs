@@ -1342,7 +1342,7 @@ public sealed class StreamSessionStatisticsHandler :
             record.PeakViewers,
             record.AverageViewers);
 
-        _messenger.SendToConnected(message, ChatSendCategory.EventNotification);
+        _messenger.SendToConnected(message, ChatSendCategory.EventNotification, settings.MarkFor(BotMessageKeys.StreamStats));
     }
 
     private static void OpenTracked(PlatformCollector collector, DateTimeOffset at)
