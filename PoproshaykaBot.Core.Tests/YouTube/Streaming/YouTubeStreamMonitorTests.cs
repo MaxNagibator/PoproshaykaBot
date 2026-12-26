@@ -1,19 +1,26 @@
 ﻿using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
+using Microsoft.Extensions.DependencyInjection;
+using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.History;
 using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Chat;
 using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.Server.Endpoints;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Core.Tests.Polls;
+using PoproshaykaBot.Core.Tests.Server.Endpoints;
 using PoproshaykaBot.Core.YouTube;
 using PoproshaykaBot.Core.YouTube.Auth;
+using PoproshaykaBot.Core.YouTube.Chat;
+using PoproshaykaBot.Core.YouTube.Chat.Transport;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
 using PoproshaykaBot.Core.YouTube.Streaming;
@@ -1046,6 +1053,212 @@ public class YouTubeStreamMonitorTests
             Assert.That(monitor.CurrentBroadcast?.VideoId, Is.EqualTo("vid-legacy-bot"));
             Assert.That(monitor.CurrentBroadcast?.LiveChatId, Is.EqualTo("chat-legacy"));
             Assert.That(monitor.CurrentStream?.ViewerCount, Is.EqualTo(88));
+        });
+    }
+
+    private const string SecondChannel = "UC0000000000000000000002";
+
+    private YouTubeStreamMonitor CreatePair(out ChannelCatalogStore catalog)
+    {
+        catalog = new ChannelCatalogStore(null, Path.Combine(_directory, "channels-pair.json"));
+        var discovery = Substitute.For<IYouTubePublicLiveDiscoveryClient>();
+        var channels = new ChannelsSettings
+        {
+            Platforms = [new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = ChannelId }],
+        };
+        foreach (var (id, suffix) in new[] { (ChannelId, "a"), (SecondChannel, "b") })
+        {
+            channels.Channels.Add(new()
+            {
+                Platform = StreamingPlatform.YouTube, ChannelId = id, DisplayName = suffix,
+                IsConfigured = true, MonitoringEnabled = true,
+            });
+            discovery.FindActiveLiveVideoAsync(id, Arg.Any<CancellationToken>())
+                .Returns(new YouTubePublicLiveVideo("vid-" + suffix, id, suffix, "Live", _clock.UtcNow));
+            _broadcastClient.GetVideoLiveSampleAsync("vid-" + suffix, PlatformAuthRole.Bot, AuthContextIds.Default, Arg.Any<CancellationToken>())
+                .Returns(new YouTubeVideoLiveSample("vid-" + suffix, "Live", _clock.UtcNow, null, 10, id, suffix, "chat-" + suffix));
+        }
+
+        catalog.Save(channels);
+        var auth = new RoleAwareStubAuthService();
+        auth.SetToken(PlatformAuthRole.Bot, AuthContextIds.Default, "bot-token");
+        var resolver = new YouTubeTargetChannelResolver(_broadcastClient, _accountsStore, NullLogger<YouTubeTargetChannelResolver>.Instance);
+        return new(_broadcastClient, resolver, _selectionStore, auth, _settingsStore, _governor, _eventBus, _clock,
+            NullLogger<YouTubeStreamMonitor>.Instance, catalog, _accountsStore, publicDiscovery: discovery);
+    }
+
+    private Task SwitchToSecondChannelAsync(ChannelCatalogStore catalog)
+    {
+        catalog.Mutate(s => s.Platforms[0].ActiveChannelId = SecondChannel);
+        return _eventBus.PublishAsync(new ActiveChannelChanged(StreamingPlatform.YouTube,
+            new(StreamingPlatform.YouTube, ChannelId), new(StreamingPlatform.YouTube, SecondChannel), "b", ChannelSwitchMode.Manual));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task KnownChannelSwitch_AnnouncesChatAndSelectsCurrentObsHistoryBeforeFirstMessage(bool historyFirst)
+    {
+        using var monitor = CreatePair(out var catalog);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_directory, "settings.json"));
+        ChatHistoryManager CreateHistory() => new(settings, _eventBus, timeProvider: _clock,
+            channelCatalogStore: catalog, youtubeBroadcastSource: monitor);
+        using var early = historyFirst ? CreateHistory() : null;
+        await monitor.StartAsync(new Progress<string>(), CancellationToken.None);
+        using var late = historyFirst ? null : CreateHistory();
+        var history = early ?? late!;
+        try
+        {
+            await monitor.RefreshLiveSnapshotAsync();
+            Assert.That(monitor.GetSnapshot(new(StreamingPlatform.YouTube, SecondChannel)).Status, Is.EqualTo(StreamStatus.Online));
+            var old = ChatHistoryScope.ForYouTube(SecondChannel, "old-chat", "b");
+            var current = ChatHistoryScope.ForYouTube(SecondChannel, "chat-b", "b");
+            history.AddMessage(new()
+            {
+                Platform = StreamingPlatform.YouTube, ChannelId = SecondChannel, Channel = "b", ChatSessionId = "old-chat",
+                MessageId = "previous", Timestamp = _clock.UtcNow.UtcDateTime, UserId = "viewer", DisplayName = "Viewer", Message = "old",
+            });
+            var changes = new List<YouTubeActiveBroadcastChanged>();
+            using var subscription = _eventBus.Subscribe<YouTubeActiveBroadcastChanged>(changes.Add);
+            await SwitchToSecondChannelAsync(catalog);
+
+            var obs = new ObsChatStore(_eventBus, NullLogger<ObsChatStore>.Instance, Path.Combine(_directory, "obs-chat.json"));
+            using var server = await EndpointTestServer.CreateAsync(services => services.AddRouting(),
+                _ => new ChatHistoryEndpoint(history, obs, timeProvider: _clock, youtubeBroadcastSource: monitor));
+            using var client = server.CreateClient();
+            var json = await client.GetStringAsync("/api/history");
+            Assert.Multiple(() =>
+            {
+                Assert.That(monitor.CurrentBroadcast?.LiveChatId, Is.EqualTo("chat-b"));
+                Assert.That(changes.Select(e => e.ActiveBroadcast?.LiveChatId), Is.EqualTo(new[] { "chat-b" }));
+                Assert.That(history.GetActiveHistory(), Is.Empty);
+                Assert.That(history.IsActiveScope(old), Is.False);
+                Assert.That(history.IsActiveScope(current), Is.True);
+                Assert.That(json, Is.EqualTo("[]"));
+            });
+        }
+        finally
+        {
+            await monitor.StopAsync(new Progress<string>(), CancellationToken.None);
+        }
+    }
+
+    [Test]
+    public async Task KnownChannelSwitch_DuringOfflineNotification_DoesNotPublishPreviousChannelEnd()
+    {
+        using var monitor = CreatePair(out var catalog);
+        await monitor.StartAsync(new Progress<string>(), CancellationToken.None);
+        try
+        {
+            await monitor.RefreshLiveSnapshotAsync();
+            var offline = new List<StreamWentOffline>();
+            using var ended = _eventBus.Subscribe<StreamWentOffline>(offline.Add);
+            using var switching = _eventBus.Subscribe<YouTubeActiveBroadcastChanged>((change, _) =>
+                change.ActiveBroadcast is null ? SwitchToSecondChannelAsync(catalog) : Task.CompletedTask);
+            _broadcastClient.GetVideoLiveSampleAsync("vid-a", PlatformAuthRole.Bot, AuthContextIds.Default, Arg.Any<CancellationToken>())
+                .Returns((YouTubeVideoLiveSample?)null);
+            await monitor.RefreshLiveSnapshotAsync();
+            Assert.Multiple(() =>
+            {
+                Assert.That(monitor.CurrentBroadcast?.LiveChatId, Is.EqualTo("chat-b"));
+                Assert.That(monitor.CurrentStatus, Is.EqualTo(StreamStatus.Online));
+                Assert.That(monitor.GetSnapshot(new(StreamingPlatform.YouTube, ChannelId)).Status, Is.EqualTo(StreamStatus.Offline));
+                Assert.That(offline, Is.Empty);
+            });
+        }
+        finally
+        {
+            await monitor.StopAsync(new Progress<string>(), CancellationToken.None);
+        }
+    }
+
+    [Test]
+    public async Task KnownChannelSwitch_StopsBlockedGrpcReadAndStartsSecondChat()
+    {
+        using var monitor = CreatePair(out var catalog);
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = Substitute.For<IYouTubeLiveChatStreamClient>();
+        client.StreamBatchesAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(call => ReadChatAsync(call.ArgAt<string>(0), call.Arg<CancellationToken>()));
+        using var ingestion = new YouTubeChatIngestionService(client, Substitute.For<IYouTubeLiveChatPollingClient>(),
+            new YouTubeChatMessageMapper(), monitor, new YouTubeSessionContext(), _authService, _accountsStore,
+            _governor, _eventBus, _clock, NullLogger<YouTubeChatIngestionService>.Instance);
+        var progress = new Progress<string>();
+        await monitor.StartAsync(progress, CancellationToken.None);
+        try
+        {
+            await monitor.RefreshLiveSnapshotAsync();
+            await ingestion.StartAsync(progress, CancellationToken.None);
+            await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await SwitchToSecondChannelAsync(catalog);
+            await secondRead.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(firstClosed.Task.IsCompletedSuccessfully, Is.True);
+        }
+        finally
+        {
+            await ingestion.StopAsync(progress, CancellationToken.None);
+            await monitor.StopAsync(progress, CancellationToken.None);
+        }
+
+        async IAsyncEnumerable<YouTubeLiveChatBatch> ReadChatAsync(
+            string chat, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            try
+            {
+                yield return new([], "next", TimeSpan.FromSeconds(5), null);
+                if (chat == "chat-a") firstRead.TrySetResult();
+                if (chat == "chat-b") secondRead.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
+            finally
+            {
+                if (chat == "chat-a") firstClosed.TrySetResult();
+            }
+        }
+    }
+
+    [Test]
+    public async Task KnownChannelSwitch_InterruptedFirstObservation_RetriesBaselineExactlyOnce()
+    {
+        using var monitor = CreatePair(out _);
+        var observations = new List<ChannelStreamObserved>();
+        using var observed = _eventBus.Subscribe<ChannelStreamObserved>(e =>
+        {
+            if (e.Current.Channel.ChannelId == ChannelId)
+            {
+                observations.Add(e);
+            }
+        });
+        using (var invalidate = _eventBus.Subscribe<StreamWentOnline>(_ => _settingsStore.Save(_settingsStore.Load())))
+        {
+            await monitor.RefreshLiveSnapshotAsync();
+        }
+
+        Assert.That(observations, Is.Empty);
+        await monitor.RefreshLiveSnapshotAsync();
+        await monitor.RefreshLiveSnapshotAsync();
+        Assert.That(observations.Count(e => e.IsCatchUp && e.Current.IsInitialBaseline), Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task KnownChannelSwitch_ReassignedAccountDuringLookup_DiscardsOldResponse()
+    {
+        using var monitor = CreatePair(out var catalog);
+        _broadcastClient.GetVideoLiveSampleAsync("vid-a", PlatformAuthRole.Bot, AuthContextIds.Default, Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                catalog.Mutate(s => s.Channels.Single(c => c.ChannelId == ChannelId).BotContextId = "other");
+                return new YouTubeVideoLiveSample("vid-a", "Live", _clock.UtcNow, null, 10, ChannelId, "a", "chat-a");
+            });
+        var online = new List<StreamWentOnline>();
+        using var started = _eventBus.Subscribe<StreamWentOnline>(online.Add);
+        await monitor.RefreshLiveSnapshotAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(online, Is.Empty);
+            Assert.That(monitor.CurrentBroadcast, Is.Null);
+            Assert.That(monitor.CurrentStatus, Is.Not.EqualTo(StreamStatus.Online));
         });
     }
 
