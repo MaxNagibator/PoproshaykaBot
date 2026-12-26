@@ -216,6 +216,10 @@ internal static class MultistreamSettingsTestSupport
             Task.FromResult(new PlatformAccountLoginResult("OK", StatusSeverity.Success, []));
 
         public Task<PlatformTokenValidationResult> ValidateTokenAsync(
+            PlatformAuthRole role, string accessToken, CancellationToken ct = default) =>
+            ValidateTokenAsync(role, accessToken, resolveIdentity: false, ct);
+
+        public Task<PlatformTokenValidationResult> ValidateTokenAsync(
             PlatformAuthRole role,
             string accessToken,
             bool resolveIdentity,

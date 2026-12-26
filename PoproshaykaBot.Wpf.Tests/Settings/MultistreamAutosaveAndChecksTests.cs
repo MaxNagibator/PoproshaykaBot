@@ -148,6 +148,80 @@ public sealed class MultistreamAutosaveAndChecksTests
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Manual_refresh_preserves_input_and_keeps_notices_on_the_original_platform(bool switchPlatform)
+    {
+        await using var harness = new TestHarness(debounceDelay: TimeSpan.FromMilliseconds(250));
+        harness.AccountsStore.SaveAll(new()
+        {
+            UserId = "1001", Login = "bot", AccessToken = "old", RefreshToken = "refresh",
+        }, new());
+        var section = harness.AccountsSection;
+        section.Load();
+        var grant = section.Accounts.Single().Grants.Single();
+        var gate = new TaskCompletionSource<PlatformTokenRefreshResult>();
+        harness.TwitchLogin.RefreshHandler = (_, _, _, _) => gate.Task;
+        var refreshing = grant.RefreshTokenCommand.ExecuteAsync(null);
+        Assert.That(refreshing.IsCompleted, Is.False);
+        grant.AccessTokenValue = switchPlatform ? "  " : "draft";
+        if (switchPlatform)
+        {
+            section.SelectedPlatform = StreamingPlatform.YouTube;
+        }
+
+        harness.AccountsStore.SaveAll(new()
+        {
+            UserId = "1001", Login = "bot", AccessToken = "rotated", RefreshToken = "new-refresh",
+        }, new());
+        gate.SetResult(new(true, true, "Готово", StatusSeverity.Success));
+        await refreshing;
+
+        if (switchPlatform)
+        {
+            Assert.That(section.StatusNotice, Is.Null.Or.Empty);
+            section.SelectedPlatform = StreamingPlatform.Twitch;
+        }
+
+        var restored = section.Accounts.Single().Grants.Single();
+        Assert.That(restored.AccessTokenValue, Is.EqualTo(grant.AccessTokenValue));
+        Assert.That(restored.RefreshTokenValue, Is.EqualTo("new-refresh"));
+        Assert.That(restored.HasManualEdits, Is.True);
+        Assert.That(restored.AccessTokenEditBase, Is.EqualTo("old"));
+        Assert.That(harness.AccountsStore.LoadBot().AccessToken, Is.EqualTo("rotated"));
+    }
+
+    [Test]
+    public async Task Validation_finishing_after_autosave_tick_rearms_save_for_new_input()
+    {
+        await using var harness = new TestHarness(debounceDelay: TimeSpan.FromMilliseconds(250));
+        harness.AccountsStore.SaveAll(new()
+        {
+            UserId = "1001", Login = "bot", AccessToken = "old", RefreshToken = "refresh",
+        }, new());
+        var section = harness.AccountsSection;
+        section.Load();
+        var grant = section.Accounts.Single().Grants.Single();
+        var login = new TwitchAccountLogin(harness.Manager, harness.AccountsStore, null, null, TimeProvider.System);
+        harness.TwitchLogin.ManualEditHandler = login.SaveManualEdits;
+        var gate = new TaskCompletionSource<PlatformTokenValidationResult>();
+        harness.TwitchLogin.ValidateHandler = (_, _, _, _) => gate.Task;
+        var validation = grant.ValidateTokenCommand.ExecuteAsync(null);
+        Assert.That(validation.IsCompleted, Is.False);
+        grant.AccessTokenValue = "new";
+        var timer = harness.Dispatcher.Timers.Single(timer => timer.IsRunning);
+        timer.Tick();
+        Assert.That(harness.AccountsStore.LoadBot().AccessToken, Is.EqualTo("old"));
+
+        gate.SetResult(new("Старый ответ", StatusSeverity.Success, IsValid: true));
+        await validation;
+        Assert.That(grant.ActionStatusText, Is.Not.EqualTo("Старый ответ"));
+        Assert.That(timer.IsRunning, Is.True);
+        timer.Tick();
+        Assert.That(harness.AccountsStore.LoadBot().AccessToken, Is.EqualTo("new"));
+        Assert.That(section.HasPendingManualEdits, Is.False);
+    }
+
     [Test]
     public async Task PlatformAccounts_technical_mode_debounces_and_flushes_manual_edits_without_losing_on_switch()
     {

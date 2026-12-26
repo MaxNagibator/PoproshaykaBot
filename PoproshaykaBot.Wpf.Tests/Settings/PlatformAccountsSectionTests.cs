@@ -586,7 +586,8 @@ public sealed class PlatformAccountsSectionTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(vm.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(vm.StatusNotice, Is.Null.Or.Empty);
+            Assert.That(vm.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.None));
             Assert.That(vm.Accounts.Single().Grants.Single().AccessTokenValue, Is.EqualTo("yt-edited-unsaved"));
         });
 
@@ -597,6 +598,10 @@ public sealed class PlatformAccountsSectionTests
             Assert.That(ytGrant.ActionStatusSeverity, Is.EqualTo(StatusSeverity.Success));
             Assert.That(ytGrant.ActionStatusText, Does.Contain("YTChan"));
         });
+
+        vm.SelectedPlatform = StreamingPlatform.Twitch;
+        Assert.That(vm.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+        Assert.That(vm.StatusNotice, Does.Contain("Не удалось записать"));
     }
 
     [TestCase(StreamingPlatform.Twitch)]
@@ -1202,8 +1207,9 @@ public sealed class PlatformAccountsSectionTests
         });
     }
 
-    [Test]
-    public async Task PostLoginWebChat_when_platform_switches_mid_dialog_does_not_overwrite_new_platform_notice()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task PostLoginWebChat_when_platform_switches_mid_dialog_does_not_overwrite_new_platform_notice(bool returnToYouTube)
     {
         var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "ch-webchat-switch.json"));
         var ytSettings = new YouTubeSettingsStore(filePath: Path.Combine(_dir.FullName, "yts-webchat-switch.json"));
@@ -1234,12 +1240,16 @@ public sealed class PlatformAccountsSectionTests
         await webChatStarted.Task;
 
         vm.SelectedPlatform = StreamingPlatform.Twitch;
+        if (returnToYouTube)
+        {
+            vm.SelectedPlatform = StreamingPlatform.YouTube;
+        }
         Assert.That(vm.StatusNotice, Is.Null.Or.Empty);
 
         releaseWebChat.TrySetResult(PlatformWebChatLoginResult.Completed("yt-profile-1"));
         await authTask;
 
-        Assert.That(vm.SelectedPlatform, Is.EqualTo(StreamingPlatform.Twitch));
+        Assert.That(vm.SelectedPlatform, Is.EqualTo(returnToYouTube ? StreamingPlatform.YouTube : StreamingPlatform.Twitch));
         Assert.That(vm.StatusNotice, Is.Null.Or.Empty);
     }
 
