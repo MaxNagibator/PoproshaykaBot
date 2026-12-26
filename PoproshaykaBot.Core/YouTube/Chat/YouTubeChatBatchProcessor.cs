@@ -4,8 +4,6 @@ using PoproshaykaBot.Core.Chat.History;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Chat;
 using PoproshaykaBot.Core.Platforms;
-using PoproshaykaBot.Core.Platforms.Auth;
-using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.YouTube.Chat.Transport;
 using PoproshaykaBot.Core.YouTube.Streaming;
 
@@ -14,8 +12,6 @@ namespace PoproshaykaBot.Core.YouTube.Chat;
 internal sealed class YouTubeChatBatchProcessor : IDisposable
 {
     private readonly YouTubeChatMessageMapper _mapper;
-    private readonly YouTubeSessionContext _sessionContext;
-    private readonly YouTubeAccountsStore _accountsStore;
     private readonly IEventBus _eventBus;
     private readonly TimeProvider _timeProvider;
     private readonly YouTubeChatReadSession _readSession;
@@ -24,8 +20,6 @@ internal sealed class YouTubeChatBatchProcessor : IDisposable
 
     internal YouTubeChatBatchProcessor(
         YouTubeChatMessageMapper mapper,
-        YouTubeSessionContext sessionContext,
-        YouTubeAccountsStore accountsStore,
         IEventBus eventBus,
         TimeProvider timeProvider,
         ILogger logger,
@@ -35,8 +29,6 @@ internal sealed class YouTubeChatBatchProcessor : IDisposable
         YouTubeChatConnectionStatus status)
     {
         _mapper = mapper;
-        _sessionContext = sessionContext;
-        _accountsStore = accountsStore;
         _eventBus = eventBus;
         _timeProvider = timeProvider;
         _readSession = readSession;
@@ -60,6 +52,7 @@ internal sealed class YouTubeChatBatchProcessor : IDisposable
         YouTubeChatSessionCursor cursor,
         YouTubeLiveChatBatch batch,
         string channelLabel,
+        string? botChannelId,
         ChatOrigin origin,
         CancellationToken ct)
     {
@@ -73,14 +66,7 @@ internal sealed class YouTubeChatBatchProcessor : IDisposable
 
         _status.RecordBatch(nowUtc);
 
-        var session = _sessionContext.Current;
-        var botChannelId = session?.BotChannelId;
         var broadcasterChannelId = origin.Channel.ChannelId;
-
-        if (string.IsNullOrWhiteSpace(botChannelId))
-        {
-            botChannelId = _accountsStore.Load(PlatformAuthRole.Bot).ChannelId;
-        }
 
         var sawChatEnded = false;
         var historyScope = ChatHistoryScope.ForYouTube(broadcasterChannelId, cursor.LiveChatId, channelLabel);
@@ -130,6 +116,11 @@ internal sealed class YouTubeChatBatchProcessor : IDisposable
             {
                 foreach (var action in historicalModerations)
                 {
+                    if (!origin.IsCurrent)
+                    {
+                        return new(sawChatEnded, AbortedByBroadcastChange: true);
+                    }
+
                     await _eventBus.PublishAsync(new RawChatModerationReceived(historyScope, action), ct).ConfigureAwait(false);
                 }
             }
@@ -224,7 +215,7 @@ internal sealed class YouTubeChatBatchProcessor : IDisposable
             cursor.MarkSeen(item);
         }
 
-        if (!_readSession.IsBroadcastCurrent(broadcast))
+        if (!origin.IsCurrent || !_readSession.IsBroadcastCurrent(broadcast))
         {
             return new(sawChatEnded, AbortedByBroadcastChange: true);
         }
