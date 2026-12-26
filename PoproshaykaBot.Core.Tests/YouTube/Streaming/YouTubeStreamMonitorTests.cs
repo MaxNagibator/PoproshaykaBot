@@ -1096,6 +1096,98 @@ public class YouTubeStreamMonitorTests
 
     [TestCase(true)]
     [TestCase(false)]
+    public async Task StoppedMonitor_DiscardsManualRefreshResult(bool useCatalog)
+    {
+        using var monitor = useCatalog ? CreatePair(out _) : _monitor;
+        var gate = new TaskCompletionSource<YouTubeVideoLiveSample?>();
+        var discovery = new TaskCompletionSource<IReadOnlyList<YouTubeBroadcastSummary>>();
+        if (useCatalog)
+        {
+            _broadcastClient.GetVideoLiveSampleAsync("vid-a", PlatformAuthRole.Bot, AuthContextIds.Default, Arg.Any<CancellationToken>())
+                .Returns(gate.Task);
+        }
+        else
+        {
+            _broadcastClient.ListActiveBroadcastsAsync(Arg.Any<CancellationToken>()).Returns(discovery.Task);
+        }
+
+        var statuses = new List<StreamMonitoringStatusChanged>();
+        using var subscription = _eventBus.Subscribe<StreamMonitoringStatusChanged>(statuses.Add);
+        var refresh = monitor.RefreshLiveSnapshotAsync();
+        Assert.That(refresh.IsCompleted, Is.False);
+        await monitor.StopAsync(new Progress<string>(), CancellationToken.None);
+        gate.SetResult(new("vid-a", "Live", _clock.UtcNow, null, 10, ChannelId, "a", "chat-a"));
+        discovery.SetResult([BuildBroadcast("vid-a", "chat-a", "Live")]);
+        await refresh;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(monitor.CurrentBroadcast, Is.Null);
+            Assert.That(monitor.CaptureDiagnostics().Transport, Is.EqualTo(YouTubeMonitoringTransport.None));
+            Assert.That(statuses.Any(status => status.Status == StreamMonitoringStatus.Connected), Is.False);
+        }
+    }
+
+    [Test]
+    public async Task CatalogSnapshots_AgreeWithObservationAcrossDelayedOfflineSample()
+    {
+        using var monitor = CreatePair(out _);
+        await monitor.RefreshLiveSnapshotAsync();
+        var key = new ChannelKey(StreamingPlatform.YouTube, ChannelId);
+        var online = monitor.GetSnapshot(key);
+        var observed = new List<(ChannelMonitoringSnapshot Event, ChannelMonitoringSnapshot Snapshot)>();
+        using var subscription = _eventBus.Subscribe<ChannelStreamObserved>(e =>
+        {
+            if (e.Current.Channel == key)
+            {
+                observed.Add((e.Current, monitor.GetSnapshot(key)));
+            }
+        });
+
+        var sample = new TaskCompletionSource<YouTubeVideoLiveSample?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _broadcastClient.GetVideoLiveSampleAsync("vid-a", PlatformAuthRole.Bot, AuthContextIds.Default, Arg.Any<CancellationToken>())
+            .Returns(sample.Task);
+        var refresh = monitor.RefreshLiveSnapshotAsync();
+        var pending = monitor.GetSnapshots().Single(s => s.Channel == key);
+        sample.SetResult(null);
+        await refresh;
+
+        var offline = monitor.GetSnapshot(key);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(online.Status, Is.EqualTo(StreamStatus.Online));
+            Assert.That(online.Stream, Is.Not.Null);
+            Assert.That(pending, Is.EqualTo(online));
+            Assert.That(offline.Status, Is.EqualTo(StreamStatus.Offline));
+            Assert.That(offline.Stream, Is.Null);
+            Assert.That(observed, Is.EqualTo(new[] { (offline, offline) }));
+            Assert.That(monitor.GetSnapshots().Single(s => s.Channel == key), Is.EqualTo(offline));
+        }
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChatAvailability_SameTransitionsWithAndWithoutCatalog(bool useCatalog)
+    {
+        using var monitor = useCatalog ? CreatePair(out _) : _monitor;
+        _broadcastClient.ListActiveBroadcastsAsync(Arg.Any<CancellationToken>()).Returns([BuildBroadcast("vid-a", "chat-a", "Live")]);
+        await monitor.RefreshLiveSnapshotAsync();
+        var trace = new List<string>();
+        using var broadcast = _eventBus.Subscribe<YouTubeActiveBroadcastChanged>(e => trace.Add("chat=" + e.ActiveBroadcast?.LiveChatId));
+        using var availability = _eventBus.Subscribe<PlatformChatAvailabilityChanged>(e => trace.Add("available=" + e.IsAvailable));
+        foreach (var chat in new string?[] { null, null, "restored" })
+        {
+            var sample = new YouTubeVideoLiveSample("vid-a", "Live", _clock.UtcNow, null, 10, ChannelId, "a", chat, HasLiveStreamingDetails: true);
+            _broadcastClient.GetVideoLiveSampleAsync("vid-a", Arg.Any<CancellationToken>()).Returns(sample);
+            _broadcastClient.GetVideoLiveSampleAsync("vid-a", PlatformAuthRole.Bot, AuthContextIds.Default, Arg.Any<CancellationToken>()).Returns(sample);
+            await monitor.RefreshLiveSnapshotAsync();
+        }
+
+        Assert.That(trace, Is.EqualTo(new[] { "chat=", "available=False", "chat=restored", "available=True" }));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
     public async Task KnownChannelSwitch_AnnouncesChatAndSelectsCurrentObsHistoryBeforeFirstMessage(bool historyFirst)
     {
         using var monitor = CreatePair(out var catalog);
