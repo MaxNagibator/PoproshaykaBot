@@ -56,7 +56,17 @@ public sealed record ChannelAccessVerification(
     bool IsAllowed,
     string? SubjectId,
     string? FailureReason = null,
-    bool IsInconclusive = false);
+    bool IsInconclusive = false)
+{
+    internal static ChannelAccessVerification TokenUnavailable(PlatformAuthRole role, IRoleAccountSettings account)
+    {
+        // Отказ в обновлении удаляет учётные данные, а при сбое связи они остаются.
+        var roleName = PlatformAuthRoles.Describe(role);
+        return PlatformAuthRoles.HasCredentials(account.AccessToken, account.RefreshToken)
+            ? new(false, null, $"Не удалось проверить доступ для роли «{roleName}». Повторите проверку позже.", IsInconclusive: true)
+            : new(false, null, $"Для роли «{roleName}» нет данных входа. Войдите в аккаунт заново.");
+    }
+}
 
 public sealed record PlatformChatSessionTarget(
     ChannelCatalogEntry Channel,

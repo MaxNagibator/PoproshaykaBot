@@ -126,12 +126,12 @@ internal sealed class YouTubeChannelAdapter(
         }
 
         var token = await authService.GetAccessTokenAsync(role, normalizedContext, forceRefresh: false, cancellationToken).ConfigureAwait(false);
+        account = accountsStore.Load(role, normalizedContext);
         if (string.IsNullOrWhiteSpace(token))
         {
-            return new(false, null, $"Токен YouTube роли {PlatformAuthRoles.Describe(role)} отсутствует или просрочен.", IsInconclusive: true);
+            return ChannelAccessVerification.TokenUnavailable(role, account);
         }
 
-        account = accountsStore.Load(role, normalizedContext);
         if (!YouTubeScopes.ContainsUsableScopes(role, account.StoredScopes))
         {
             return new(false, account.ChannelId, $"Недостаточно прав (scopes) YouTube для роли {PlatformAuthRoles.Describe(role)}.");

@@ -5,6 +5,13 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Tests.Debugging;
+using PoproshaykaBot.Core.Twitch;
+using PoproshaykaBot.Core.Twitch.Auth;
+using PoproshaykaBot.Core.Twitch.Helix;
+using PoproshaykaBot.Core.YouTube;
+using PoproshaykaBot.Core.YouTube.Auth;
+using PoproshaykaBot.Core.YouTube.Client;
+using PoproshaykaBot.Core.YouTube.Streaming;
 
 namespace PoproshaykaBot.Core.Tests.Platforms;
 
@@ -27,6 +34,38 @@ public sealed class MultiChannelCatalogAndAuthTests
         {
             Directory.Delete(_root, recursive: true);
         }
+    }
+
+    [TestCase(StreamingPlatform.Twitch, true)]
+    [TestCase(StreamingPlatform.Twitch, false)]
+    [TestCase(StreamingPlatform.YouTube, true)]
+    [TestCase(StreamingPlatform.YouTube, false)]
+    public async Task ChannelVerification_RechecksCredentialsAfterFailedRefresh(StreamingPlatform platform, bool rejected)
+    {
+        const PlatformAuthRole role = PlatformAuthRole.Broadcaster;
+        const string contextId = "caster";
+        IPlatformChannelAdapter adapter;
+        if (platform == StreamingPlatform.Twitch)
+        {
+            var store = new AccountsStore(filePath: Path.Combine(_root, "accounts.json"));
+            store.UpsertContext(role, contextId, "Канал", new() { UserId = "123", RefreshToken = "refresh" });
+            var auth = new FailedRefreshService(platform, rejected, (r, id) => store.Mutate(r, id, OAuthRoleHelpers.ClearCredentials));
+            adapter = new TwitchChannelAdapter(Substitute.For<ITwitchHelixClient>(), Substitute.For<ITwitchHelixClient>(),
+                store, auth, NullLogger<TwitchChannelAdapter>.Instance);
+        }
+        else
+        {
+            var store = new YouTubeAccountsStore(NullLogger<YouTubeAccountsStore>.Instance, Path.Combine(_root, "youtube-accounts.json"));
+            store.UpsertContext(role, contextId, "Канал", new() { ChannelId = "123", RefreshToken = "refresh" });
+            var auth = new FailedRefreshService(platform, rejected, (r, id) => store.Mutate(r, id, YouTubeOAuthRoleHelpers.ClearCredentials));
+            adapter = new YouTubeChannelAdapter(Substitute.For<IYouTubeLiveBroadcastClient>(), Substitute.For<IYouTubeChannelIdentityClient>(),
+                new InMemoryYouTubeBroadcastSelectionStore(), store, auth, NullLogger<YouTubeChannelAdapter>.Instance);
+        }
+
+        var result = await adapter.VerifyChannelAccessAsync(new(platform, "123"), role, contextId, CancellationToken.None);
+        Assert.That(result.IsAllowed, Is.False);
+        Assert.That(result.IsInconclusive, Is.EqualTo(!rejected));
+        Assert.That(result.FailureReason, Does.Contain(rejected ? "Войдите" : "Повторите проверку"));
     }
 
     [Test]
@@ -268,5 +307,30 @@ public sealed class MultiChannelCatalogAndAuthTests
             Assert.That(loaded.Channels[0].IsConfigured, Is.True);
             Assert.That(loaded.Channels[0].MonitoringEnabled, Is.True);
         });
+    }
+
+    private sealed class FailedRefreshService(StreamingPlatform platform, bool rejected, Action<PlatformAuthRole, string?> clear)
+        : IPlatformAuthService
+    {
+        public StreamingPlatform Platform => platform;
+
+        public ValueTask<string?> GetAccessTokenAsync(PlatformAuthRole role, bool forceRefresh = false, CancellationToken ct = default)
+            => GetAccessTokenAsync(role, AuthContextIds.Default, forceRefresh, ct);
+
+        public ValueTask<string?> GetAccessTokenAsync(PlatformAuthRole role, string? contextId, bool forceRefresh = false, CancellationToken ct = default)
+        {
+            if (rejected)
+            {
+                clear(role, contextId);
+            }
+
+            return ValueTask.FromResult<string?>(null);
+        }
+
+        public bool HasUsableAccessToken(PlatformAuthRole role) => false;
+
+        public bool TryClearAccessToken(PlatformAuthRole role, string failedAccessToken) => false;
+
+        public void ResetRetryState(PlatformAuthRole role) { }
     }
 }

@@ -102,12 +102,12 @@ internal sealed class TwitchChannelAdapter(
         }
 
         var token = await authService.GetAccessTokenAsync(role, normalizedContext, forceRefresh: false, cancellationToken).ConfigureAwait(false);
+        account = accountsStore.Load(role, normalizedContext);
         if (string.IsNullOrWhiteSpace(token))
         {
-            return new(false, null, $"Токен роли {PlatformAuthRoles.Describe(role)} отсутствует или просрочен.", IsInconclusive: true);
+            return ChannelAccessVerification.TokenUnavailable(role, account);
         }
 
-        account = accountsStore.Load(role, normalizedContext);
         var requiredScopes = role == PlatformAuthRole.Bot
             ? TwitchScopes.BotRequired
             : TwitchScopes.BroadcasterRequired;
