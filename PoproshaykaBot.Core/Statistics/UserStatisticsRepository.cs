@@ -680,6 +680,7 @@ public sealed class UserStatisticsRepository(
     internal void ReplaceCatalog(UserStatisticsCatalogDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
+        document.ValidateLinkGroups();
 
         lock (_lock)
         {
