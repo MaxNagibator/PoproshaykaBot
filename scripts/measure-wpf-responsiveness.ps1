@@ -71,14 +71,14 @@ try {
     $fixtures = Join-Path $work 'profiles'
     $fixtureGenerator = Join-Path $support 'synthetic-profiles.ps1'
     . $fixtureGenerator
+    . (Join-Path $support 'profile-copies.ps1')
     New-ResponsivenessProfiles $fixtures
+    $profileCopies = [Collections.Generic.List[object]]::new()
 
     function Invoke-Scenario([string]$Name,[string]$Mode,[string]$Seed,[string]$Route,[int]$Width,[int]$Height) {
         $folder = Join-Path $work $Name
         $null = New-Item -ItemType Directory -Path $folder
-        Get-ChildItem -LiteralPath (Join-Path $fixtures $Seed) | ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination $folder -Recurse
-        }
+        $profileCopies.AddRange(@(Copy-ScenarioProfile (Join-Path $fixtures $Seed) $folder))
         '{"twitch":{"clientId":"gallery"}}' | Set-Content -LiteralPath (Join-Path $folder 'settings/settings.json') -Encoding utf8
         @"
 _system_theme = "light"
@@ -186,6 +186,7 @@ last_page = "overview"
         Metrics = $metrics; Runs = [ordered]@{ FourthBot = $botRuns; HeavyFirst = $heavyRuns; HistoryResize = $resizeRuns }
     } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$output.tmp" -Encoding utf8
     [IO.File]::Move("$output.tmp", $output)
+    Remove-UnchangedProfileCopies $work $profileCopies.ToArray()
 
     $ru = [CultureInfo]::GetCultureInfo('ru-RU')
     foreach ($key in $metrics.Keys) {
