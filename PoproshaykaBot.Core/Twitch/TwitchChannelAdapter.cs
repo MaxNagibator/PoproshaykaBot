@@ -104,7 +104,7 @@ internal sealed class TwitchChannelAdapter(
         var token = await authService.GetAccessTokenAsync(role, normalizedContext, forceRefresh: false, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(token))
         {
-            return new(false, null, $"Токен роли {PlatformAuthRoles.Describe(role)} отсутствует или просрочен.");
+            return new(false, null, $"Токен роли {PlatformAuthRoles.Describe(role)} отсутствует или просрочен.", IsInconclusive: true);
         }
 
         account = accountsStore.Load(role, normalizedContext);

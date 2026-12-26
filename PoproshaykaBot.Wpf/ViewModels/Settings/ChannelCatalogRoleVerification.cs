@@ -102,12 +102,12 @@ internal sealed class ChannelCatalogRoleVerification(
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                result = new(false, null, "Проверка отменена.");
+                result = new(false, null, "Проверка отменена.", IsInconclusive: true);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 logger?.ChannelRoleVerificationFailed(role.Role, item.ChannelId, item.Platform, exception.GetType().Name);
-                result = new(false, null, StreamingErrorMessages.SafeMessage(exception));
+                result = new(false, null, StreamingErrorMessages.SafeMessage(exception), IsInconclusive: true);
             }
 
             ct.ThrowIfCancellationRequested();
@@ -116,7 +116,7 @@ internal sealed class ChannelCatalogRoleVerification(
                 return;
             }
 
-            if (!result.IsAllowed || string.IsNullOrWhiteSpace(result.SubjectId) || accountId != result.SubjectId)
+            if (!result.IsInconclusive && (!result.IsAllowed || string.IsNullOrWhiteSpace(result.SubjectId) || accountId != result.SubjectId))
             {
                 logger?.ChannelRoleVerificationDenied(role.Role, item.ChannelId, item.Platform);
             }
@@ -277,7 +277,8 @@ internal sealed class ChannelCatalogRoleVerification(
         _roleVerifyCts.Clear();
     }
 
-    public string BuildCheckFingerprint(StreamingPlatform platform, Func<StreamingPlatform, IReadOnlyList<PlatformAccount>?> listAccounts)
+    public string BuildCheckFingerprint(StreamingPlatform platform, Func<StreamingPlatform, IReadOnlyList<PlatformAccount>?> listAccounts,
+        bool includeVerification)
     {
         var builder = new StringBuilder();
         builder.Append(platform).Append('|')
@@ -297,8 +298,11 @@ internal sealed class ChannelCatalogRoleVerification(
                 builder.Append((int)role.Role).Append(':')
                     .Append(role.AccountId ?? string.Empty).Append(':')
                     .Append(role.ContextId).Append(':')
-                    .Append(role.HasRoleGrant).Append(':')
-                    .Append(role.NeedsVerification).Append(':');
+                    .Append(role.HasRoleGrant).Append(':');
+                if (includeVerification)
+                {
+                    builder.Append(role.NeedsVerification).Append(':');
+                }
             }
             builder.Append(';');
         }
@@ -339,7 +343,7 @@ internal sealed class ChannelCatalogRoleVerification(
         var warnings = new List<string>();
         var verifiedCount = 0;
         var skippedQuotaCount = 0;
-        var verifiedAnyNow = false;
+        var verificationChangedDuringCheck = false;
         var started = 0;
 
         _activeChannelChecks++;
@@ -389,17 +393,18 @@ internal sealed class ChannelCatalogRoleVerification(
                     await VerifyAccessAsync(channel, role, ct);
                     ct.ThrowIfCancellationRequested();
 
-                    if (role.NeedsVerification)
+                    verificationChangedDuringCheck |= neededBefore != role.NeedsVerification;
+                    if (role.StatusSeverity == StatusSeverity.Warning)
+                    {
+                        warnings.Add($"Канал «{channel.DisplayName}» ({role.Title}): {role.Status}");
+                    }
+                    else if (role.NeedsVerification)
                     {
                         errors.Add($"Канал «{channel.DisplayName}» ({role.Title}): {role.Status}");
                     }
                     else
                     {
                         verifiedCount++;
-                        if (neededBefore)
-                        {
-                            verifiedAnyNow = true;
-                        }
                     }
                 }
             }
@@ -409,7 +414,7 @@ internal sealed class ChannelCatalogRoleVerification(
             _activeChannelChecks--;
         }
 
-        if (verifiedAnyNow)
+        if (verificationChangedDuringCheck)
         {
             catalogStateChanged(platform);
         }

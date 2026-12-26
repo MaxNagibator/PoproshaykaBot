@@ -910,20 +910,22 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return Task.CompletedTask;
         }
 
-        var (removed, written) = directory.RemoveAccount(card.AccountId);
+        if (!TryRemove(card.Platform, card.AccountId, null, () => directory.RemoveAccount(card.AccountId), out var removed))
+        {
+            return Task.CompletedTask;
+        }
+
+        CaptureUnsavedDrafts();
         foreach (var (role, contextId) in removed)
         {
+            _unsavedDrafts.Remove(new(card.Platform, role, AuthContextIds.Normalize(contextId)));
             ResetAuthorization(card.Platform, role, contextId);
         }
 
         _logger?.PlatformAccountSignedOut(card.Platform, card.AccountId);
-        DropDraftsFor(card.Platform, role: null, removed.Select(static r => r.ContextId));
-        RefreshIfPlatform(card.Platform);
+        LoadInternal(dropDraft: null, captureCurrentDrafts: false);
         RaiseAccountsChanged(card.Platform);
-        SetNotice(written
-            ? $"Аккаунт «{card.DisplayName}» удалён."
-            : $"Аккаунт «{card.DisplayName}» очищён в памяти до перезапуска.",
-            written ? StatusSeverity.Info : StatusSeverity.Warning);
+        SetNotice($"Аккаунт «{card.DisplayName}» удалён.", StatusSeverity.Info);
         return Task.CompletedTask;
     }
 
@@ -941,25 +943,54 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return Task.CompletedTask;
         }
 
-        var (removedContexts, written) = directory.RemoveAccountRole(grant.AccountId, grant.Role);
+        if (!TryRemove(grant.Platform, grant.AccountId, grant.Role,
+                () => directory.RemoveAccountRole(grant.AccountId, grant.Role), out var removedContexts))
+        {
+            return Task.CompletedTask;
+        }
+
+        CaptureUnsavedDrafts();
         foreach (var contextId in removedContexts)
         {
+            _unsavedDrafts.Remove(new(grant.Platform, grant.Role, AuthContextIds.Normalize(contextId)));
             ResetAuthorization(grant.Platform, grant.Role, contextId);
         }
 
         if (removedContexts.Count > 0)
         {
             _logger?.PlatformAccountRoleRemoved(grant.Platform, grant.Role, grant.AccountId);
-            DropDraftsFor(grant.Platform, grant.Role, removedContexts);
-            RefreshIfPlatform(grant.Platform);
+            LoadInternal(dropDraft: null, captureCurrentDrafts: false);
             RaiseAccountsChanged(grant.Platform);
-            SetNotice(written
-                ? $"Роль «{grant.RoleTitle}» удалена у аккаунта «{grant.AccountDisplayName}»."
-                : "Изменение принято в памяти до перезапуска.",
-                written ? StatusSeverity.Info : StatusSeverity.Warning);
+            SetNotice($"Роль «{grant.RoleTitle}» удалена у аккаунта «{grant.AccountDisplayName}».", StatusSeverity.Info);
         }
 
         return Task.CompletedTask;
+    }
+
+    private bool TryRemove<T>(StreamingPlatform platform, string accountId, PlatformAuthRole? role,
+        Func<(IReadOnlyList<T> Removed, bool Written)> remove, out IReadOnlyList<T> removed)
+    {
+        Exception? failure = null;
+        try
+        {
+            var result = remove();
+            if (result.Written)
+            {
+                removed = result.Removed;
+                return true;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            failure = exception;
+        }
+
+        removed = [];
+        _logger?.PlatformAccountRemovalFailed(failure, platform, accountId, role);
+        SetNotice(role.HasValue
+            ? "Не удалось записать изменения. Роль сохранена. Повторите удаление."
+            : "Не удалось записать изменения. Аккаунт сохранён. Повторите выход.", StatusSeverity.Error);
+        return false;
     }
 
     private void ResetAuthorization(StreamingPlatform platform, PlatformAuthRole role, string contextId)
@@ -1819,7 +1850,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                 var grantedScopes = validation?.GrantedScopes ?? settings.StoredScopes;
                 var roleErrorsBefore = errors.Count;
                 var roleWarningsBefore = warnings.Count;
-                EvaluateRoleScopes(platform, auth.Role, roleLabel, grantedScopes, errors, warnings, optionalNotes);
+                EvaluateRoleScopes(login, auth.Role, roleLabel, grantedScopes, errors, warnings, optionalNotes);
 
                 if (tokenValid && refreshWarning is null && !refreshExpired
                     && errors.Count == roleErrorsBefore && warnings.Count == roleWarningsBefore)
@@ -1889,7 +1920,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     }
 
     private static void EvaluateRoleScopes(
-        StreamingPlatform platform,
+        IPlatformAccountLogin? login,
         PlatformAuthRole role,
         string roleLabel,
         IReadOnlyList<string> grantedScopes,
@@ -1904,37 +1935,20 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return;
         }
 
-        if (platform == StreamingPlatform.Twitch)
+        var assessment = login?.EvaluateRoleScopes(role, grantedSet);
+        if (assessment?.Error is { } error)
         {
-            var required = role == PlatformAuthRole.Bot ? TwitchScopes.BotRequired : TwitchScopes.BroadcasterRequired;
-            var missingRequired = required.Where(scope => !grantedSet.Contains(scope)).ToArray();
-            if (missingRequired.Length > 0)
-            {
-                errors.Add($"{roleLabel}: не хватает обязательных прав ({string.Join(", ", missingRequired)}) – переавторизуйтесь.");
-            }
-
-            if (role == PlatformAuthRole.Bot)
-            {
-                var missingOptional = TwitchScopes.BotOptional.Where(scope => !grantedSet.Contains(scope)).ToArray();
-                if (missingOptional.Length > 0)
-                {
-                    optionalNotes.Add($"{roleLabel}: необязательное право {string.Join(", ", missingOptional)} не выдано – личные ответы (шёпот) пойдут в общий чат.");
-                }
-            }
-
-            return;
+            errors.Add($"{roleLabel}: {error}");
         }
 
-        if (platform == StreamingPlatform.YouTube && !YouTubeScopes.ContainsRequiredScopes(role, grantedSet))
+        if (assessment?.Warning is { } warning)
         {
-            if (role == PlatformAuthRole.Broadcaster && YouTubeScopes.ContainsUsableScopes(role, grantedSet))
-            {
-                warnings.Add($"{roleLabel}: выдано только право чтения (youtube.readonly) – обновление названия и описания трансляции недоступно.");
-            }
-            else
-            {
-                errors.Add($"{roleLabel}: не хватает обязательного права {YouTubeScopes.ForceSsl} – переавторизуйтесь.");
-            }
+            warnings.Add($"{roleLabel}: {warning}");
+        }
+
+        if (assessment?.Note is { } note)
+        {
+            optionalNotes.Add($"{roleLabel}: {note}");
         }
     }
 

@@ -34,6 +34,8 @@ public interface IPlatformAccountLogin
     bool IsScopeSatisfied(IReadOnlySet<string> grantedScopes, string requiredScope) =>
         grantedScopes.Contains(requiredScope);
 
+    RoleScopeAssessment EvaluateRoleScopes(PlatformAuthRole role, IReadOnlySet<string> grantedScopes) => new();
+
     bool TryEvaluateScopeMismatch(
         PlatformAuthRole role,
         string[] expectedScopes,
@@ -89,6 +91,8 @@ public interface IPlatformAccountLogin
     {
     }
 }
+
+public sealed record RoleScopeAssessment(string? Error = null, string? Warning = null, string? Note = null);
 
 public sealed record PlatformOAuthMethodDescriptor(
     string MethodTitle,

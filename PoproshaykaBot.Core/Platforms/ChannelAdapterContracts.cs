@@ -55,7 +55,8 @@ public sealed record ResolvedChannelIdentity(
 public sealed record ChannelAccessVerification(
     bool IsAllowed,
     string? SubjectId,
-    string? FailureReason = null);
+    string? FailureReason = null,
+    bool IsInconclusive = false);
 
 public sealed record PlatformChatSessionTarget(
     ChannelCatalogEntry Channel,

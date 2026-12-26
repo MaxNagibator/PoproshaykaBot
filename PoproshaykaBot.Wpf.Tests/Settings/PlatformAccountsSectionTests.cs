@@ -290,6 +290,40 @@ public sealed class PlatformAccountsSectionTests
         });
     }
 
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public async Task Failed_removal_preserves_saved_account_draft_and_authorization(bool removeRole, bool locked)
+    {
+        var path = Path.Combine(_dir.FullName, "accounts.json");
+        var store = new AccountsStore(filePath: path);
+        store.SaveAll(new() { UserId = "100", Login = "alpha", AccessToken = "stored" }, new());
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "channels.json"));
+        using var section = new PlatformAccountsSectionViewModel(catalog, twitchAccountsStore: store,
+            accountDirectories: locked ? null : [new RefusingDirectory(store)],
+            dialogService: DispatchProxy.Create<IDialogService, TrueProxy>(), uiDispatcher: new ManualUiDispatcher());
+        section.Load();
+        var card = section.Accounts.Single();
+        var role = card.Grants.Single();
+        role.AccessTokenValue = "draft";
+        var changes = 0;
+        section.AccountsChanged += (_, _) => changes++;
+        using (locked ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+        {
+            await (removeRole ? role.RemoveRoleCommand : card.SignOutCommand).ExecuteAsync(null);
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(new AccountsStore(filePath: path).LoadBot().AccessToken, Is.EqualTo("stored"));
+            Assert.That(section.Accounts.Single().Grants.Single().AccessTokenValue, Is.EqualTo("draft"));
+            Assert.That(section.StatusNotice, Does.Contain("Не удалось записать"));
+            Assert.That(section.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Error));
+            Assert.That(changes, Is.Zero);
+        }
+    }
+
     [Test]
     public async Task Combined_youtube_login_writes_both_roles_and_supports_signout()
     {
@@ -1035,6 +1069,21 @@ public sealed class PlatformAccountsSectionTests
                 yield return nested;
             }
         }
+    }
+
+    private sealed class RefusingDirectory(IPlatformAccountDirectory store) : IPlatformAccountDirectory
+    {
+        public StreamingPlatform Platform => store.Platform;
+        public bool CanRemove => true;
+        public IReadOnlyList<PlatformAccount> ListAccounts() => store.ListAccounts();
+        public IRoleAccountSettings? LoadAuthorization(PlatformAuthRole role, string contextId) => store.LoadAuthorization(role, contextId);
+        public IReadOnlyList<PlatformAccountOperation> GetPermissions(PlatformAuthRole role) => store.GetPermissions(role);
+        public bool VerifyPersistedAuthorization(PlatformAuthRole role, string contextId, string accountId) =>
+            store.VerifyPersistedAuthorization(role, contextId, accountId);
+        public (IReadOnlyList<string> RemovedContextIds, bool Written) RemoveAccountRole(string accountId, PlatformAuthRole role) =>
+            ([AuthContextIds.Default], false);
+        public (IReadOnlyList<(PlatformAuthRole Role, string ContextId)> Removed, bool Written) RemoveAccount(string accountId) =>
+            ([(PlatformAuthRole.Bot, AuthContextIds.Default)], false);
     }
 
     private sealed class WebChatAccountDirectory(IPlatformAccountDirectory store, PlatformChatBrowserProfile profile, bool allowWrite) : IPlatformAccountDirectory

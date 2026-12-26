@@ -856,8 +856,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
     }
 
-    public string BuildCheckFingerprint(StreamingPlatform platform) =>
-        _roleVerification.BuildCheckFingerprint(platform, _accounts.ListAccounts);
+    public string BuildCheckFingerprint(StreamingPlatform platform, bool includeVerification = true) =>
+        _roleVerification.BuildCheckFingerprint(platform, _accounts.ListAccounts, includeVerification);
 
     public Task<MultistreamStepCheckState> CheckPlatformChannelsAsync(
         StreamingPlatform platform,

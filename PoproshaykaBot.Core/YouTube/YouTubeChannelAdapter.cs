@@ -128,7 +128,7 @@ internal sealed class YouTubeChannelAdapter(
         var token = await authService.GetAccessTokenAsync(role, normalizedContext, forceRefresh: false, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(token))
         {
-            return new(false, null, $"Токен YouTube роли {PlatformAuthRoles.Describe(role)} отсутствует или просрочен.");
+            return new(false, null, $"Токен YouTube роли {PlatformAuthRoles.Describe(role)} отсутствует или просрочен.", IsInconclusive: true);
         }
 
         account = accountsStore.Load(role, normalizedContext);
@@ -158,7 +158,7 @@ internal sealed class YouTubeChannelAdapter(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "Ошибка проверки доступа YouTube для {ChannelId} (контекст {ContextId})", channel.ChannelId, normalizedContext);
-            return new(false, account.ChannelId, StreamingErrorMessages.SafeMessage(ex));
+            return new(false, account.ChannelId, StreamingErrorMessages.SafeMessage(ex), IsInconclusive: true);
         }
     }
 

@@ -50,9 +50,20 @@ public sealed class TwitchAccountLogin(
             ? [.. TwitchScopes.BotRequired, .. TwitchScopes.BotOptional]
             : [.. TwitchScopes.BroadcasterRequired];
 
+    public RoleScopeAssessment EvaluateRoleScopes(PlatformAuthRole role, IReadOnlySet<string> grantedScopes)
+    {
+        var missing = RequiredScopes(role).Where(scope => !grantedScopes.Contains(scope)).ToArray();
+        var optional = role == PlatformAuthRole.Bot
+            ? TwitchScopes.BotOptional.Where(scope => !grantedScopes.Contains(scope)).ToArray()
+            : [];
+        return new(
+            Error: missing.Length == 0 ? null : $"не хватает обязательных прав ({string.Join(", ", missing)}). Войдите заново.",
+            Note: optional.Length == 0 ? null : $"необязательное право {string.Join(", ", optional)} не выдано. Личные ответы (шёпот) пойдут в общий чат.");
+    }
+
     public string[] MergeRequestedScopes(PlatformAuthRole role, IReadOnlyCollection<string> configuredScopes)
     {
-        var required = role == PlatformAuthRole.Bot ? TwitchScopes.BotRequired : TwitchScopes.BroadcasterRequired;
+        var required = RequiredScopes(role);
         return [.. required.Union(configuredScopes, StringComparer.Ordinal)];
     }
 
@@ -456,9 +467,12 @@ public sealed class TwitchAccountLogin(
         return $"tw-{role.ToString().ToLowerInvariant()}-{accountId}";
     }
 
+    private static IReadOnlyCollection<string> RequiredScopes(PlatformAuthRole role) =>
+        role == PlatformAuthRole.Bot ? TwitchScopes.BotRequired : TwitchScopes.BroadcasterRequired;
+
     private static bool HasRequiredScopes(PlatformAuthRole role, IReadOnlyCollection<string> grantedScopes)
     {
-        var required = role == PlatformAuthRole.Bot ? TwitchScopes.BotRequired : TwitchScopes.BroadcasterRequired;
+        var required = RequiredScopes(role);
         var set = new HashSet<string>(grantedScopes, StringComparer.Ordinal);
         return required.All(set.Contains);
     }
