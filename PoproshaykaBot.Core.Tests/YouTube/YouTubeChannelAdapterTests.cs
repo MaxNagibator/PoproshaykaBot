@@ -60,6 +60,28 @@ public class YouTubeChannelAdapterTests
         }
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChannelVerification_DistinguishesRejectedCredentialsFromNetworkFailure(bool rejected)
+    {
+        _accountsStore.SaveAll("secret", new(), new()
+        {
+            ChannelId = OwnChannelId, AccessToken = "token", StoredScopes = [YouTubeScopes.ForceSsl],
+        });
+        _authService.SetToken(PlatformAuthRole.Broadcaster, AuthContextIds.Default, "token");
+        Exception failure = rejected
+            ? new YouTubeOAuthException("Отклонено", isPermanentRejection: true)
+            : new HttpRequestException();
+        _identityClient.GetOwnChannelAsync("token", Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<YouTubeChannelIdentity>(failure));
+
+        var result = await _adapter.VerifyChannelAccessAsync(new(StreamingPlatform.YouTube, OwnChannelId),
+            PlatformAuthRole.Broadcaster, AuthContextIds.Default, CancellationToken.None);
+
+        Assert.That(result.IsAllowed, Is.False);
+        Assert.That(result.IsInconclusive, Is.EqualTo(!rejected));
+    }
+
     [Test]
     public async Task ResolveChannelIdentity_Uses_Bot_When_Broadcaster_Absent_Falls_Back_To_Broadcaster_And_Returns_Null_Without_Tokens()
     {

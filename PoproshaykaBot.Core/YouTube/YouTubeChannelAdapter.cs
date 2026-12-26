@@ -158,7 +158,8 @@ internal sealed class YouTubeChannelAdapter(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "Ошибка проверки доступа YouTube для {ChannelId} (контекст {ContextId})", channel.ChannelId, normalizedContext);
-            return new(false, account.ChannelId, StreamingErrorMessages.SafeMessage(ex), IsInconclusive: true);
+            return new(false, account.ChannelId, StreamingErrorMessages.SafeMessage(ex),
+                IsInconclusive: ex is not YouTubeOAuthException { IsPermanentRejection: true });
         }
     }
 
