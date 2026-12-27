@@ -2,6 +2,8 @@
 using System.Windows;
 using System.Windows.Interop;
 
+namespace PoproshaykaBot.Responsiveness;
+
 internal sealed class VisibleWindow : IDisposable
 {
     private const int UserObjectReceivesInput = 6;

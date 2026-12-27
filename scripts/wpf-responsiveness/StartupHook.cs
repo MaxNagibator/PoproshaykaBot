@@ -7,7 +7,9 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using KeepShell.Testing;
 using KeepShell.ViewModels;
+using PoproshaykaBot.Responsiveness;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Major Bug", "S3903", Justification = ".NET загружает тип StartupHook по полному имени без пространства имён.")]
 public static class StartupHook
 {
     public static void Initialize()
@@ -126,10 +128,10 @@ public static class StartupHook
         var samples = new List<Measurement>();
         for (int cycle = 1; cycle <= 24; cycle++)
         {
-            foreach (var width in new[] { 1519d, 1440d })
+            foreach (var (before, width) in new[] { (1440d, 1519d), (1519d, 1440d) })
             {
                 guard.Check();
-                CheckSize(window, width == 1519 ? 1440 : 1519, 900);
+                CheckSize(window, before, 900);
                 var result = await DispatcherTiming.MeasureAsync(window.Dispatcher, _ =>
                 {
                     window.SetCurrentValue(Window.WidthProperty, width);
