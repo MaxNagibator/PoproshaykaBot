@@ -58,10 +58,17 @@ public sealed class ChatDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher pu
             {
                 YouTubeChatTransport.InnerTube => "InnerTube (0 ед.)",
                 YouTubeChatTransport.GrpcStream => "Data API (gRPC)",
+                YouTubeChatTransport.HttpStream => "Data API (поток HTTP)",
                 YouTubeChatTransport.RestPolling => "Data API (REST)",
                 _ => "не подключён",
             };
-            if (youtubeChat.Transport != YouTubeChatTransport.None
+            if (youtubeChat.Transport is YouTubeChatTransport.HttpStream or YouTubeChatTransport.GrpcStream
+                && YouTubeQuotaStatusViewModel.StreamPauseSeconds(youtubeChat) is { } seconds)
+            {
+                var protocol = youtubeChat.Transport == YouTubeChatTransport.HttpStream ? "HTTP" : "gRPC";
+                shortChat = $"{protocol}, пауза {seconds} с";
+            }
+            else if (youtubeChat.Transport != YouTubeChatTransport.None
                 && YouTubeQuotaStatusViewModel.FormatPollingInterval(youtubeChat.PollingInterval) is { } chatPolling)
             {
                 shortChat = $"{shortChat} – {chatPolling}";

@@ -190,7 +190,7 @@ public class BotDiagnosticsBundleSourceTests
                         .And.Contain("videos.list – вызовов 9, единиц 9")
                         .And.Contain("отказов по авторизации или квоте – 2 (оценка по 1 единице)")
                         .And.Contain("InnerTube.RateLimited – 2")
-                        .And.Contain("Увеличенные паузы в пустом чате с запуска приложения – gRPC 4, REST 7")
+                        .And.Contain("Увеличенные паузы в пустом чате с запуска приложения – gRPC 4, REST 7, поток HTTP 2")
                         .And.Contain("Сигналы закрытия или недоступности чата – 5, запросы обновления эфира по ним – 1")
                         .And.Contain("Интервал чтения чата 00:00:30")
                         .And.Contain("InnerTube – 00:03:00")
@@ -494,6 +494,7 @@ public class BotDiagnosticsBundleSourceTests
             Assert.That(snapshotEntry.Text, Does.Contain("liveChatMessages.streamList – вызовов 1, единиц 5"));
             Assert.That(snapshotEntry.Text, Does.Contain("InnerTube – 00:03:00"));
             Assert.That(snapshotEntry.Text, Does.Contain("InnerTube.RateLimited – 2"));
+            Assert.That(snapshotEntry.Text, Does.Contain("поток HTTP 2"));
             Assert.That(snapshotEntry.Text, Does.Contain("Предотвращено повторных действий в чате с запуска приложения: 3"));
             Assert.That(snapshotEntry.Text, Does.Contain("сигналы запуска OBS для поиска эфира 0"));
             Assert.That(snapshotEntry.Text, Does.Contain("Без разбивки по методам – единиц 120"));
@@ -764,7 +765,7 @@ public class BotDiagnosticsBundleSourceTests
                 PollingInterval: TimeSpan.FromSeconds(30),
                 TransportTime: new Dictionary<YouTubeChatTransport, TimeSpan> { [YouTubeChatTransport.InnerTube] = TimeSpan.FromMinutes(3) },
                 TransportReasons: new Dictionary<string, int> { ["InnerTube.RateLimited"] = 2 },
-                IdleGrpcDelays: 4, IdleRestDelays: 7, EndedChatSignals: 5, EndedChatRefreshes: 1);
+                IdleGrpcDelays: 4, IdleRestDelays: 7, EndedChatSignals: 5, EndedChatRefreshes: 1, IdleHttpStreamDelays: 2);
     }
 
     private sealed class StubYouTubeQuotaGovernor : IYouTubeQuotaGovernor

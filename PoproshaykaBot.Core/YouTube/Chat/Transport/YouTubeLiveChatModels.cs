@@ -32,6 +32,16 @@ internal enum YouTubeChatTransportKind
     InnerTube = 1,
     OfficialGrpc = 2,
     OfficialRest = 3,
+    OfficialHttpStream = 4,
+}
+
+internal static class YouTubeChatTransportExtensions
+{
+    public static bool IsOfficialStream(this YouTubeChatTransportKind transport) =>
+        transport is YouTubeChatTransportKind.OfficialGrpc or YouTubeChatTransportKind.OfficialHttpStream;
+
+    public static bool IsOfficial(this YouTubeChatTransportKind transport) =>
+        transport.IsOfficialStream() || transport == YouTubeChatTransportKind.OfficialRest;
 }
 
 internal enum YouTubeChatRunKind

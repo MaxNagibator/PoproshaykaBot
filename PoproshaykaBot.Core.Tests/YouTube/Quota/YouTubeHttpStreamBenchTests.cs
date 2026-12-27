@@ -1,0 +1,301 @@
+﻿using System.IO.Pipelines;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Web;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using PoproshaykaBot.Core.Diagnostics;
+using PoproshaykaBot.Core.Infrastructure.Events.Chat;
+using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.Tests.Twitch.Helix;
+using PoproshaykaBot.Core.Tests.YouTube.Chat;
+using PoproshaykaBot.Core.YouTube.Chat;
+using PoproshaykaBot.Core.YouTube.Chat.Transport;
+using PoproshaykaBot.Core.YouTube.Client;
+using PoproshaykaBot.Core.YouTube.Quota;
+
+namespace PoproshaykaBot.Core.Tests.YouTube.Quota;
+
+[TestFixture, Category("YouTubeQuotaBench")]
+public sealed class YouTubeHttpStreamBenchTests : YouTubeChatIngestionTestFixture
+{
+    [TestCase(true, 120, 40)]
+    [TestCase(false, 22, 17)]
+    public async Task Grpc_blocked_http_stream_vs_polling_on_the_same_events(bool active, int polls, int streams)
+    {
+        var start = _clock.UtcNow;
+        var expected = Enumerable.Range(0, active ? 120 : 0).Select(i => $"event-{i}").ToList();
+        await ReplayAsync(false, polls);
+        await ReplayAsync(true, streams);
+
+        async Task ReplayAsync(bool streaming, int requests)
+        {
+            _clock.UtcNow = start;
+            var before = _quotaGovernor.CaptureDiagnostics().CommittedUnits;
+            var received = new List<string>();
+            using var sub = _eventBus.Subscribe<RawChatMessageReceived>(message => received.Add(message.Message.Message));
+            using var handler = new StubHttpMessageHandler();
+            var offset = 0;
+            var calls = 0;
+            handler.Responder = request =>
+            {
+                var uri = request.RequestUri!;
+                Assert.That(uri.AbsolutePath, Is.EqualTo(streaming ? "/youtube/v3/liveChat/messages/stream" : "/youtube/v3/liveChat/messages"));
+                var query = HttpUtility.ParseQueryString(uri.Query);
+                Assert.That(query["pageToken"], Is.EqualTo(calls == 0 ? null : $"cursor+/{calls}="));
+                calls++;
+                if (streaming)
+                {
+                    Assert.That(uri.Host, Is.EqualTo("youtube.googleapis.com"));
+                    _clock.UtcNow += TimeSpan.FromSeconds(10);
+                }
+                var available = Math.Min(expected.Count, (int)((_clock.UtcNow - start).TotalSeconds - 1) / 5 + 1);
+                var items = Enumerable.Range(offset, available - offset).Select(i => new
+                {
+                    id = $"id-{i}",
+                    snippet = new { type = "textMessageEvent", publishedAt = start.AddSeconds(1 + i * 5), textMessageDetails = new { messageText = expected[i] } },
+                    authorDetails = new { channelId = "UCviewer", displayName = "Viewer" },
+                });
+                offset = available;
+                var batch = new { nextPageToken = $"cursor+/{calls}=", items };
+                return new(HttpStatusCode.OK) { Content = streaming ? JsonContent.Create(new[] { batch }) : JsonContent.Create(batch) };
+            };
+            var factory = Factory(handler);
+            var rest = new YouTubeRestLiveChatPollingClient(factory, _quotaGovernor);
+            var blocked = new FakeStreamClient(_ => throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "HTTP/2"));
+            using var ingestion = streaming
+                ? CreateWithHttpFallback(blocked, new(factory, _quotaGovernor), rest)
+                : CreateIngestion(blocked, rest);
+            while (_clock.UtcNow < start.AddMinutes(10))
+            {
+                var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+                Assert.That(delay, Is.GreaterThan(TimeSpan.Zero));
+                _clock.UtcNow += delay;
+            }
+
+            var units = _quotaGovernor.CaptureDiagnostics().CommittedUnits - before;
+            await YouTubeQuotaBenchTests.ReportAsync($"gRPC недоступен, {(active ? "активный чат" : "тишина")}",
+                streaming ? "HTTP streamList" : "REST list", calls, units, received.Count);
+            Assert.That(received, Is.EqualTo(expected));
+            Assert.That(calls, Is.EqualTo(requests));
+            Assert.That(units, Is.EqualTo(calls * YouTubeQuotaCosts.ChatReadUnits));
+            var status = ingestion.CaptureDiagnostics();
+            Assert.That(status.Transport, Is.EqualTo(streaming ? YouTubeChatTransport.HttpStream : YouTubeChatTransport.RestPolling));
+            Assert.That(status.IdleHttpStreamDelays, Is.EqualTo(streaming && !active ? streams - 1 : 0));
+            Assert.That(status.TransportReasons!["gRPC.TransportUnsupported"], Is.EqualTo(1));
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Partial_http_response_preserves_the_acknowledged_position_for_rest(bool brokenJson)
+    {
+        var pipe = new Pipe();
+        using var handler = new StubHttpMessageHandler
+        {
+            Responder = _ => new(HttpStatusCode.OK) { Content = new StreamContent(pipe.Reader.AsStream()) },
+        };
+        var http = new YouTubeHttpLiveChatStreamClient(Factory(handler), _quotaGovernor);
+        var grpcTokens = new List<string?>();
+        var grpc = new FakeStreamClient(token =>
+        {
+            grpcTokens.Add(token);
+            return grpcTokens.Count switch
+            {
+                1 => [new([], "grpc", TimeSpan.FromSeconds(5), null)],
+                2 => throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "HTTP/2"),
+                _ => [new([], "again", TimeSpan.FromSeconds(5), null)],
+            };
+        });
+        var restTokens = new List<string?>();
+        var rest = new FakePollingClient((_, token) =>
+        {
+            restTokens.Add(token);
+            return Task.FromResult(new YouTubeLiveChatBatch(
+                [TextItem("first", _clock.UtcNow, "first"), TextItem("second", _clock.UtcNow, "second")],
+                "rest", TimeSpan.FromSeconds(5), null));
+        });
+        using var ingestion = CreateWithHttpFallback(grpc, http, rest);
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = new List<string>();
+        using var sub = _eventBus.Subscribe<RawChatMessageReceived>(message =>
+        {
+            received.Add(message.Message.Message);
+            first.TrySetResult();
+        });
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var reading = ingestion.RunSingleIterationAsync(cancellation.Token);
+        await pipe.Writer.WriteAsync(" \n["u8.ToArray());
+        await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("""
+            {"nextPageToken":"confirmed","items":[{"id":"first","snippet":{"type":"textMessageEvent",
+            "publishedAt":"2026-11-15T20:00:00Z","textMessageDetails":{"messageText":"first"}},
+            "authorDetails":{"channelId":"UCviewer","displayName":"Viewer"}}]},
+            """));
+        await first.Task.WaitAsync(cancellation.Token);
+        Assert.That(reading.IsCompleted, Is.False);
+        Assert.That(HttpUtility.ParseQueryString(handler.Requests.Single().RequestUri!.Query)["pageToken"], Is.EqualTo("grpc"));
+        var tail = brokenJson ? "{\"items\":[" : "{\"error\":{\"code\":503}}]";
+        await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes(tail));
+        await pipe.Writer.CompleteAsync();
+        await reading;
+        Assert.That(_quotaGovernor.CaptureDiagnostics().CommittedUnits, Is.EqualTo(YouTubeQuotaCosts.ChatReadUnits));
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(restTokens, Is.EqualTo(new[] { "confirmed" }));
+        Assert.That(received, Is.EqualTo(new[] { "first", "second" }));
+        Assert.That(ingestion.CaptureDiagnostics().TransportReasons!["HttpStream.TransientError"], Is.EqualTo(1));
+        _clock.UtcNow += TimeSpan.FromMinutes(10);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(grpcTokens, Is.EqualTo(new string?[] { null, "grpc", "rest" }));
+        Assert.That(ingestion.CaptureDiagnostics().GapCount, Is.Zero);
+    }
+
+    [TestCase(401, "unauthorized", 1, false)]
+    [TestCase(403, "forbidden", 5, false)]
+    [TestCase(403, "quotaExceeded", 1, true)]
+    [TestCase(429, "rateLimitExceeded", 5, false)]
+    [TestCase(200, "quotaExceeded", 1, true)]
+    public async Task Rejection_does_not_repeat_the_request_on_rest(int status, string reason, int expected, bool exhausted)
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            error = new { code = status == 200 ? 403 : status, errors = new[] { new { reason } } },
+        });
+        using var handler = StubHttpMessageHandler.ReturnsJson((HttpStatusCode)status, status == 200 ? $"[{json}]" : json);
+        var http = new YouTubeHttpLiveChatStreamClient(Factory(handler), _quotaGovernor);
+        var composite = new CompositeYouTubeLiveChatReader(null,
+            new(new FakeStreamClient(_ => throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "HTTP/2"))),
+            new(new FakePollingClient((_, _) => throw new AssertionException("REST")), _clock), _clock, httpStreamClient: http);
+        using var ingestion = new YouTubeChatIngestionService(composite, new YouTubeChatMessageMapper(), _streamMonitor,
+            _sessionContext, _authService, _accountsStore, _quotaGovernor, _eventBus, _clock,
+            NullLogger<YouTubeChatIngestionService>.Instance);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(delay, Is.GreaterThanOrEqualTo(TimeSpan.FromSeconds(5)));
+        Assert.That(composite.SelectTransport(new(null, "chat")), Is.EqualTo(YouTubeChatTransportKind.OfficialHttpStream));
+        var statusAfter = _quotaGovernor.CaptureDiagnostics();
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+        Assert.That(statusAfter.ExhaustedByServer, Is.EqualTo(exhausted));
+        Assert.That(statusAfter.ReservedUnits, Is.Zero);
+        Assert.That(statusAfter.CommittedUnits, Is.EqualTo(expected));
+        Assert.That(statusAfter.Methods!["liveChatMessages.streamList"].Calls, Is.EqualTo(1));
+    }
+
+    [TestCase(429, YouTubeApiErrorKind.RateLimitExceeded, 5)]
+    [TestCase(401, YouTubeApiErrorKind.Unauthorized, 1)]
+    public async Task Interrupted_error_body_does_not_hide_the_status_or_retry_on_rest(int status, YouTubeApiErrorKind kind, int units)
+    {
+        var pipe = new Pipe();
+        await pipe.Writer.CompleteAsync(new IOException("Оборвано при получении ошибки"));
+        using var handler = new StubHttpMessageHandler
+        {
+            Responder = _ => new((HttpStatusCode)status) { Content = new StreamContent(pipe.Reader.AsStream()) },
+        };
+        var client = new YouTubeHttpLiveChatStreamClient(Factory(handler), _quotaGovernor);
+        await using var messages = client.StreamBatchesAsync("chat", null, CancellationToken.None).GetAsyncEnumerator();
+        var error = Assert.ThrowsAsync<YouTubeApiException>(async () => await messages.MoveNextAsync());
+        Assert.That(error!.Kind, Is.EqualTo(kind));
+        Assert.That(_quotaGovernor.CaptureDiagnostics().CommittedUnits, Is.EqualTo(units));
+    }
+
+    [Test]
+    public async Task Local_exhaustion_and_missing_auth_do_not_charge_http_or_send_data()
+    {
+        using var handler = new StubHttpMessageHandler
+        {
+            Responder = _ => throw new YouTubeApiException(YouTubeApiErrorKind.Unauthorized, "До сети"),
+        };
+        var client = new YouTubeHttpLiveChatStreamClient(Factory(handler), _quotaGovernor);
+        await using var missing = client.StreamBatchesAsync("chat", null, CancellationToken.None).GetAsyncEnumerator();
+        var authError = Assert.ThrowsAsync<YouTubeApiException>(async () => await missing.MoveNextAsync());
+        Assert.That(authError!.Kind, Is.EqualTo(YouTubeApiErrorKind.Unauthorized));
+        _quotaGovernor.MarkExhaustedFromServer(PlatformAuthRole.Bot);
+        await using var blocked = client.StreamBatchesAsync("chat", null, CancellationToken.None).GetAsyncEnumerator();
+        var budgetError = Assert.ThrowsAsync<YouTubeApiException>(async () => await blocked.MoveNextAsync());
+        Assert.That(budgetError!.Kind, Is.EqualTo(YouTubeApiErrorKind.LocalQuotaBudgetReached));
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+        Assert.That(_quotaGovernor.CaptureDiagnostics().CommittedUnits, Is.Zero);
+        Assert.That(_quotaGovernor.CaptureDiagnostics().ReservedUnits, Is.Zero);
+    }
+
+    [TestCase(true, HttpStatusCode.OK, YouTubeApiErrorKind.None)]
+    [TestCase(false, HttpStatusCode.OK, YouTubeApiErrorKind.Transient)]
+    [TestCase(false, HttpStatusCode.TooManyRequests, YouTubeApiErrorKind.RateLimitExceeded)]
+    public async Task Hanging_body_observes_cancellation_and_the_stream_deadline(bool cancelled, HttpStatusCode status, YouTubeApiErrorKind kind)
+    {
+        var pipe = new Pipe();
+        using var handler = new StubHttpMessageHandler
+        {
+            Responder = _ => new(status) { Content = new StreamContent(pipe.Reader.AsStream()) },
+        };
+        var time = new ManualTimeProvider(_clock.UtcNow);
+        var client = new YouTubeHttpLiveChatStreamClient(Factory(handler), _quotaGovernor, timeProvider: time);
+        using var cancellation = new CancellationTokenSource();
+        await using var messages = client.StreamBatchesAsync("chat", null, cancellation.Token).GetAsyncEnumerator();
+        var pending = messages.MoveNextAsync().AsTask();
+        Assert.That(pending.IsCompleted, Is.False);
+        if (cancelled)
+        {
+            await cancellation.CancelAsync();
+            Assert.CatchAsync<OperationCanceledException>(async () => await pending);
+        }
+        else
+        {
+            time.Advance(TimeSpan.FromSeconds(30));
+            var failure = Assert.ThrowsAsync<YouTubeApiException>(async () => await pending);
+            Assert.That(failure!.Kind, Is.EqualTo(kind));
+        }
+        await pipe.Writer.CompleteAsync();
+        Assert.That(_quotaGovernor.CaptureDiagnostics().CommittedUnits, Is.EqualTo(YouTubeQuotaCosts.ChatReadUnits));
+        Assert.That(_quotaGovernor.CaptureDiagnostics().ReservedUnits, Is.Zero);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Json_objects_and_arrays_share_the_rest_mapper_and_one_lease(bool array)
+    {
+        const string first = """
+            {"nextPageToken":"a","items":[{"id":"one","snippet":{"type":"messageDeletedEvent",
+            "messageDeletedDetails":{"deletedMessageId":"old"}}}]}
+            """;
+        const string last = """
+            {"nextPageToken":"b","items":[{"id":"two","snippet":{"type":"textMessageEvent",
+            "textMessageDetails":{"messageText":"Привет"}}}]}
+            """;
+        using var handler = StubHttpMessageHandler.ReturnsJson(HttpStatusCode.OK, array ? $"[{first},{last}]" : $"{first}\n{last}");
+        var client = new YouTubeHttpLiveChatStreamClient(Factory(handler), _quotaGovernor);
+        var batches = new List<YouTubeLiveChatBatch>();
+        await foreach (var batch in client.StreamBatchesAsync("chat&+", "page?+", CancellationToken.None))
+        {
+            batches.Add(batch);
+        }
+        var query = HttpUtility.ParseQueryString(handler.Requests.Single().RequestUri!.Query);
+        Assert.That(query["part"], Is.EqualTo("id,snippet,authorDetails"));
+        Assert.That(query["pageToken"], Is.EqualTo("page?+"));
+        Assert.That(query["liveChatId"], Is.EqualTo("chat&+"));
+        Assert.That(batches.Select(b => b.NextCursor?.Value), Is.EqualTo(new[] { "a", "b" }));
+        Assert.That(batches.All(b => b.NextCursor?.Transport == YouTubeChatTransportKind.OfficialHttpStream), Is.True);
+        Assert.That(batches[0].Items.Single().Moderation!.TargetMessageId, Is.EqualTo("old"));
+        Assert.That(batches[1].Items.Single().MessageText, Is.EqualTo("Привет"));
+        Assert.That(batches[1].Items.Single().RawPayloadJson, Is.Null);
+        Assert.That(_quotaGovernor.CaptureDiagnostics().CommittedUnits, Is.EqualTo(YouTubeQuotaCosts.ChatReadUnits));
+    }
+
+    private static IHttpClientFactory Factory(HttpMessageHandler handler)
+    {
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(YouTubeEndpoints.BotApiHttpClient).Returns(_ =>
+            new HttpClient(handler, disposeHandler: false) { BaseAddress = YouTubeEndpoints.RestApiBaseUri });
+        return factory;
+    }
+
+    private YouTubeChatIngestionService CreateWithHttpFallback(
+        IYouTubeLiveChatStreamClient grpc, YouTubeHttpLiveChatStreamClient http, IYouTubeLiveChatPollingClient rest)
+    {
+        var composite = new CompositeYouTubeLiveChatReader(null, new(grpc), new(rest, _clock), _clock, httpStreamClient: http);
+        return new(composite, new YouTubeChatMessageMapper(), _streamMonitor, _sessionContext, _authService,
+            _accountsStore, _quotaGovernor, _eventBus, _clock, NullLogger<YouTubeChatIngestionService>.Instance);
+    }
+}

@@ -514,6 +514,7 @@ public sealed class BotDiagnosticsBundleSource(
             var transportText = ytChat.Transport switch
             {
                 YouTubeChatTransport.GrpcStream => "gRPC",
+                YouTubeChatTransport.HttpStream => "поток HTTP",
                 YouTubeChatTransport.RestPolling => "REST",
                 YouTubeChatTransport.InnerTube => "InnerTube",
                 _ => "нет",
@@ -538,7 +539,7 @@ public sealed class BotDiagnosticsBundleSource(
             if (ytChat.TransportTime is { } durations && ytChat.TransportReasons is { } reasons)
             {
                 builder.AppendLine($"  Чтение с запуска приложения, последний выбор транспорта {Moment(ytChat.LastTransportChangeUtc)}");
-                builder.AppendLine($"  Увеличенные паузы в пустом чате с запуска приложения – gRPC {ytChat.IdleGrpcDelays}, REST {ytChat.IdleRestDelays}");
+                builder.AppendLine($"  Увеличенные паузы в пустом чате с запуска приложения – gRPC {ytChat.IdleGrpcDelays}, REST {ytChat.IdleRestDelays}, поток HTTP {ytChat.IdleHttpStreamDelays}");
                 builder.AppendLine($"  Сигналы закрытия или недоступности чата – {ytChat.EndedChatSignals}, запросы обновления эфира по ним – {ytChat.EndedChatRefreshes}");
                 if (ytChat.PollingInterval is { } interval)
                 {

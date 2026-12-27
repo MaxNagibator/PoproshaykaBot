@@ -102,6 +102,12 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
             throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
         }
 
+        return MapBatch(dto, YouTubeChatTransportKind.OfficialRest, retainRawPayloads);
+    }
+
+    internal static YouTubeLiveChatBatch MapBatch(
+        LiveChatMessagesListResponseDto? dto, YouTubeChatTransportKind transport, bool retainRawPayloads)
+    {
         var items = new List<YouTubeLiveChatItem>(dto?.Items?.Count ?? 0);
 
         if (dto is not null)
@@ -119,7 +125,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
         var nextPageToken = string.IsNullOrWhiteSpace(dto?.NextPageToken) ? null : dto.NextPageToken;
         var nextCursor = nextPageToken is null
             ? null
-            : new YouTubeChatCursorToken(YouTubeChatTransportKind.OfficialRest, YouTubeChatMode.LiveChat, nextPageToken);
+            : new YouTubeChatCursorToken(transport, YouTubeChatMode.LiveChat, nextPageToken);
 
         return new(
             items,
@@ -127,7 +133,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
             TimeSpan.FromMilliseconds(intervalMs),
             dto?.OfflineAt?.ToUniversalTime(),
             nextCursor,
-            YouTubeChatTransportKind.OfficialRest);
+            transport);
     }
 
     internal static YouTubeLiveChatItem? MapPollResponse(string json)
@@ -357,10 +363,13 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
     [JsonSerializable(typeof(LiveChatMessagesListResponseDto))]
     [JsonSerializable(typeof(LiveChatMessageDto))]
-    private sealed partial class YouTubeRestLiveChatJsonContext : JsonSerializerContext;
+    internal sealed partial class YouTubeRestLiveChatJsonContext : JsonSerializerContext;
 
     internal sealed class LiveChatMessagesListResponseDto
     {
+        [JsonPropertyName("error")]
+        public JsonElement? Error { get; set; }
+
         [JsonPropertyName("nextPageToken")]
         public string? NextPageToken { get; set; }
 

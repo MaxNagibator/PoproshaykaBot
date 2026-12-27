@@ -30,7 +30,7 @@ internal sealed class YouTubeChatSessionCursor(
 
     public int EmptyRestPages { get; private set; }
 
-    public int EmptyGrpcStreams { get; set; }
+    public int EmptyOfficialStreams { get; set; }
 
     public CursorBatchResult ProcessBatch(YouTubeLiveChatBatch batch)
     {
@@ -158,7 +158,7 @@ internal sealed class YouTubeChatSessionCursor(
             return null;
         }
 
-        if (IsOfficial(nextTransport) || CursorToken.Mode == nextMode)
+        if (nextTransport.IsOfficial() || CursorToken.Mode == nextMode)
         {
             return CursorToken;
         }
@@ -186,7 +186,7 @@ internal sealed class YouTubeChatSessionCursor(
     public void ResetAfterInvalidToken(DateTimeOffset newBoundaryUtc)
     {
         EmptyRestPages = 0;
-        EmptyGrpcStreams = 0;
+        EmptyOfficialStreams = 0;
         PageToken = null;
         CursorToken = null;
         HasTransitionedToLive = false;
@@ -227,7 +227,7 @@ internal sealed class YouTubeChatSessionCursor(
         }
 
         EmptyRestPages = 0;
-        EmptyGrpcStreams = 0;
+        EmptyOfficialStreams = 0;
         if (IsCompatible(ActiveTransport, nextTransport))
         {
             ActiveTransport = nextTransport;
@@ -259,8 +259,5 @@ internal sealed class YouTubeChatSessionCursor(
 
     private static bool IsCompatible(YouTubeChatTransportKind left, YouTubeChatTransportKind right) =>
         left == right
-        || (IsOfficial(left) && IsOfficial(right));
-
-    private static bool IsOfficial(YouTubeChatTransportKind transport) =>
-        transport is YouTubeChatTransportKind.OfficialGrpc or YouTubeChatTransportKind.OfficialRest;
+        || (left.IsOfficial() && right.IsOfficial());
 }

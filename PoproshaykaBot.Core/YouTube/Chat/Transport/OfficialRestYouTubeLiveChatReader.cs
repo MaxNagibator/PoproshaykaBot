@@ -45,7 +45,7 @@ internal sealed class OfficialRestYouTubeLiveChatReader(
             return EmptyBatchesAsync();
         }
 
-        var initialToken = cursor is { Transport: YouTubeChatTransportKind.OfficialGrpc or YouTubeChatTransportKind.OfficialRest }
+        var initialToken = cursor is not null && cursor.Transport.IsOfficial()
             && !string.IsNullOrWhiteSpace(cursor.Value)
             ? cursor.Value
             : null;
@@ -67,7 +67,7 @@ internal sealed class OfficialRestYouTubeLiveChatReader(
             cancellationToken.ThrowIfCancellationRequested();
 
             var rawBatch = await pollingClient.ListMessagesAsync(liveChatId, currentToken, cancellationToken).ConfigureAwait(false);
-            var batch = OfficialGrpcYouTubeLiveChatReader.NormalizeBatch(rawBatch, YouTubeChatTransportKind.OfficialRest);
+            var batch = OfficialYouTubeLiveChatStreamReader.NormalizeBatch(rawBatch, YouTubeChatTransportKind.OfficialRest);
             yield return batch;
 
             yielded++;

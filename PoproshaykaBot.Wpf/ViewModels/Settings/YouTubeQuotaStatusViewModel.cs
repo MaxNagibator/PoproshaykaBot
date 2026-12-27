@@ -205,7 +205,8 @@ public sealed partial class YouTubeQuotaStatusViewModel : ObservableObject, IDis
         var text = status.Transport switch
         {
             YouTubeChatTransport.InnerTube => "InnerTube (без расхода квоты)",
-            YouTubeChatTransport.GrpcStream => $"YouTube Data API (gRPC, ~{YouTubeQuotaCosts.ChatReadUnits} ед./запрос)",
+            YouTubeChatTransport.GrpcStream => $"YouTube Data API (gRPC, {YouTubeQuotaCosts.ChatReadUnits} ед./запрос)",
+            YouTubeChatTransport.HttpStream => $"YouTube Data API (поток HTTP, {YouTubeQuotaCosts.ChatReadUnits} ед./запрос)",
             YouTubeChatTransport.RestPolling => $"YouTube Data API (REST, {YouTubeQuotaCosts.ChatReadUnits} ед./запрос)",
             _ => status.Issue switch
             {
@@ -218,6 +219,11 @@ public sealed partial class YouTubeQuotaStatusViewModel : ObservableObject, IDis
             },
         };
 
+        if (status.Transport is YouTubeChatTransport.HttpStream or YouTubeChatTransport.GrpcStream
+            && StreamPauseSeconds(status) is { } seconds)
+        {
+            return $"{text} – пауза между подключениями около {seconds} с";
+        }
         if (status.Transport != YouTubeChatTransport.None
             && FormatPollingInterval(status.PollingInterval) is { } pollingText)
         {
@@ -242,7 +248,7 @@ public sealed partial class YouTubeQuotaStatusViewModel : ObservableObject, IDis
         var text = status.Transport switch
         {
             YouTubeMonitoringTransport.InnerTubeDiscovery => "InnerTube (0 ед. квоты)",
-            YouTubeMonitoringTransport.HybridInnerTubeAndDataApi => $"InnerTube (0 ед.) + Data API для метаданных ({YouTubeQuotaCosts.MonitoringPollUnits} ед./мин)",
+            YouTubeMonitoringTransport.HybridInnerTubeAndDataApi => $"InnerTube (0 ед.) + Data API для метаданных ({YouTubeQuotaCosts.MonitoringPollUnits} ед./запрос)",
             YouTubeMonitoringTransport.DataApi => $"YouTube Data API ({YouTubeQuotaCosts.MonitoringPollUnits} ед./запрос)",
             _ => status.Issue switch
             {
@@ -263,6 +269,10 @@ public sealed partial class YouTubeQuotaStatusViewModel : ObservableObject, IDis
 
         return text;
     }
+
+    internal static int? StreamPauseSeconds(YouTubeChatStatus status) =>
+        status.PollingInterval is { TotalSeconds: > 0 } interval
+            ? Math.Max(1, (int)Math.Round(interval.TotalSeconds)) : null;
 
     internal static string? FormatPollingInterval(TimeSpan? pollingInterval)
     {

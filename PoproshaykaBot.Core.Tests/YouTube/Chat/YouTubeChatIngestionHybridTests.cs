@@ -480,7 +480,7 @@ internal sealed class YouTubeChatIngestionHybridTests
         var innerTube = new InnerTubeYouTubeLiveChatReader(
             new InnerTubeLiveChatClient(new SingleHandlerHttpClientFactory(innerTubeHandler)),
             timeProvider: _clock);
-        var grpc = new OfficialGrpcYouTubeLiveChatReader(streamClient);
+        var grpc = new OfficialYouTubeLiveChatStreamReader(streamClient);
         var rest = new OfficialRestYouTubeLiveChatReader(new StubPollingClient(), _clock);
         var composite = new CompositeYouTubeLiveChatReader(innerTube, grpc, rest, _clock);
 

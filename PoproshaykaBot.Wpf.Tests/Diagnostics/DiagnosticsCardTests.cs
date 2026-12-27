@@ -92,12 +92,13 @@ public class DiagnosticsCardTests
         Assert.That(card.State, Is.EqualTo(expected));
     }
 
-    [Test]
-    public void Чат_показывает_отказ_YouTube_при_подключённом_Twitch()
+    [TestCase(YouTubeChatTransport.GrpcStream, "gRPC")]
+    [TestCase(YouTubeChatTransport.HttpStream, "поток HTTP")]
+    public void Чат_показывает_отказ_YouTube_при_подключённом_Twitch(YouTubeChatTransport transport, string label)
     {
         var snapshot = DiagnosticsSnapshots.Full() with
         {
-            YouTubeChat = new(ConnectionState.Reconnecting, YouTubeChatTransport.GrpcStream, ChatReadIssue.MissingBotAuth,
+            YouTubeChat = new(ConnectionState.Reconnecting, transport, ChatReadIssue.MissingBotAuth,
                 "@VissGames", "chat", null, null, null, 0, 0, 1),
         };
         var card = Activate(publisher => new ChatDiagnosticsCardViewModel(publisher), snapshot);
@@ -107,8 +108,23 @@ public class DiagnosticsCardTests
             Assert.That(card.State, Is.EqualTo(DiagnosticsCardState.Error));
             Assert.That(card.Rows.Single(row => row.Key == "Twitch").Value, Is.EqualTo("подключено"));
             Assert.That(card.Rows.Single(row => row.Key == "YouTube").Value, Does.Contain("токен бота недоступен"));
-            Assert.That(card.Rows.Single(row => row.Key == "Транспорт чата YouTube").Value, Does.Contain("gRPC"));
+            Assert.That(card.Rows.Single(row => row.Key == "Транспорт чата YouTube").Value, Does.Contain(label));
         }
+    }
+
+    [TestCase(YouTubeChatTransport.HttpStream, "HTTP")]
+    [TestCase(YouTubeChatTransport.GrpcStream, "gRPC")]
+    public void Чат_показывает_паузу_между_подключениями_потока(YouTubeChatTransport transport, string protocol)
+    {
+        var snapshot = DiagnosticsSnapshots.Full() with
+        {
+            YouTubeChat = new(ConnectionState.Connected, transport, ChatReadIssue.None,
+                "channel", "chat", null, null, null, 0, 0, 0, TimeSpan.FromSeconds(30)),
+        };
+        var card = Activate(publisher => new ChatDiagnosticsCardViewModel(publisher), snapshot);
+        var row = card.Rows.Single(row => row.Key == "Транспорт чата YouTube");
+        Assert.That(row.Value, Is.EqualTo($"{protocol}, пауза 30 с"));
+        Assert.That(row.Hint, Does.Contain(protocol).And.Contain("5 ед./запрос").And.Contain("между подключениями около 30 с"));
     }
 
     [Test]

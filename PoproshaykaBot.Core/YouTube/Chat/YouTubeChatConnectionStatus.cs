@@ -55,6 +55,7 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     private TimeSpan? _pollingInterval;
     private int _consecutiveRapidCloses;
     private int _idleGrpcDelays;
+    private int _idleHttpStreamDelays;
     private int _idleRestDelays;
     private int _endedChatSignals;
     private int _endedChatRefreshes;
@@ -161,6 +162,7 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
             if (_lastSelected != mappedTransport)
             {
                 Pause();
+                _consecutiveRapidCloses = 0;
                 _changedAt = _clock.GetUtcNow();
                 if (_lastSelected != YouTubeChatTransport.None)
                 {
@@ -218,6 +220,10 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
             {
                 _idleGrpcDelays++;
             }
+            else if (extendedForIdle && _transport == YouTubeChatTransport.HttpStream)
+            {
+                _idleHttpStreamDelays++;
+            }
             else if (extendedForIdle && _transport == YouTubeChatTransport.RestPolling)
             {
                 _idleRestDelays++;
@@ -225,7 +231,7 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         }
     }
 
-    internal int RecordGrpcClose(bool rapid, DateTimeOffset now)
+    internal int RecordStreamClose(bool rapid, DateTimeOffset now)
     {
         lock (sync)
         {
@@ -336,7 +342,8 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
                 _idleGrpcDelays,
                 _idleRestDelays,
                 _endedChatSignals,
-                _endedChatRefreshes);
+                _endedChatRefreshes,
+                _idleHttpStreamDelays);
         }
     }
 
@@ -388,6 +395,7 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         {
             YouTubeChatTransportKind.InnerTube => YouTubeChatTransport.InnerTube,
             YouTubeChatTransportKind.OfficialGrpc => YouTubeChatTransport.GrpcStream,
+            YouTubeChatTransportKind.OfficialHttpStream => YouTubeChatTransport.HttpStream,
             YouTubeChatTransportKind.OfficialRest => YouTubeChatTransport.RestPolling,
             _ => YouTubeChatTransport.None,
         };

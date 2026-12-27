@@ -6,6 +6,7 @@ public enum YouTubeChatTransport
     GrpcStream = 1,
     RestPolling = 2,
     InnerTube = 3,
+    HttpStream = 4,
 }
 
 public sealed record YouTubeChatStatus(
@@ -29,7 +30,8 @@ public sealed record YouTubeChatStatus(
     int IdleGrpcDelays = 0,
     int IdleRestDelays = 0,
     int EndedChatSignals = 0,
-    int EndedChatRefreshes = 0)
+    int EndedChatRefreshes = 0,
+    int IdleHttpStreamDelays = 0)
 {
     public ChatConnectionStatus ToChatConnectionStatus() =>
         new(State, Channel, ConnectedSince, LastMessageAt, Issue, LastGapStartedAt, LastSubscriptionRestoredAt);
