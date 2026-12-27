@@ -323,7 +323,7 @@ public sealed class McpLifecycleScenarioTests
     {
         public int ScheduledCount { get; private set; }
 
-        public void ScheduleOfflineStop(StreamingPlatform platform, Func<CancellationToken, Task> stopAction)
+        public void ScheduleOfflineStop(StreamWentOffline offline, Func<CancellationToken, Task> stopAction)
         {
             ScheduledCount++;
         }

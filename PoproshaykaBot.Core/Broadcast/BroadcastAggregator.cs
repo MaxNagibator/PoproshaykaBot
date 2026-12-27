@@ -29,10 +29,8 @@ public sealed class BroadcastAggregator :
 
     private readonly Dictionary<StreamingPlatform, LivePlatformEntry> _livePlatforms = [];
     private readonly Dictionary<StreamingPlatform, PendingOfflineEntry> _pendingOffline = [];
-    private readonly Dictionary<StreamingPlatform, Func<CancellationToken, Task>> _pendingStops = [];
 
     private Guid? _currentBroadcastId;
-    private bool _offlineContinuationScheduled;
     private bool _disposed;
 
     public BroadcastAggregator(
@@ -93,27 +91,19 @@ public sealed class BroadcastAggregator :
         }
     }
 
-    public void ScheduleOfflineStop(StreamingPlatform platform, Func<CancellationToken, Task> stopAction)
+    public void ScheduleOfflineStop(StreamWentOffline offline, Func<CancellationToken, Task> stopAction)
     {
+        ArgumentNullException.ThrowIfNull(offline);
         ArgumentNullException.ThrowIfNull(stopAction);
-
-        bool scheduleContinuation;
 
         lock (_syncLock)
         {
-            if (_disposed)
+            if (!offline.IsCatchUp
+                && _pendingOffline.TryGetValue(offline.Platform, out var pending)
+                && ReferenceEquals(pending.Source, offline))
             {
-                return;
+                pending.StopAction = stopAction;
             }
-
-            _pendingStops[platform] = stopAction;
-            scheduleContinuation = !_offlineContinuationScheduled;
-            _offlineContinuationScheduled = true;
-        }
-
-        if (scheduleContinuation)
-        {
-            _eventBus.ContinueAfterPublish(ProcessOfflineTransitionsAfterPublishAsync);
         }
     }
 
@@ -141,8 +131,6 @@ public sealed class BroadcastAggregator :
                 {
                     _pendingOffline.Remove(platform);
                 }
-
-                _pendingStops.Remove(platform);
 
                 if (_livePlatforms.TryGetValue(platform, out var liveA)
                     && (expectedChannel is null || MatchesOfflineChannel(liveA, expectedChannel.Value.ChannelId, null)))
@@ -209,7 +197,6 @@ public sealed class BroadcastAggregator :
                 }
 
                 _pendingOffline.Remove(platform);
-                _pendingStops.Remove(platform);
 
                 if (_currentBroadcastId is { } broadcastId)
                 {
@@ -330,7 +317,6 @@ public sealed class BroadcastAggregator :
                 }
 
                 _pendingOffline.Remove(@event.Platform);
-                _pendingStops.Remove(@event.Platform);
 
                 if (_livePlatforms.ContainsKey(@event.Platform))
                 {
@@ -400,8 +386,7 @@ public sealed class BroadcastAggregator :
         var explicitChannelId = string.IsNullOrWhiteSpace(@event.ChannelId) ? null : @event.ChannelId.Trim();
         var channel = explicitChannel ?? _targetChannelProvider.Current.Login;
 
-        bool scheduleContinuation;
-
+        PendingOfflineEntry pending;
         lock (_syncLock)
         {
             if (_disposed)
@@ -409,34 +394,18 @@ public sealed class BroadcastAggregator :
                 return Task.CompletedTask;
             }
 
-            if (_livePlatforms.TryGetValue(@event.Platform, out var live))
+            if (_livePlatforms.TryGetValue(@event.Platform, out var live)
+                && !MatchesOfflineChannel(live, explicitChannelId, explicitChannel))
             {
-                if (!MatchesOfflineChannel(live, explicitChannelId, explicitChannel))
-                {
-                    return Task.CompletedTask;
-                }
-
-                _pendingOffline[@event.Platform] = new PendingOfflineEntry(
-                    channel,
-                    explicitChannelId ?? live.ChannelId,
-                    live.Stream?.Id,
-                    now,
-                    @event.IsCatchUp);
+                return Task.CompletedTask;
             }
 
-            if (@event.IsCatchUp)
-            {
-                _pendingStops.Remove(@event.Platform);
-            }
-
-            scheduleContinuation = !_offlineContinuationScheduled;
-            _offlineContinuationScheduled = true;
+            pending = new(@event, channel, explicitChannelId ?? live?.ChannelId, live, now);
+            _pendingOffline[@event.Platform] = pending;
         }
 
-        if (scheduleContinuation)
-        {
-            _eventBus.ContinueAfterPublish(ProcessOfflineTransitionsAfterPublishAsync);
-        }
+        // Продолжение одной публикации не должно завершать другую, пока работают её подписчики.
+        _eventBus.ContinueAfterPublish(() => ProcessOfflineAfterPublishAsync(pending));
 
         return Task.CompletedTask;
     }
@@ -452,7 +421,6 @@ public sealed class BroadcastAggregator :
 
             _disposed = true;
             _pendingOffline.Clear();
-            _pendingStops.Clear();
             _livePlatforms.Clear();
             _currentBroadcastId = null;
         }
@@ -461,66 +429,43 @@ public sealed class BroadcastAggregator :
         _offlineSubscription.Dispose();
     }
 
-    private async Task ProcessOfflineTransitionsAfterPublishAsync()
+    private async Task ProcessOfflineAfterPublishAsync(PendingOfflineEntry pending)
     {
-        List<BroadcastPlatformLeft> leftEvents = [];
-        BroadcastEnded? endedEvent = null;
-        List<(StreamingPlatform Platform, Func<CancellationToken, Task> StopAction)> stopsToRun = [];
+        var platform = pending.Source.Platform;
+        BroadcastPlatformLeft? left = null;
+        BroadcastEnded? ended = null;
 
         await _transitionSemaphore.WaitAsync().ConfigureAwait(false);
         try
         {
             lock (_syncLock)
             {
-                _offlineContinuationScheduled = false;
-
-                if (_disposed)
+                if (!ReferenceEquals(_pendingOffline.GetValueOrDefault(platform), pending))
                 {
                     return;
                 }
 
-                foreach (var (platform, pending) in _pendingOffline.ToArray())
+                _pendingOffline.Remove(platform);
+                if (!ReferenceEquals(_livePlatforms.GetValueOrDefault(platform), pending.Live))
                 {
-                    _pendingOffline.Remove(platform);
+                    return;
+                }
 
-                    if (!_livePlatforms.TryGetValue(platform, out var currentLive)
-                        || !MatchesOfflineChannel(currentLive, pending.ChannelId, pending.Channel)
-                        || (!string.IsNullOrEmpty(currentLive.Stream?.Id)
-                            && !string.IsNullOrEmpty(pending.StreamId)
-                            && !string.Equals(currentLive.Stream.Id, pending.StreamId, StringComparison.Ordinal))
-                        || !_livePlatforms.Remove(platform))
-                    {
-                        continue;
-                    }
-
-                    if (_currentBroadcastId is not { } broadcastId)
-                    {
-                        continue;
-                    }
-
+                if (_livePlatforms.Remove(platform) && _currentBroadcastId is { } broadcastId)
+                {
                     if (_livePlatforms.Count == 0)
                     {
                         _currentBroadcastId = null;
-                        endedEvent = new BroadcastEnded(broadcastId, platform, pending.Channel, pending.OfflineAt, pending.IsCatchUp, pending.ChannelId);
+                        ended = new(broadcastId, platform, pending.Channel, pending.OfflineAt, pending.Source.IsCatchUp, pending.ChannelId);
                     }
                     else
                     {
-                        leftEvents.Add(new BroadcastPlatformLeft(broadcastId, platform, pending.Channel, pending.OfflineAt, pending.IsCatchUp, pending.ChannelId));
-                    }
-                }
-
-                foreach (var (platform, stopAction) in _pendingStops.ToArray())
-                {
-                    _pendingStops.Remove(platform);
-
-                    if (!_livePlatforms.ContainsKey(platform))
-                    {
-                        stopsToRun.Add((platform, stopAction));
+                        left = new(broadcastId, platform, pending.Channel, pending.OfflineAt, pending.Source.IsCatchUp, pending.ChannelId);
                     }
                 }
             }
 
-            foreach (var left in leftEvents)
+            if (left is not null)
             {
                 _logger.LogInformation(
                     "BroadcastAggregator: площадка {Platform} вышла из эфира {BroadcastId}",
@@ -529,16 +474,15 @@ public sealed class BroadcastAggregator :
 
                 await _eventBus.PublishAsync(left, CancellationToken.None).ConfigureAwait(false);
             }
-
-            if (endedEvent is not null)
+            else if (ended is not null)
             {
                 _logger.LogInformation(
                     "BroadcastAggregator: завершён эфир {BroadcastId} (последняя площадка {Platform}, канал {Channel})",
-                    endedEvent.BroadcastId,
-                    endedEvent.LastPlatform,
-                    endedEvent.LastChannel);
+                    ended.BroadcastId,
+                    ended.LastPlatform,
+                    ended.LastChannel);
 
-                await _eventBus.PublishAsync(endedEvent, CancellationToken.None).ConfigureAwait(false);
+                await _eventBus.PublishAsync(ended, CancellationToken.None).ConfigureAwait(false);
             }
         }
         finally
@@ -546,22 +490,24 @@ public sealed class BroadcastAggregator :
             _transitionSemaphore.Release();
         }
 
-        foreach (var (platform, stopAction) in stopsToRun)
+        if (pending.StopAction is not { } stopAction)
         {
-            if (IsPlatformLive(platform))
-            {
-                _logger.LogInformation("BroadcastAggregator: авто-отключение {Platform} отменено – площадка снова в сети", platform);
-                continue;
-            }
+            return;
+        }
 
-            try
-            {
-                await stopAction(CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                _logger.LogError(exception, "BroadcastAggregator: ошибка авто-отключения площадки {Platform}", platform);
-            }
+        if (IsPlatformLive(platform))
+        {
+            _logger.LogInformation("BroadcastAggregator: авто-отключение {Platform} отменено – площадка снова в сети", platform);
+            return;
+        }
+
+        try
+        {
+            await stopAction(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "BroadcastAggregator: ошибка авто-отключения площадки {Platform}", platform);
         }
     }
 
@@ -605,5 +551,9 @@ public sealed class BroadcastAggregator :
 
     private sealed record LivePlatformEntry(string Channel, string? ChannelId, StreamInfo? Stream, DateTimeOffset StartedAt);
 
-    private sealed record PendingOfflineEntry(string Channel, string? ChannelId, string? StreamId, DateTimeOffset OfflineAt, bool IsCatchUp);
+    private sealed record PendingOfflineEntry(
+        StreamWentOffline Source, string Channel, string? ChannelId, LivePlatformEntry? Live, DateTimeOffset OfflineAt)
+    {
+        public Func<CancellationToken, Task>? StopAction { get; set; }
+    }
 }
