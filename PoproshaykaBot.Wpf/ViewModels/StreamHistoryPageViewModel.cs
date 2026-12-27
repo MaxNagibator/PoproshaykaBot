@@ -1907,6 +1907,8 @@ public sealed partial class StreamSessionSegmentRowViewModel : ObservableObject
 
 public sealed class StreamCategoryRowViewModel
 {
+    private const double BarShareTolerance = 1e-9;
+
     public GameBoxArtViewModel BoxArt { get; init; } = GameBoxArtViewModel.None;
 
     public string Game { get; }
@@ -1936,7 +1938,7 @@ public sealed class StreamCategoryRowViewModel
 
     internal bool HasSameContent(StreamCategoryRowViewModel other) =>
         Position == other.Position && Game == other.Game && ReferenceEquals(BoxArt, other.BoxArt)
-        && Share.Equals(other.Share) && AirTimeText == other.AirTimeText
+        && Math.Abs(Share - other.Share) <= BarShareTolerance && AirTimeText == other.AirTimeText
         && SessionsText == other.SessionsText && ShareText == other.ShareText;
 }
 

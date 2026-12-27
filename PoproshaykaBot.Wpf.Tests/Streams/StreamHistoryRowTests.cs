@@ -114,6 +114,19 @@ public class StreamHistoryRowTests
         });
     }
 
+    [TestCase(0L, true)]
+    [TestCase(1L, true)]
+    [TestCase(TimeSpan.TicksPerMinute, false)]
+    public void Category_row_reuse_accounts_for_changes_in_bar_width(long additionalLeaderTicks, bool reuse)
+    {
+        var category = new StreamCategoryStat("Игра", TimeSpan.FromMinutes(30), 1, 0.2);
+        var leader = TimeSpan.FromHours(1);
+        var current = new StreamCategoryRowViewModel(category, 2, leader);
+        var updated = new StreamCategoryRowViewModel(category, 2, leader + TimeSpan.FromTicks(additionalLeaderTicks));
+
+        Assert.That(current.HasSameContent(updated), Is.EqualTo(reuse));
+    }
+
     [TestCase(1, 54, 54, 1d, true)]
     [TestCase(3, 27, 54, 0.5, true)]
     [TestCase(4, 0, 54, UserStatisticsRanking.MinimumShare, false)]
