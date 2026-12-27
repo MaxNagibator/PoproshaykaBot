@@ -9,6 +9,7 @@ using PoproshaykaBot.Core.YouTube.Auth;
 using PoproshaykaBot.Core.YouTube.Chat.Transport;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
+using System.IO.Pipelines;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -208,6 +209,33 @@ public class YouTubeRestLiveChatSendClientTests
             Assert.That(calls, Is.Zero);
             Assert.That(_quotaGovernor.CaptureDiagnostics().CommittedUnits, Is.EqualTo(5_500));
         });
+    }
+
+    [TestCase(HttpStatusCode.Unauthorized, YouTubeApiErrorKind.Unauthorized, 1, 0)]
+    [TestCase(HttpStatusCode.TooManyRequests, YouTubeApiErrorKind.RateLimitExceeded, 20, 45)]
+    [TestCase(HttpStatusCode.ServiceUnavailable, YouTubeApiErrorKind.Transient, 20, 45)]
+    [TestCase(HttpStatusCode.OK, YouTubeApiErrorKind.Transient, 20, 0)]
+    [Category("YouTubeQuotaBench")]
+    public async Task Interrupted_insert_body_preserves_status_and_counts_one_request(
+        HttpStatusCode status, YouTubeApiErrorKind kind, int expectedUnits, int retrySeconds)
+    {
+        var pipe = new Pipe();
+        await pipe.Writer.CompleteAsync(new IOException("Оборвано при получении ответа"));
+        using var handler = new StubHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(status)
+        {
+            Content = new StreamContent(pipe.Reader.AsStream()),
+            Headers = { RetryAfter = new(TimeSpan.FromSeconds(45)) },
+        }));
+        var client = CreateClient(handler);
+        var error = Assert.ThrowsAsync<YouTubeApiException>(() =>
+            client.InsertMessageAsync("chat", "ответ", YouTubeQuotaPriority.CommandReply, CancellationToken.None));
+
+        var quota = _quotaGovernor.CaptureDiagnostics();
+        Assert.That(error!.Kind, Is.EqualTo(kind));
+        Assert.That(error.RetryDelay(_clock.GetUtcNow()).TotalSeconds, Is.EqualTo(retrySeconds));
+        Assert.That(quota.CommittedUnits, Is.EqualTo(expectedUnits));
+        Assert.That(quota.ReservedUnits, Is.Zero);
+        Assert.That(quota.Methods!["liveChatMessages.insert"].Calls, Is.EqualTo(1));
     }
 
     [Test]

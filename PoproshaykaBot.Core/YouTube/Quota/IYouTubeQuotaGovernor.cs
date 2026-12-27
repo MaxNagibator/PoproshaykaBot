@@ -18,5 +18,9 @@ public interface IYouTubeQuotaGovernor
 
     void RecordDuplicateWrite() { }
 
+    void RecordSendRetryAfter() { }
+
+    void RecordSendExpiryBeforeRetry() { }
+
     YouTubeQuotaStatus CaptureDiagnostics();
 }

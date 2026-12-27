@@ -19,7 +19,9 @@ public sealed record YouTubeQuotaStatus(
     DateTimeOffset? LastChangeUtc = null,
     YouTubeQuotaDay? PreviousDay = null,
     IReadOnlyDictionary<string, YouTubeMethodUsage>? Methods = null,
-    int DuplicateWrites = 0);
+    int DuplicateWrites = 0,
+    int SendRetryAfterResponses = 0,
+    int SendsExpiringBeforeRetry = 0);
 
 public sealed record YouTubeMethodUsage(int Calls, int Units, int MinimumCostCalls = 0);
 

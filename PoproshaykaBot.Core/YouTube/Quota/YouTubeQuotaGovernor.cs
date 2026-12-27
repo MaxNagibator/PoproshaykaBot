@@ -19,8 +19,14 @@ internal sealed class YouTubeQuotaGovernor(
     private bool _hydratedFromStore;
     private long _snapshotSequence;
     private int _duplicateWrites;
+    private int _sendRetryAfterResponses;
+    private int _sendsExpiringBeforeRetry;
 
     public void RecordDuplicateWrite() => Interlocked.Increment(ref _duplicateWrites);
+
+    public void RecordSendRetryAfter() => Interlocked.Increment(ref _sendRetryAfterResponses);
+
+    public void RecordSendExpiryBeforeRetry() => Interlocked.Increment(ref _sendsExpiringBeforeRetry);
 
     public bool CanAfford(YouTubeQuotaPriority priority, int cost)
     {
@@ -185,7 +191,9 @@ internal sealed class YouTubeQuotaGovernor(
                         previous.LastChangeUtc, BuildCategoryUnitsSnapshotLocked(previous), previous.CopyMethods())
                     : null,
                 bucket.CopyMethods(),
-                Volatile.Read(ref _duplicateWrites));
+                Volatile.Read(ref _duplicateWrites),
+                Volatile.Read(ref _sendRetryAfterResponses),
+                Volatile.Read(ref _sendsExpiringBeforeRetry));
         }
     }
 

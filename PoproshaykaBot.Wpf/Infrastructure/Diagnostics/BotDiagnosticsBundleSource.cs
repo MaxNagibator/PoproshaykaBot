@@ -628,6 +628,7 @@ public sealed class BotDiagnosticsBundleSource(
             builder.AppendLine("  " + Usage(ytQuota.PacificDate, ytQuota.LastChangeUtc, ytQuota.CommittedUnits, ytQuota.CategoryUnits));
             AppendMethods(ytQuota.CommittedUnits, ytQuota.Methods);
             builder.AppendLine($"  Предотвращено повторных действий в чате с запуска приложения: {ytQuota.DuplicateWrites}");
+            builder.AppendLine($"  Отправка с запуска приложения – ответов с паузой Retry-After {ytQuota.SendRetryAfterResponses}, сообщений со сроком короче паузы {ytQuota.SendsExpiringBeforeRetry}");
             if (ytQuota.PreviousDay is { } previous)
             {
                 builder.AppendLine("  Предыдущие сутки: " + Usage(previous.PacificDate, previous.LastChangeUtc, previous.CommittedUnits, previous.CategoryUnits)

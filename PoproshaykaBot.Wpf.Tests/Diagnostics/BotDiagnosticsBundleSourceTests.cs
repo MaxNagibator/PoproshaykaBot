@@ -199,7 +199,8 @@ public class BotDiagnosticsBundleSourceTests
                         .And.Contain("сигналы запуска OBS для поиска эфира 0")
                         .And.Contain("успешных групповых запросов 2, видео в них 8")
                         .And.Contain("Ответов мониторинга с паузой Retry-After с запуска приложения – 3")
-                        .And.Contain("Предотвращено повторных действий в чате с запуска приложения: 3"));
+                        .And.Contain("Предотвращено повторных действий в чате с запуска приложения: 3")
+                        .And.Contain("ответов с паузой Retry-After 4, сообщений со сроком короче паузы 2"));
                     Assert.That(entries["bot-snapshot.txt"], Does.Contain("2026-11-15 PT")
                         .And.Contain("ChatRead=5, ChatSend=20").And.Contain("2026-11-14 PT")
                         .And.Contain("StreamMonitoring=9"));
@@ -819,6 +820,6 @@ public class BotDiagnosticsBundleSourceTests
                     new Dictionary<YouTubeQuotaCategory, int> { [YouTubeQuotaCategory.StreamMonitoring] = 9 },
                     new Dictionary<string, YouTubeMethodUsage> { ["videos.list"] = new(9, 9, 2) }),
                 Methods: new Dictionary<string, YouTubeMethodUsage> { ["liveChatMessages.streamList"] = new(1, 5) },
-                DuplicateWrites: 3);
+                DuplicateWrites: 3, SendRetryAfterResponses: 4, SendsExpiringBeforeRetry: 2);
     }
 }
