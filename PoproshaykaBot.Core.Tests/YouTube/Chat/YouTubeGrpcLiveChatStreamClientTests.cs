@@ -54,6 +54,32 @@ public class YouTubeGrpcLiveChatStreamClientTests
     }
 
     [Test]
+    public async Task Successful_empty_stream_counts_as_one_call()
+    {
+        var handler = new FakeGrpcHttpHandler((_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Version = HttpVersion.Version20,
+                Content = new ByteArrayContent([]),
+            };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/grpc");
+            response.TrailingHeaders.Add("grpc-status", "0");
+            return Task.FromResult(response);
+        });
+        using var provider = new YouTubeGrpcChannelProvider(handler);
+        var client = new YouTubeGrpcLiveChatStreamClient(provider, _authService, _governor, NullLogger<YouTubeGrpcLiveChatStreamClient>.Instance);
+        await foreach (var _ in client.StreamBatchesAsync("chat-1", null, CancellationToken.None))
+        {
+            Assert.Fail("Пустой поток не должен отдавать сообщения");
+        }
+
+        var status = _governor.CaptureDiagnostics();
+        Assert.That(status.Methods!["liveChatMessages.streamList"].Calls, Is.EqualTo(1));
+        Assert.That(status.CommittedUnits, Is.EqualTo(5));
+    }
+
+    [Test]
     public async Task StreamBatchesAsync_Maps_Multiple_Frames_And_Commits_Quota_Once()
     {
         var frame1 = new LiveChatMessageListResponse
@@ -147,6 +173,7 @@ public class YouTubeGrpcLiveChatStreamClientTests
             Assert.That(pollItem.Poll?.IsClosed, Is.False);
             Assert.That(batches[1].Items[0].Kind, Is.EqualTo(YouTubeLiveChatItemKind.ChatEnded));
             Assert.That(quota.BotCommittedUnits, Is.EqualTo(5));
+            Assert.That(quota.Methods!["liveChatMessages.streamList"].Calls, Is.EqualTo(1));
             Assert.That(quota.ReservedUnits, Is.EqualTo(0));
         });
     }

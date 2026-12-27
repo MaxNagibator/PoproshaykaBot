@@ -276,6 +276,7 @@ internal sealed class YouTubeChatIngestionService
 
             _disposed = true;
             _isRunning = false;
+            _status.Stopped();
             _readSession.CloseOrigin();
             runCts = _runCts;
             _runCts = null;

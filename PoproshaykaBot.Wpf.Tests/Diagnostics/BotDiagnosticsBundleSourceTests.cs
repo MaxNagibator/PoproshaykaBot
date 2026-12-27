@@ -186,6 +186,12 @@ public class BotDiagnosticsBundleSourceTests
                         Does.Contain("PlatformAuthorizationRefreshed: 1 · 0"), "ZIP event counters in summary");
                     Assert.That(entries["bot-snapshot.txt"],
                         Does.Contain("PlatformAuthorizationRefreshed: публикаций 1, сбоев 0"));
+                    Assert.That(entries["bot-snapshot.txt"], Does.Contain("liveChatMessages.streamList – вызовов 1, единиц 5")
+                        .And.Contain("videos.list – вызовов 9, единиц 9")
+                        .And.Contain("InnerTube.RateLimited – 2")
+                        .And.Contain("InnerTube – 00:03:00")
+                        .And.Contain("сигналы запуска OBS для поиска эфира 0")
+                        .And.Contain("Предотвращено повторных действий в чате с запуска приложения: 3"));
                     Assert.That(entries["bot-snapshot.txt"], Does.Contain("2026-11-15 PT")
                         .And.Contain("ChatRead=5, ChatSend=20").And.Contain("2026-11-14 PT")
                         .And.Contain("StreamMonitoring=9"));

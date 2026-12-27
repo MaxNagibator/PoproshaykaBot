@@ -107,12 +107,13 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
                     throw YouTubeErrorClassifier.FromTransportException(ex, "StreamList");
                 }
 
+                // Успешный RPC учитывается один раз, даже если сервер не прислал ни одной порции.
+                lease.Commit("liveChatMessages.streamList");
                 if (!hasNext)
                 {
                     break;
                 }
 
-                lease.Commit("liveChatMessages.streamList");
                 yield return MapResponse(call.ResponseStream.Current);
             }
         }
