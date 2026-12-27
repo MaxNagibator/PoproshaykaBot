@@ -1747,13 +1747,16 @@ public class YouTubeStreamMonitorTests
         await Task.WhenAll(first, second);
 
         Assert.That(_monitor.CurrentStream?.ViewerCount, Is.EqualTo(123));
+        Assert.That(_monitor.CaptureDiagnostics().JoinedRefreshes, Is.EqualTo(1));
         await _broadcastClient.Received(1).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
         await _monitor.RefreshLiveSnapshotAsync();
         await _broadcastClient.Received(2).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
     }
 
-    [Test]
-    public async Task Idle_broadcaster_ignores_early_wakes_but_refreshes_immediately_on_manual_request()
+    [TestCase(null, false, 1)]
+    [TestCase(0, true, 1)]
+    [TestCase(73, true, 0)]
+    public async Task Idle_broadcaster_checks_immediately_on_manual_request_or_bound_obs_start(int? viewers, bool obs, int extraSamples)
     {
         var catalog = new ChannelCatalogStore(null, Path.Combine(_directory, "channels-idle.json"));
         catalog.Save(new()
@@ -1771,7 +1774,7 @@ public class YouTubeStreamMonitorTests
             .Returns(_ =>
             {
                 calls++;
-                return live ? new[] { BuildBroadcast("vid", "chat", "Live") } : Array.Empty<YouTubeBroadcastSummary>();
+                return live ? new[] { BuildBroadcast("vid", "chat", "Live") with { DiscoveredViewers = viewers } } : Array.Empty<YouTubeBroadcastSummary>();
             });
 
         for (var minute = 0; minute < 60; minute++)
@@ -1786,15 +1789,30 @@ public class YouTubeStreamMonitorTests
         _broadcastClient.GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>())
             .Returns(new YouTubeVideoLiveSample("vid", "Live", _clock.UtcNow, null, 100));
         live = true;
-        await monitor.RefreshLiveSnapshotAsync();
+        monitor.OnObsOutputStarted(SecondChannel);
+        await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
+        Assert.That(calls, Is.EqualTo(13));
+        if (obs)
+        {
+            monitor.OnObsOutputStarted(ChannelId);
+            monitor.OnObsOutputStarted(ChannelId);
+            await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
+        }
+        else
+        {
+            await monitor.RefreshLiveSnapshotAsync();
+        }
         Assert.That(calls, Is.EqualTo(14));
+        Assert.That(monitor.CurrentStream?.ViewerCount, Is.EqualTo(extraSamples == 0 ? 73 : 100));
+        Assert.That(monitor.CaptureDiagnostics().ObsDiscoveryRequests, Is.EqualTo(obs ? 1 : 0));
+        Assert.That(monitor.CaptureDiagnostics().ReusedViewerSamples, Is.EqualTo(1 - extraSamples));
         Assert.That(monitor.CurrentBroadcast?.VideoId, Is.EqualTo("vid"));
         Assert.That(monitor.CaptureDiagnostics().PollingInterval, Is.EqualTo(TimeSpan.FromMinutes(1)));
         await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
-        await _broadcastClient.Received(1).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
+        await _broadcastClient.Received(extraSamples).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
         _clock.UtcNow += TimeSpan.FromMinutes(1);
         await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
-        await _broadcastClient.Received(2).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
+        await _broadcastClient.Received(extraSamples + 1).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
     }
 
     [Test]

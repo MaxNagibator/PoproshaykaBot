@@ -61,6 +61,10 @@ internal sealed class YouTubeStreamMonitor
     private long _settingsRevision;
     private long _activeChannelRevision;
     private long _liveSampleRevision;
+    private int _reusedViewerSamples;
+    private int _joinedRefreshes;
+    private int _obsDiscoveryRequests;
+    private string? _pendingObsChannel;
     private bool _stopped;
     private bool _resetDiscovery;
     private bool _enabled;
@@ -343,6 +347,22 @@ internal sealed class YouTubeStreamMonitor
         await PollOnceAsync(forceActiveSample: true, cancellationToken).ConfigureAwait(false);
     }
 
+    public void OnObsOutputStarted(string channelId)
+    {
+        lock (_sync)
+        {
+            if (_disposed || _stopped || !_enabled || _activeBroadcast is not null
+                || _pendingObsChannel is not null || !string.Equals(channelId, _targetChannelId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _pendingObsChannel = channelId;
+        }
+
+        Wake();
+    }
+
     public YouTubeMonitoringStatus CaptureDiagnostics()
     {
         lock (_sync)
@@ -358,7 +378,8 @@ internal sealed class YouTubeStreamMonitor
                 _lastPollAt,
                 _consecutiveFailures,
                 _transport,
-                _transport == YouTubeMonitoringTransport.None ? null : _pollingInterval);
+                _transport == YouTubeMonitoringTransport.None ? null : _pollingInterval,
+                _reusedViewerSamples, _joinedRefreshes, _obsDiscoveryRequests);
         }
     }
 
@@ -456,6 +477,7 @@ internal sealed class YouTubeStreamMonitor
                     && string.Equals(_activeSelectionVideoId,
                         NormalizeSelectedVideoId(selectionStore.GetSelectedVideoId(active.ChannelId)), StringComparison.Ordinal))
                 {
+                    _joinedRefreshes++;
                     return _pollingInterval ?? OnlinePollInterval;
                 }
 
@@ -507,6 +529,19 @@ internal sealed class YouTubeStreamMonitor
             }
 
             settingsRevision = Volatile.Read(ref _settingsRevision);
+            if (_pendingObsChannel is { } channelId)
+            {
+                _pendingObsChannel = null;
+                if (_activeBroadcast is null && string.Equals(channelId, _targetChannelId, StringComparison.Ordinal))
+                {
+                    _obsDiscoveryRequests++;
+                    _lastPublicDiscoveryByChannel.Remove(channelId);
+                    if (_slots.TryGetValue(channelId, out var idleSlot))
+                    {
+                        idleSlot.LastDiscoveryAtUtc = null;
+                    }
+                }
+            }
             if (_resetDiscovery)
             {
                 _resetDiscovery = false;
@@ -1742,6 +1777,15 @@ internal sealed class YouTubeStreamMonitor
             return;
         }
 
+        // У скрытого счётчика liveBroadcasts возвращает 0. В этом случае уточняем данные через videos.list.
+        if (isActive && role == PlatformAuthRole.Broadcaster && initialSample is null
+            && selected.DiscoveredViewers is > 0 && !selected.IsChatDisabled
+            && !string.IsNullOrWhiteSpace(selected.LiveChatId) && CurrentBroadcast is null)
+        {
+            initialSample = new(selected.VideoId, selected.Title, selected.StartedAtUtc, null,
+                selected.DiscoveredViewers, selected.ChannelId, selected.ChannelTitle, selected.LiveChatId, true);
+        }
+
         var initialTitle = !string.IsNullOrWhiteSpace(initialSample?.Title) ? initialSample.Title : selected.Title;
         var initialStartedAt = (initialSample?.ActualStartTimeUtc ?? selected.StartedAtUtc).UtcDateTime;
         var initialViewers = initialSample?.ConcurrentViewers ?? 0;
@@ -1750,6 +1794,14 @@ internal sealed class YouTubeStreamMonitor
         lock (_sync)
         {
             slot.LastPollAt = nowUtc;
+            if (initialSample is not null)
+            {
+                slot.LastSampleAtUtc = nowUtc;
+                if (role == PlatformAuthRole.Broadcaster)
+                {
+                    _reusedViewerSamples++;
+                }
+            }
             slot.ActiveBroadcast = selected;
             slot.ActiveSelectionVideoId = selectedVideoId;
             slot.ActiveDiscoveryRole = role;
@@ -2627,6 +2679,7 @@ internal sealed class YouTubeStreamMonitor
                 {
                     return;
                 }
+                Interlocked.Increment(ref _liveSampleRevision);
             }
 
             await eventBus.PublishAsync(

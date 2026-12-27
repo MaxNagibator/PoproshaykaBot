@@ -12,4 +12,6 @@ public sealed record YouTubeBroadcastSummary(
     DateTimeOffset? ScheduledStartTimeUtc = null)
 {
     internal bool IsChatDisabled { get; init; }
+
+    internal int? DiscoveredViewers { get; init; }
 }

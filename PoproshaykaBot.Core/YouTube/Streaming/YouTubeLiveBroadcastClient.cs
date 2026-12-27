@@ -75,7 +75,7 @@ internal sealed class YouTubeLiveBroadcastClient(
 
         for (var page = 0; page < MaxBroadcastPages; page++)
         {
-            var uri = "youtube/v3/liveBroadcasts?part=id,snippet,contentDetails,status&broadcastStatus=active&broadcastType=all&maxResults=50";
+            var uri = "youtube/v3/liveBroadcasts?part=id,snippet,contentDetails,status,statistics&broadcastStatus=active&broadcastType=all&maxResults=50";
 
             if (!string.IsNullOrEmpty(pageToken))
             {
@@ -441,6 +441,9 @@ internal sealed class YouTubeLiveBroadcastClient(
             item.Snippet.ScheduledStartTime?.ToUniversalTime())
         {
             IsChatDisabled = liveChatId.Length == 0,
+            DiscoveredViewers = item.Snippet.ActualStartTime.HasValue && liveChatId.Length > 0
+                ? ParseNullableInt(item.Statistics?.ConcurrentViewers)
+                : null,
         };
 
         return true;
@@ -500,6 +503,15 @@ internal sealed class YouTubeLiveBroadcastClient(
 
         [JsonPropertyName("status")]
         public LiveBroadcastStatusDto? Status { get; set; }
+
+        [JsonPropertyName("statistics")]
+        public LiveBroadcastStatisticsDto? Statistics { get; set; }
+    }
+
+    private sealed class LiveBroadcastStatisticsDto
+    {
+        [JsonPropertyName("concurrentViewers")]
+        public JsonElement? ConcurrentViewers { get; set; }
     }
 
     private sealed class LiveBroadcastSnippetDto

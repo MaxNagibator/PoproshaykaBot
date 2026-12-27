@@ -501,6 +501,8 @@ public sealed class BotDiagnosticsBundleSource(
                 $"Мониторинг YouTube: {streamText}, канал {ytMonitor.TargetChannelId ?? DiagnosticsFormat.Unset}, "
                 + $"видео {ytMonitor.ActiveVideoId ?? DiagnosticsFormat.Unset}, чат {ytMonitor.ActiveLiveChatId ?? DiagnosticsFormat.Unset}, "
                 + $"состояние: {issueText}, последний опрос {Moment(ytMonitor.LastPollAt)}, транспорт {transportText}");
+            builder.AppendLine($"  С запуска приложения: зрители из ответа поиска {ytMonitor.ReusedViewerSamples}, "
+                + $"совмещённые обновления {ytMonitor.JoinedRefreshes}, сигналы запуска OBS для поиска эфира {ytMonitor.ObsDiscoveryRequests}");
         }
         else
         {

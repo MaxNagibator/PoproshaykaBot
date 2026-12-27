@@ -9,4 +9,6 @@ public interface IYouTubeActiveBroadcastSource
     YouTubeBroadcastSummary? GetActiveBroadcast(ChannelKey channel) => CurrentBroadcast;
 
     Task RefreshLiveSnapshotAsync(CancellationToken cancellationToken);
+
+    void OnObsOutputStarted(string channelId) { }
 }

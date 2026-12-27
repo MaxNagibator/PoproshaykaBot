@@ -33,7 +33,10 @@ public sealed record YouTubeMonitoringStatus(
     DateTimeOffset? LastPollAt,
     int ConsecutiveFailures,
     YouTubeMonitoringTransport Transport = YouTubeMonitoringTransport.None,
-    TimeSpan? PollingInterval = null);
+    TimeSpan? PollingInterval = null,
+    int ReusedViewerSamples = 0,
+    int JoinedRefreshes = 0,
+    int ObsDiscoveryRequests = 0);
 
 public interface IYouTubeMonitorDiagnostics
 {

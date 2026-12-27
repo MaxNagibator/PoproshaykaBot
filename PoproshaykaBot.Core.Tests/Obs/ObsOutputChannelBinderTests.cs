@@ -204,6 +204,28 @@ public sealed class ObsOutputChannelBinderTests
 
     [TestCase("primary")]
     [TestCase("aitum-suite")]
+    public async Task Active_monitored_youtube_channel_receives_one_start_per_bound_output(string eventKind)
+    {
+        _obsStore.Save(new ObsIntegrationSettings { Enabled = true });
+        _catalogStore.Save(new ChannelsSettings
+        {
+            Channels = [new() { Platform = StreamingPlatform.YouTube, ChannelId = "UC1", IsConfigured = true,
+                MonitoringEnabled = true, ObsOutputName = eventKind == "primary" ? ObsOutputNames.PrimaryStreamDisplayName : "Game" }],
+            Platforms = [new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = "UC1" }],
+        });
+        var youtube = Substitute.For<IYouTubeActiveBroadcastSource>();
+        using var binder = new ObsOutputChannelBinder(_obsClient, _obsStore, _catalogStore,
+            NullLogger<ObsOutputChannelBinder>.Instance, youtube: youtube);
+        await binder.StartAsync(CancellationToken.None);
+        RaiseStartEvent(eventKind, "Game");
+        RaiseStartEvent(eventKind, "Game");
+        await binder.WaitPendingAsync();
+        await binder.StopAsync(CancellationToken.None);
+        youtube.Received(1).OnObsOutputStarted("UC1");
+    }
+
+    [TestCase("primary")]
+    [TestCase("aitum-suite")]
     [TestCase("aitum-multistream")]
     [TestCase("obs-output-state")]
     public async Task BoundOutputStart_SwitchesActiveChannelAndStartsConnection(string eventKind)

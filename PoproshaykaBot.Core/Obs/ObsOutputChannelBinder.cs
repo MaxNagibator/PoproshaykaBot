@@ -485,6 +485,12 @@ public sealed class ObsOutputChannelBinder(
                     targetChannel.DisplayName);
             }
 
+            if (platform == StreamingPlatform.YouTube && activeChannel?.Key == targetChannel.Key
+                && targetChannel.MonitoringEnabled && platformRegistry?.Find(platform) is not { IsEnabled: false })
+            {
+                youtube?.OnObsOutputStarted(targetChannel.ChannelId);
+            }
+
             if (connectionController is null)
             {
                 continue;

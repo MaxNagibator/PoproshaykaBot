@@ -356,6 +356,7 @@ public class YouTubeLiveBroadcastClientTests
               "items": [
                 {
                   "id": "vid-meta",
+                  "statistics": { "concurrentViewers": "73" },
                   "snippet": {
                     "channelId": "UC0000000000000000000001",
                     "channelTitle": "MainChannel",
@@ -379,6 +380,7 @@ public class YouTubeLiveBroadcastClientTests
         {
             Assert.That(broadcasts, Has.Count.EqualTo(1));
             Assert.That(broadcasts[0].Description, Is.EqualTo("Описание стрима"));
+            Assert.That(broadcasts[0].DiscoveredViewers, Is.EqualTo(73));
             Assert.That(broadcasts[0].PrivacyStatus, Is.EqualTo("unlisted"));
             Assert.That(broadcasts[0].ScheduledStartTimeUtc, Is.EqualTo(new DateTimeOffset(2026, 11, 15, 17, 30, 0, TimeSpan.Zero)));
         });
