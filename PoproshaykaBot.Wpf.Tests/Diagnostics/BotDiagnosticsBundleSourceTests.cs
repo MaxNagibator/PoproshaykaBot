@@ -190,6 +190,8 @@ public class BotDiagnosticsBundleSourceTests
                         .And.Contain("videos.list – вызовов 9, единиц 9")
                         .And.Contain("отказов по авторизации или квоте – 2 (оценка по 1 единице)")
                         .And.Contain("InnerTube.RateLimited – 2")
+                        .And.Contain("Увеличенные паузы в пустом чате с запуска приложения – gRPC 4, REST 7")
+                        .And.Contain("Интервал чтения чата 00:00:30")
                         .And.Contain("InnerTube – 00:03:00")
                         .And.Contain("сигналы запуска OBS для поиска эфира 0")
                         .And.Contain("Предотвращено повторных действий в чате с запуска приложения: 3"));
@@ -758,8 +760,10 @@ public class BotDiagnosticsBundleSourceTests
                 42,
                 1,
                 0,
+                PollingInterval: TimeSpan.FromSeconds(30),
                 TransportTime: new Dictionary<YouTubeChatTransport, TimeSpan> { [YouTubeChatTransport.InnerTube] = TimeSpan.FromMinutes(3) },
-                TransportReasons: new Dictionary<string, int> { ["InnerTube.RateLimited"] = 2 });
+                TransportReasons: new Dictionary<string, int> { ["InnerTube.RateLimited"] = 2 },
+                IdleGrpcDelays: 4, IdleRestDelays: 7);
     }
 
     private sealed class StubYouTubeQuotaGovernor : IYouTubeQuotaGovernor

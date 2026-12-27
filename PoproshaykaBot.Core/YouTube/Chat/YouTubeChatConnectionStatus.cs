@@ -54,6 +54,8 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     private int _reconnectAttempt;
     private TimeSpan? _pollingInterval;
     private int _consecutiveRapidCloses;
+    private int _idleGrpcDelays;
+    private int _idleRestDelays;
     private string? _loggedChatDisabledVideoId;
 
     internal bool IsConnected => _state == ConnectionState.Connected;
@@ -192,12 +194,20 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         }
     }
 
-    internal void RecordTransportBatch(TimeSpan pollingInterval)
+    internal void RecordTransportBatch(TimeSpan pollingInterval, bool extendedForIdle = false)
     {
         lock (sync)
         {
             _reconnectAttempt = 0;
             _pollingInterval = pollingInterval > TimeSpan.Zero ? pollingInterval : null;
+            if (extendedForIdle && _transport == YouTubeChatTransport.GrpcStream)
+            {
+                _idleGrpcDelays++;
+            }
+            else if (extendedForIdle && _transport == YouTubeChatTransport.RestPolling)
+            {
+                _idleRestDelays++;
+            }
         }
     }
 
@@ -308,7 +318,9 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
                 _lastSubscriptionRestoredAt,
                 durations,
                 new Dictionary<string, int>(_reasons, StringComparer.Ordinal),
-                _changedAt);
+                _changedAt,
+                _idleGrpcDelays,
+                _idleRestDelays);
         }
     }
 

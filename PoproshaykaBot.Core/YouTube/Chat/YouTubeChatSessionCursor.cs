@@ -30,6 +30,8 @@ internal sealed class YouTubeChatSessionCursor(
 
     public int EmptyRestPages { get; private set; }
 
+    public int EmptyGrpcStreams { get; set; }
+
     public CursorBatchResult ProcessBatch(YouTubeLiveChatBatch batch)
     {
         var result = FilterBatch(batch);
@@ -184,6 +186,7 @@ internal sealed class YouTubeChatSessionCursor(
     public void ResetAfterInvalidToken(DateTimeOffset newBoundaryUtc)
     {
         EmptyRestPages = 0;
+        EmptyGrpcStreams = 0;
         PageToken = null;
         CursorToken = null;
         HasTransitionedToLive = false;
@@ -224,6 +227,7 @@ internal sealed class YouTubeChatSessionCursor(
         }
 
         EmptyRestPages = 0;
+        EmptyGrpcStreams = 0;
         if (IsCompatible(ActiveTransport, nextTransport))
         {
             ActiveTransport = nextTransport;

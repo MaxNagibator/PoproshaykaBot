@@ -636,6 +636,9 @@ internal sealed class YouTubeChatIngestionService
             : _chatReader.ReadBatchesAsync(target, candidateCursorToken, maxBatches, streamCt);
 
         var transitionCommitted = false;
+        var previousEmptyStreams = cursor.EmptyGrpcStreams;
+        cursor.EmptyGrpcStreams = 0;
+        var idleStream = selectedTransport == YouTubeChatTransportKind.OfficialGrpc;
         var origin = _readSession.GetOrigin(broadcast, cursor.LiveChatId);
 
         await foreach (var batch in batches.WithCancellation(streamCt).ConfigureAwait(false))
@@ -674,10 +677,13 @@ internal sealed class YouTubeChatIngestionService
                 return new(TimeSpan.Zero, RefreshSnapshot: false);
             }
 
+            idleStream &= batch.Items.Count == 0 && batch.OfflineAtUtc is null
+                && !string.IsNullOrWhiteSpace(batch.NextCursor?.Value ?? batch.NextPageToken);
             lastPollingInterval = selectedTransport == YouTubeChatTransportKind.OfficialRest
-                ? GetRestInterval(batch.PollingInterval, cursor.EmptyRestPages)
+                ? GetIdleInterval(batch.PollingInterval, cursor.EmptyRestPages)
                 : batch.PollingInterval;
-            _status.RecordTransportBatch(lastPollingInterval);
+            _status.RecordTransportBatch(lastPollingInterval,
+                lastPollingInterval > MinimumRestInterval && lastPollingInterval > batch.PollingInterval);
 
             if (batchOutcome.SawChatEnded)
             {
@@ -713,6 +719,13 @@ internal sealed class YouTubeChatIngestionService
             var grpcInterval = lastPollingInterval > MinimumStreamReconnectFloor
                 ? lastPollingInterval
                 : MinimumStreamReconnectFloor;
+            if (idleStream && (transitionCommitted || candidateCursorToken is not null) && elapsed >= RapidCloseThreshold)
+            {
+                cursor.EmptyGrpcStreams = previousEmptyStreams + 1;
+                var previousInterval = grpcInterval;
+                grpcInterval = GetIdleInterval(grpcInterval, cursor.EmptyGrpcStreams);
+                _status.RecordTransportBatch(grpcInterval, grpcInterval > previousInterval);
+            }
             var remainingFloor = MinimumStreamReconnectFloor - elapsed;
             return new(remainingFloor > TimeSpan.Zero ? remainingFloor : grpcInterval, RefreshSnapshot: false);
         }
@@ -724,10 +737,9 @@ internal sealed class YouTubeChatIngestionService
             RefreshSnapshot: false);
     }
 
-    private static TimeSpan GetRestInterval(TimeSpan serverInterval, int emptyPages)
+    private static TimeSpan GetIdleInterval(TimeSpan serverInterval, int emptyReads)
     {
-        // Увеличиваем паузу только при непрерывной серии пустых страниц с курсором.
-        var floor = emptyPages switch
+        var floor = emptyReads switch
         {
             <= 1 => MinimumRestInterval,
             2 => TimeSpan.FromSeconds(10),

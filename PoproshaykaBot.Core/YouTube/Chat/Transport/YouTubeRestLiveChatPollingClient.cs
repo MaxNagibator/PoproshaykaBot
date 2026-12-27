@@ -12,7 +12,8 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     YouTubeChatReaderOptions? readerOptions = null)
     : IYouTubeLiveChatPollingClient
 {
-    private const int DefaultPageSize = 200;
+    private const int InitialPageSize = 200;
+    private const int ContinuationPageSize = 2000;
     private const int MinimumRestPollingMs = 5_000;
 
     private readonly bool _retainRawPayloads = readerOptions?.RetainRawPayloads == true;
@@ -35,7 +36,8 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
         using (lease)
         using (var client = httpClientFactory.CreateClient(YouTubeEndpoints.BotApiHttpClient))
         {
-            var uri = $"youtube/v3/liveChat/messages?liveChatId={Uri.EscapeDataString(liveChatId)}&part=id,snippet,authorDetails&maxResults={DefaultPageSize}";
+            var pageSize = string.IsNullOrEmpty(pageToken) ? InitialPageSize : ContinuationPageSize;
+            var uri = $"youtube/v3/liveChat/messages?liveChatId={Uri.EscapeDataString(liveChatId)}&part=id,snippet,authorDetails&maxResults={pageSize}";
 
             if (!string.IsNullOrEmpty(pageToken))
             {

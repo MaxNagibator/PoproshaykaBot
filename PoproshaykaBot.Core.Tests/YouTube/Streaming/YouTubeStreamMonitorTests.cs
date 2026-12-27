@@ -17,6 +17,7 @@ using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.Tests.Server.Endpoints;
+using PoproshaykaBot.Core.Tests.YouTube.Quota;
 using PoproshaykaBot.Core.YouTube;
 using PoproshaykaBot.Core.YouTube.Auth;
 using PoproshaykaBot.Core.YouTube.Chat;
@@ -1753,6 +1754,7 @@ public class YouTubeStreamMonitorTests
         await _broadcastClient.Received(2).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
     }
 
+    [Category("YouTubeQuotaBench")]
     [TestCase(null, false, 1)]
     [TestCase(0, true, 1)]
     [TestCase(73, true, 0)]
@@ -1785,6 +1787,11 @@ public class YouTubeStreamMonitorTests
         }
 
         Assert.That(calls, Is.EqualTo(12));
+        if (viewers is > 0)
+        {
+            await YouTubeQuotaBenchTests.ReportAsync("Поиск эфира, час простоя", "Текущий",
+                calls, calls * YouTubeQuotaCosts.MonitoringPollUnits);
+        }
         await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
         _broadcastClient.GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>())
             .Returns(new YouTubeVideoLiveSample("vid", "Live", _clock.UtcNow, null, 100));

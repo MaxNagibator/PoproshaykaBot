@@ -202,6 +202,7 @@ public sealed class ObsOutputChannelBinderTests
         }
     }
 
+    [Category("YouTubeQuotaBench")]
     [TestCase("primary")]
     [TestCase("aitum-suite")]
     public async Task Active_monitored_youtube_channel_receives_one_start_per_bound_output(string eventKind)

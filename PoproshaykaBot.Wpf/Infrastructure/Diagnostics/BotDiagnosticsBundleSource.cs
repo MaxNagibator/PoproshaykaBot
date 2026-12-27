@@ -538,6 +538,11 @@ public sealed class BotDiagnosticsBundleSource(
             if (ytChat.TransportTime is { } durations && ytChat.TransportReasons is { } reasons)
             {
                 builder.AppendLine($"  Чтение с запуска приложения, последний выбор транспорта {Moment(ytChat.LastTransportChangeUtc)}");
+                builder.AppendLine($"  Увеличенные паузы в пустом чате с запуска приложения – gRPC {ytChat.IdleGrpcDelays}, REST {ytChat.IdleRestDelays}");
+                if (ytChat.PollingInterval is { } interval)
+                {
+                    builder.AppendLine($"  Интервал чтения чата {interval:c}");
+                }
                 foreach (var (transport, elapsed) in durations.OrderBy(static pair => pair.Key))
                 {
                     builder.AppendLine($"    {transport} – {elapsed:c}");
