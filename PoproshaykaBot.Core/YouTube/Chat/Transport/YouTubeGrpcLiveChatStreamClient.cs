@@ -97,7 +97,7 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
 
                     if (ShouldCommitOnError(classified.Kind))
                     {
-                        lease.Commit("liveChatMessages.streamList");
+                        lease.Commit("liveChatMessages.streamList", classified.Kind);
                     }
 
                     throw classified;
@@ -122,6 +122,7 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
     private static bool ShouldCommitOnError(YouTubeApiErrorKind kind)
     {
         return kind is YouTubeApiErrorKind.InvalidPageToken
+            or YouTubeApiErrorKind.Unauthorized
             or YouTubeApiErrorKind.LiveChatEnded
             or YouTubeApiErrorKind.BadRequest
             or YouTubeApiErrorKind.Forbidden

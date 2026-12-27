@@ -4,7 +4,6 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
 using System.Globalization;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -285,13 +284,10 @@ internal sealed class YouTubeLiveBroadcastClient(
                 }
 
                 var apiEx = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, UpdateOperationName);
+                lease.Commit(UpdateOperationName, apiEx.Kind);
                 if (apiEx.Kind == YouTubeApiErrorKind.QuotaExceeded)
                 {
                     lease.MarkExhaustedFromServer();
-                }
-                else if (response.StatusCode != HttpStatusCode.Unauthorized)
-                {
-                    lease.Commit("liveBroadcasts.update");
                 }
 
                 return YouTubeBroadcastUpdateResult.Failure(apiEx.Kind, FormatUpdateErrorMessage(apiEx));
@@ -375,12 +371,8 @@ internal sealed class YouTubeLiveBroadcastClient(
                     return body;
                 }
 
-                if (response.StatusCode != HttpStatusCode.Unauthorized)
-                {
-                    lease.Commit(operation);
-                }
-
                 var apiEx = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, operation);
+                lease.Commit(operation, apiEx.Kind);
                 if (apiEx.Kind == YouTubeApiErrorKind.QuotaExceeded)
                 {
                     lease.MarkExhaustedFromServer();

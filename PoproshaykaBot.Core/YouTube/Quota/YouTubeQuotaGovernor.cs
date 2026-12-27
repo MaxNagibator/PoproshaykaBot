@@ -189,8 +189,10 @@ internal sealed class YouTubeQuotaGovernor(
         }
     }
 
-    internal void Commit(string projectKey, DateOnly leaseDate, PlatformAuthRole role, YouTubeQuotaCategory category, int cost, string? method)
+    internal void Commit(string projectKey, DateOnly leaseDate, PlatformAuthRole role, YouTubeQuotaCategory category,
+        int reserved, string? method, bool minimumOnly)
     {
+        var cost = minimumOnly ? 1 : reserved;
         EnsureHydrated();
 
         var settings = settingsStore.Load();
@@ -208,14 +210,15 @@ internal sealed class YouTubeQuotaGovernor(
 
             if (bucket.PacificDate == leaseDate)
             {
-                bucket.ReservedUnits = Math.Max(0, bucket.ReservedUnits - cost);
+                bucket.ReservedUnits = Math.Max(0, bucket.ReservedUnits - reserved);
             }
 
             bucket.CommittedUnits += cost;
             if (method is not null)
             {
                 var usage = bucket.Methods.GetValueOrDefault(method);
-                bucket.Methods[method] = new((usage?.Calls ?? 0) + 1, (usage?.Units ?? 0) + cost);
+                bucket.Methods[method] = new((usage?.Calls ?? 0) + 1, (usage?.Units ?? 0) + cost,
+                    (usage?.MinimumCostCalls ?? 0) + (minimumOnly ? 1 : 0));
             }
 
             if (role == PlatformAuthRole.Bot)
@@ -319,7 +322,8 @@ internal sealed class YouTubeQuotaGovernor(
                                 or "liveChatMessages.insert (poll)" or "liveChatMessages.transition"
                                 or "liveChatMessages.delete" or "liveChatBans.insert")
                         {
-                            bucketState.Methods[method] = usage;
+                            bucketState.Methods[method] = usage.MinimumCostCalls >= 0 && usage.MinimumCostCalls <= usage.Calls
+                                ? usage : usage with { MinimumCostCalls = 0 };
                             remaining -= usage.Units;
                         }
                     }

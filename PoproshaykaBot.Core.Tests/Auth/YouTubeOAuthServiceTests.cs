@@ -699,6 +699,7 @@ public sealed class YouTubeOAuthServiceTests
             Assert.That(ex.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
             Assert.That(ex.IsPermanentRejection, Is.EqualTo(expectedPermanent));
             Assert.That(status.ExhaustedByServer, Is.EqualTo(reason == "quotaExceeded"));
+            Assert.That(status.Methods!["channels.list"].MinimumCostCalls, Is.EqualTo(reason == "quotaExceeded" ? 1 : 0));
             Assert.That(status.CategoryUnits![YouTubeQuotaCategory.ChannelAndBroadcastInfo], Is.EqualTo(1));
             Assert.That(status.BotCommittedUnits, Is.EqualTo(1));
             Assert.That(status.ReservedUnits, Is.Zero);

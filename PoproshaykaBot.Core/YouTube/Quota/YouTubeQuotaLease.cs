@@ -1,4 +1,5 @@
 ﻿using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.YouTube.Client;
 
 namespace PoproshaykaBot.Core.YouTube.Quota;
 
@@ -41,14 +42,15 @@ public sealed class YouTubeQuotaLease : IDisposable
 
     public void Commit() => Commit(null);
 
-    internal void Commit(string? method)
+    internal void Commit(string? method, YouTubeApiErrorKind error = YouTubeApiErrorKind.None)
     {
         if (Interlocked.CompareExchange(ref _state, 1, 0) != 0 || _governor is null)
         {
             return;
         }
 
-        _governor.Commit(_projectKey, _pacificDate, _role, _category, Cost, method);
+        var minimumOnly = error is YouTubeApiErrorKind.Unauthorized or YouTubeApiErrorKind.QuotaExceeded;
+        _governor.Commit(_projectKey, _pacificDate, _role, _category, Cost, method, minimumOnly);
     }
 
     public void Refund()

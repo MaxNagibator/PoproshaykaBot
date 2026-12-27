@@ -602,6 +602,10 @@ public sealed class BotDiagnosticsBundleSource(
                     foreach (var (method, usage) in methods.OrderByDescending(static pair => pair.Value.Units).ThenBy(static pair => pair.Key, StringComparer.Ordinal))
                     {
                         builder.AppendLine($"    {method} – вызовов {usage.Calls}, единиц {usage.Units}");
+                        if (usage.MinimumCostCalls > 0)
+                        {
+                            builder.AppendLine($"      Из них отказов по авторизации или квоте – {usage.MinimumCostCalls} (оценка по 1 единице)");
+                        }
                         total -= usage.Units;
                     }
                 }

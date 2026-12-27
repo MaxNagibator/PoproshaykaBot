@@ -175,7 +175,7 @@ public class YouTubeLiveBroadcastClientTests
     }
 
     [Test]
-    public void Unauthorized_Refunds_Quota_Lease()
+    public void Unauthorized_Counts_One_Channel_Lookup()
     {
         var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
         {
@@ -188,7 +188,8 @@ public class YouTubeLiveBroadcastClientTests
         Assert.Multiple(() =>
         {
             Assert.That(ex!.Kind, Is.EqualTo(YouTubeApiErrorKind.Unauthorized));
-            Assert.That(quota.CommittedUnits, Is.EqualTo(0));
+            Assert.That(quota.CommittedUnits, Is.EqualTo(1));
+            Assert.That(quota.Methods!["channels.list"].MinimumCostCalls, Is.EqualTo(1));
             Assert.That(quota.ReservedUnits, Is.EqualTo(0));
         });
     }
@@ -441,7 +442,7 @@ public class YouTubeLiveBroadcastClientTests
     }
 
     [Test]
-    public async Task UpdateBroadcastMetadata_Unauthorized_Refunds_Quota_Lease()
+    public async Task UpdateBroadcastMetadata_Unauthorized_Counts_One_Attempt()
     {
         var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
         {
@@ -459,7 +460,8 @@ public class YouTubeLiveBroadcastClientTests
             Assert.That(result.IsSuccess, Is.False);
             Assert.That(result.ErrorKind, Is.EqualTo(YouTubeApiErrorKind.Unauthorized));
             Assert.That(result.ErrorMessage, Does.Contain("авторизации"));
-            Assert.That(quota.CommittedUnits, Is.EqualTo(0));
+            Assert.That(quota.CommittedUnits, Is.EqualTo(1));
+            Assert.That(quota.Methods!["liveBroadcasts.update"].MinimumCostCalls, Is.EqualTo(1));
             Assert.That(quota.ReservedUnits, Is.EqualTo(0));
         });
     }
@@ -510,7 +512,7 @@ public class YouTubeLiveBroadcastClientTests
             Assert.That(quotaExceeded.ErrorKind, Is.EqualTo(YouTubeApiErrorKind.QuotaExceeded));
             Assert.That(quotaExceeded.ErrorMessage, Is.EqualTo("Исчерпана квота YouTube API"));
             Assert.That(quota.ExhaustedByServer, Is.True);
-            Assert.That(quota.BroadcasterCommittedUnits, Is.EqualTo(YouTubeLiveBroadcastClient.YouTubeQuotaCost * 2));
+            Assert.That(quota.BroadcasterCommittedUnits, Is.EqualTo(YouTubeLiveBroadcastClient.YouTubeQuotaCost * 2 + 1));
         });
     }
 

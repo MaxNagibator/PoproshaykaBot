@@ -21,7 +21,7 @@ public sealed record YouTubeQuotaStatus(
     IReadOnlyDictionary<string, YouTubeMethodUsage>? Methods = null,
     int DuplicateWrites = 0);
 
-public sealed record YouTubeMethodUsage(int Calls, int Units);
+public sealed record YouTubeMethodUsage(int Calls, int Units, int MinimumCostCalls = 0);
 
 public sealed record YouTubeQuotaDay(
     DateOnly PacificDate,

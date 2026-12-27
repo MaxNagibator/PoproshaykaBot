@@ -94,8 +94,6 @@ public sealed class ChatPlatformActionsTests
                 }}}}
                 """);
             var factory = Substitute.For<IHttpClientFactory>();
-            factory.CreateClient(YouTubeEndpoints.BroadcasterApiHttpClient).Returns(_ =>
-                new HttpClient(handler, disposeHandler: false) { BaseAddress = new("https://www.googleapis.com/") });
 
             var channels = new PlatformChannelRegistry();
             var authorization = new TwitchChannelAuthorization(new AccountsStore(filePath: FilePath("accounts.json")), catalog, channels, target);
@@ -108,6 +106,19 @@ public sealed class ChatPlatformActionsTests
 
             var pollTarget = requests.GetYouTubePollTarget();
             Assert.That(pollTarget?.LiveChatId, Is.EqualTo("live-chat"));
+            using var authHandler = new BroadcasterYouTubeAuthHandler(Substitute.For<IPlatformAuthService>(),
+                NullLogger<BroadcasterYouTubeAuthHandler>.Instance, accounts) { InnerHandler = handler };
+            factory.CreateClient(YouTubeEndpoints.BroadcasterApiHttpClient).Returns(_ =>
+                new HttpClient(authHandler, disposeHandler: false) { BaseAddress = YouTubeEndpoints.RestApiBaseUri });
+            var moderation = new ChatModerationTarget(pollTarget!.Channel, "Канал", "live-chat", "viewer", "message");
+            Assert.That(await requests.ApplyAsync(moderation, ChatModerationRequestKind.Ban, CancellationToken.None),
+                Is.EqualTo(ChatModerationOutcome.Denied));
+            Assert.That(await SubmitAsync(pollTarget), Is.EqualTo(ChatModerationOutcome.Denied));
+            Assert.That(handler.Requests, Is.Empty);
+            Assert.That(governor.CaptureDiagnostics().CommittedUnits, Is.Zero);
+            Assert.That(governor.CaptureDiagnostics().ReservedUnits, Is.Zero);
+            factory.CreateClient(YouTubeEndpoints.BroadcasterApiHttpClient).Returns(_ =>
+                new HttpClient(handler, disposeHandler: false) { BaseAddress = YouTubeEndpoints.RestApiBaseUri });
             var confirmed = await SubmitAsync(pollTarget!);
             Assert.That(confirmed, Is.EqualTo(ChatModerationOutcome.Confirmed));
             if (!start)

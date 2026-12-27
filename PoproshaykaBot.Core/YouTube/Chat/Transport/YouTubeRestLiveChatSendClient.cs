@@ -1,7 +1,6 @@
 ﻿using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -91,14 +90,10 @@ internal sealed class YouTubeRestLiveChatSendClient(
                 if (!response.IsSuccessStatusCode)
                 {
                     var apiException = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, OperationName);
-
+                    lease.Commit(OperationName, apiException.Kind);
                     if (apiException.Kind == YouTubeApiErrorKind.QuotaExceeded)
                     {
-                        quotaGovernor.MarkExhaustedFromServer(role);
-                    }
-                    else if (response.StatusCode != HttpStatusCode.Unauthorized)
-                    {
-                        lease.Commit("liveChatMessages.insert");
+                        lease.MarkExhaustedFromServer();
                     }
 
                     throw apiException;

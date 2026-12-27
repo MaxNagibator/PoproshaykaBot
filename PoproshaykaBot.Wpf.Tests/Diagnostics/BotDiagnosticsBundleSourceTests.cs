@@ -188,6 +188,7 @@ public class BotDiagnosticsBundleSourceTests
                         Does.Contain("PlatformAuthorizationRefreshed: публикаций 1, сбоев 0"));
                     Assert.That(entries["bot-snapshot.txt"], Does.Contain("liveChatMessages.streamList – вызовов 1, единиц 5")
                         .And.Contain("videos.list – вызовов 9, единиц 9")
+                        .And.Contain("отказов по авторизации или квоте – 2 (оценка по 1 единице)")
                         .And.Contain("InnerTube.RateLimited – 2")
                         .And.Contain("InnerTube – 00:03:00")
                         .And.Contain("сигналы запуска OBS для поиска эфира 0")
@@ -802,7 +803,7 @@ public class BotDiagnosticsBundleSourceTests
                 PreviousDay: new(new(2026, 11, 14), 10_000, 9, 0, 9, true,
                     new DateTimeOffset(2026, 11, 15, 10, 59, 0, TimeSpan.FromHours(3)),
                     new Dictionary<YouTubeQuotaCategory, int> { [YouTubeQuotaCategory.StreamMonitoring] = 9 },
-                    new Dictionary<string, YouTubeMethodUsage> { ["videos.list"] = new(9, 9) }),
+                    new Dictionary<string, YouTubeMethodUsage> { ["videos.list"] = new(9, 9, 2) }),
                 Methods: new Dictionary<string, YouTubeMethodUsage> { ["liveChatMessages.streamList"] = new(1, 5) },
                 DuplicateWrites: 3);
     }

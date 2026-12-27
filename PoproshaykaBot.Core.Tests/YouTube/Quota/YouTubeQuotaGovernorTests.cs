@@ -3,6 +3,7 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.YouTube;
+using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
 
 namespace PoproshaykaBot.Core.Tests.YouTube.Quota;
@@ -74,6 +75,9 @@ public class YouTubeQuotaGovernorTests
         using var send = ReserveOrFail(PlatformAuthRole.Bot, YouTubeQuotaPriority.CommandReply, 20, YouTubeQuotaCategory.ChatSend);
         send.Commit("liveChatMessages.insert");
         send.Commit("liveChatMessages.insert");
+        using var rejected = ReserveOrFail(PlatformAuthRole.Bot, YouTubeQuotaPriority.CommandReply, 20, YouTubeQuotaCategory.ChatSend);
+        rejected.Commit("liveChatMessages.insert", YouTubeApiErrorKind.Unauthorized);
+        Assert.That(_governor.CaptureDiagnostics().ReservedUnits, Is.Zero);
         _governor.MarkExhaustedFromServer(PlatformAuthRole.Bot);
         var exhaustedAt = _clock.UtcNow;
         _clock.UtcNow = exhaustedAt.AddDays(1);
@@ -89,11 +93,12 @@ public class YouTubeQuotaGovernorTests
         {
             Assert.That(status.PreviousDay!.PacificDate, Is.EqualTo(new DateOnly(2026, 11, 15)));
             Assert.That(status.PreviousDay.LastChangeUtc, Is.EqualTo(exhaustedAt));
-            Assert.That(status.PreviousDay.Methods!["liveChatMessages.insert"].Calls, Is.EqualTo(1));
-            Assert.That(status.PreviousDay.Methods["liveChatMessages.insert"].Units, Is.EqualTo(20));
+            Assert.That(status.PreviousDay.Methods!["liveChatMessages.insert"].Calls, Is.EqualTo(2));
+            Assert.That(status.PreviousDay.Methods["liveChatMessages.insert"].Units, Is.EqualTo(21));
+            Assert.That(status.PreviousDay.Methods["liveChatMessages.insert"].MinimumCostCalls, Is.EqualTo(1));
             Assert.That(status.Methods!["videos.list"].Units, Is.EqualTo(1));
             Assert.That(status.Methods, Has.Count.EqualTo(1));
-            Assert.That(status.PreviousDay.CategoryUnits[YouTubeQuotaCategory.ChatSend], Is.EqualTo(20));
+            Assert.That(status.PreviousDay.CategoryUnits[YouTubeQuotaCategory.ChatSend], Is.EqualTo(21));
             Assert.That(status.PreviousDay.ExhaustedByServer, Is.True);
             Assert.That(status.ExhaustedByServer, Is.False);
             Assert.That(status.CommittedUnits, Is.EqualTo(1));

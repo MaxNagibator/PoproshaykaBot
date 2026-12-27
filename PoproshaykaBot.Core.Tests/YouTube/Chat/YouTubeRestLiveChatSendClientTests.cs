@@ -111,7 +111,7 @@ public class YouTubeRestLiveChatSendClientTests
     }
 
     [Test]
-    public void InsertMessageAsync_On_401_Clears_Bot_Token_And_Refunds_Quota_Lease()
+    public void InsertMessageAsync_On_401_Clears_Bot_Token_And_Counts_Minimum_Cost()
     {
         using var handler = new StubHttpHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
         {
@@ -130,9 +130,33 @@ public class YouTubeRestLiveChatSendClientTests
         {
             Assert.That(ex!.Kind, Is.EqualTo(YouTubeApiErrorKind.Unauthorized));
             Assert.That(botAccount.AccessToken, Is.Empty);
-            Assert.That(diagnostics.CommittedUnits, Is.Zero);
+            Assert.That(diagnostics.CommittedUnits, Is.EqualTo(1));
             Assert.That(diagnostics.ReservedUnits, Is.Zero);
         });
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Polling_Only_Counts_Unauthorized_When_YouTube_Responded(bool hasToken)
+    {
+        if (!hasToken)
+        {
+            _accountsStore.TryClearAccessToken(PlatformAuthRole.Bot, "bot-token-1");
+        }
+        var calls = 0;
+        using var handler = new StubHttpHandler((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        });
+        var client = new YouTubeRestLiveChatPollingClient(CreateFactory(handler), _quotaGovernor);
+        var error = Assert.ThrowsAsync<YouTubeApiException>(() =>
+            client.ListMessagesAsync("chat", null, CancellationToken.None));
+        var status = _quotaGovernor.CaptureDiagnostics();
+        Assert.That(error!.Kind, Is.EqualTo(YouTubeApiErrorKind.Unauthorized));
+        Assert.That(calls, Is.EqualTo(hasToken ? 1 : 0));
+        Assert.That(status.CommittedUnits, Is.EqualTo(calls));
+        Assert.That(status.ReservedUnits, Is.Zero);
     }
 
     [Test]
@@ -154,7 +178,8 @@ public class YouTubeRestLiveChatSendClientTests
         {
             Assert.That(ex!.Kind, Is.EqualTo(YouTubeApiErrorKind.QuotaExceeded));
             Assert.That(diagnostics.ExhaustedByServer, Is.True);
-            Assert.That(diagnostics.CommittedUnits, Is.Zero);
+            Assert.That(diagnostics.CommittedUnits, Is.EqualTo(1));
+            Assert.That(diagnostics.Methods!["liveChatMessages.insert"].MinimumCostCalls, Is.EqualTo(1));
             Assert.That(diagnostics.ReservedUnits, Is.Zero);
         });
     }
@@ -204,7 +229,10 @@ public class YouTubeRestLiveChatSendClientTests
         });
     }
 
-    private YouTubeRestLiveChatSendClient CreateClient(StubHttpHandler innerHandler)
+    private YouTubeRestLiveChatSendClient CreateClient(StubHttpHandler innerHandler) =>
+        new(CreateFactory(innerHandler), _quotaGovernor);
+
+    private IHttpClientFactory CreateFactory(StubHttpHandler innerHandler)
     {
         var authService = new TestAuthService(_accountsStore);
         var authHandler = new BotYouTubeAuthHandler(authService, NullLogger<BotYouTubeAuthHandler>.Instance)
@@ -219,7 +247,7 @@ public class YouTubeRestLiveChatSendClientTests
         var factory = Substitute.For<IHttpClientFactory>();
         factory.CreateClient(YouTubeEndpoints.BotApiHttpClient).Returns(httpClient);
 
-        return new YouTubeRestLiveChatSendClient(factory, _quotaGovernor);
+        return factory;
     }
 
     private sealed class StubHttpHandler(

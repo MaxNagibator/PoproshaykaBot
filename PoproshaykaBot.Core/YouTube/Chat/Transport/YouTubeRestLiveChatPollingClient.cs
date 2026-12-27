@@ -1,7 +1,6 @@
 ﻿using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
-using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -77,12 +76,9 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    if (response.StatusCode != HttpStatusCode.Unauthorized)
-                    {
-                        lease.Commit("liveChatMessages.list");
-                    }
-
-                    throw YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, "liveChatMessages.list");
+                    var error = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, "liveChatMessages.list");
+                    lease.Commit("liveChatMessages.list", error.Kind);
+                    throw error;
                 }
 
                 lease.Commit("liveChatMessages.list");

@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
 using System.Net;
 using System.Net.Http.Headers;
@@ -56,13 +57,14 @@ public sealed class YouTubeChannelIdentityClient(
 
         using var lease = reservation;
         using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
-        lease?.Commit("channels.list");
         var content = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
         {
             var reason = TryExtractErrorReason(content);
-            if (reason is "quotaExceeded" or "dailyLimitExceeded")
+            var error = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, content, "channels.list");
+            lease?.Commit("channels.list", error.Kind);
+            if (error.Kind == YouTubeApiErrorKind.QuotaExceeded)
             {
                 lease?.MarkExhaustedFromServer();
             }
@@ -75,6 +77,7 @@ public sealed class YouTubeChannelIdentityClient(
             throw CreateApiException(response.StatusCode, reason);
         }
 
+        lease?.Commit("channels.list");
         var dto = JsonSerializer.Deserialize<YouTubeChannelsResponseDto>(content);
         var channel = dto?.Items?.FirstOrDefault();
         if (channel is null || string.IsNullOrWhiteSpace(channel.Id))

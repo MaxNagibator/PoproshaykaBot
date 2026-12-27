@@ -334,11 +334,27 @@ public sealed class ChatModerationRequests(
                    ? YouTubeEndpoints.BroadcasterApiHttpClient : YouTubeEndpoints.BotApiHttpClient))
         using (var request = createRequest())
         {
+            HttpResponseMessage response;
             try
             {
-                using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
+                response = await client.SendAsync(request, ct).ConfigureAwait(false);
+            }
+            catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.Unauthorized)
+            {
+                logger.LogWarning(ex, "Операция чата YouTube {Action} отменена до отправки из-за смены или отсутствия авторизации", action);
+                return ChatModerationOutcome.Denied;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                lease.Commit(method);
+                throw;
+            }
+
+            using (response)
+            {
                 if (response.IsSuccessStatusCode)
                 {
+                    lease.Commit(method);
                     if (onSuccess is not null)
                     {
                         await onSuccess(response).ConfigureAwait(false);
@@ -348,18 +364,16 @@ public sealed class ChatModerationRequests(
                 }
 
                 var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                if (YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, action).Kind == YouTubeApiErrorKind.QuotaExceeded)
+                var error = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, action);
+                lease.Commit(method, error.Kind);
+                if (error.Kind == YouTubeApiErrorKind.QuotaExceeded)
                 {
-                    quota.MarkExhaustedFromServer(actor.Role);
+                    lease.MarkExhaustedFromServer();
                     return ChatModerationOutcome.QuotaExhausted;
                 }
 
                 logger.LogWarning("Операция чата YouTube {Action} отклонена, HTTP {Status}", action, (int)response.StatusCode);
                 return ChatModerationOutcome.Denied;
-            }
-            finally
-            {
-                lease.Commit(method);
             }
         }
     }

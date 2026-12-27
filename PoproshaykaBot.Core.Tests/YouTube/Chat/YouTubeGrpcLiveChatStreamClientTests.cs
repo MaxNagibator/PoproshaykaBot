@@ -180,7 +180,7 @@ public class YouTubeGrpcLiveChatStreamClientTests
 
     [TestCase(null, "bot-grpc-token")]
     [TestCase("assigned-bot", "assigned-grpc-token")]
-    public void Unauthenticated_Status_Clears_Token_And_Refunds_Quota(string? contextId, string expectedToken)
+    public void Unauthenticated_Status_Clears_Token_And_Counts_Minimum_Cost(string? contextId, string expectedToken)
     {
         using var context = PlatformAuthRequestOptions.UseContext(contextId);
         var normalizedContextId = AuthContextIds.Normalize(contextId);
@@ -216,7 +216,8 @@ public class YouTubeGrpcLiveChatStreamClientTests
             Assert.That(ex!.Kind, Is.EqualTo(YouTubeApiErrorKind.Unauthorized));
             Assert.That(requestToken, Is.EqualTo(expectedToken));
             Assert.That(_authService.ClearedTokens, Is.EqualTo(new[] { (PlatformAuthRole.Bot, normalizedContextId, expectedToken) }));
-            Assert.That(quota.CommittedUnits, Is.EqualTo(0));
+            Assert.That(quota.CommittedUnits, Is.EqualTo(1));
+            Assert.That(quota.Methods!["liveChatMessages.streamList"].MinimumCostCalls, Is.EqualTo(1));
             Assert.That(quota.ReservedUnits, Is.EqualTo(0));
         });
     }
