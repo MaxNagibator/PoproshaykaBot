@@ -362,6 +362,52 @@ public sealed class PlatformAccountsSectionTests
     }
 
     [Test]
+    public async Task Account_edits_survive_switching_platforms_and_reopening_both_stores()
+    {
+        var catalogPath = Path.Combine(_dir.FullName, "channels.json");
+        var twitchPath = Path.Combine(_dir.FullName, "twitch.json");
+        var youtubePath = Path.Combine(_dir.FullName, "youtube.json");
+        new AccountsStore(filePath: twitchPath).SaveAll(
+            new() { UserId = "100", Login = "alpha", AccessToken = "tw-first" },
+            new() { UserId = "101", Login = "beta", AccessToken = "tw-second" });
+        new YouTubeAccountsStore(filePath: youtubePath).SaveAll("fixture",
+            new() { ChannelId = "UC1", ChannelTitle = "First", AccessToken = "yt-first" },
+            new() { ChannelId = "UC2", ChannelTitle = "Second", AccessToken = "yt-second" });
+
+        PlatformAccountsSectionViewModel Open()
+        {
+            var section = new PlatformAccountsSectionViewModel(new ChannelCatalogStore(filePath: catalogPath),
+                twitchAccountsStore: new AccountsStore(filePath: twitchPath),
+                youtubeAccountsStore: new YouTubeAccountsStore(filePath: youtubePath));
+            section.Load();
+            return section;
+        }
+
+        using (var section = Open())
+        {
+            foreach (var (platform, before, after) in new[]
+            {
+                (StreamingPlatform.Twitch, "tw-first", "tw-edited"),
+                (StreamingPlatform.YouTube, "yt-second", "yt-edited"),
+            })
+            {
+                section.SelectedPlatform = platform;
+                var grant = section.Accounts.SelectMany(account => account.Grants).Single(item => item.AccessTokenValue == before);
+                grant.AccessTokenValue = after;
+                await grant.SaveManualEditsCommand.ExecuteAsync(null);
+            }
+        }
+
+        using var reopened = Open();
+        reopened.SelectedPlatform = StreamingPlatform.YouTube;
+        Assert.That(reopened.Accounts.SelectMany(account => account.Grants).Select(grant => grant.AccessTokenValue),
+            Is.EquivalentTo(new[] { "yt-first", "yt-edited" }));
+        reopened.SelectedPlatform = StreamingPlatform.Twitch;
+        Assert.That(reopened.Accounts.SelectMany(account => account.Grants).Select(grant => grant.AccessTokenValue),
+            Is.EquivalentTo(new[] { "tw-edited", "tw-second" }));
+    }
+
+    [Test]
     public async Task Manual_save_preserves_rotated_tokens_resets_metadata_on_access_edit_and_detects_conflicts()
     {
         var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "ch-edit.json"));
