@@ -184,7 +184,7 @@ internal sealed class YouTubeChatIngestionHybridTests
         });
 
         await YouTubeQuotaBenchTests.ReportAsync("InnerTube, чтение и 429 без авторизации", "Текущий",
-            streamCalls, _quotaGovernor.CaptureDiagnostics().CommittedUnits, received.Count);
+            streamCalls, _quotaGovernor.CaptureDiagnostics().CommittedUnits, received.Count, period: "Эпизод");
         authWithoutBotToken.BotToken = "bot-token";
         await ingestion.RunSingleIterationAsync(CancellationToken.None);
 
@@ -288,7 +288,8 @@ internal sealed class YouTubeChatIngestionHybridTests
             Assert.That(ingestion.CaptureDiagnostics().ReceivedMessages, Is.EqualTo(1));
         });
         await YouTubeQuotaBenchTests.ReportAsync("Общий аккаунт, официальные идентификаторы", "Текущий",
-            grpcCalls, grpcCalls * YouTubeQuotaCosts.ChatReadUnits, (int)ingestion.CaptureDiagnostics().ReceivedMessages);
+            grpcCalls, grpcCalls * YouTubeQuotaCosts.ChatReadUnits, (int)ingestion.CaptureDiagnostics().ReceivedMessages,
+            period: "Эпизод");
     }
 
     [Test]

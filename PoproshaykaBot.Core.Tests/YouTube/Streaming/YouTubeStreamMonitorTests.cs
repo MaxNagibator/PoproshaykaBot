@@ -1790,7 +1790,7 @@ public partial class YouTubeStreamMonitorTests
         if (viewers is > 0)
         {
             await YouTubeQuotaBenchTests.ReportAsync("Поиск эфира, час простоя", "Текущий",
-                calls, calls * YouTubeQuotaCosts.MonitoringPollUnits);
+                calls, calls * YouTubeQuotaCosts.MonitoringPollUnits, period: "1 ч");
         }
         await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
         _broadcastClient.GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>())

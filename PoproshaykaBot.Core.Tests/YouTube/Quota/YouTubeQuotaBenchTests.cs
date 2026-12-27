@@ -21,10 +21,10 @@ public sealed class YouTubeQuotaBenchTests : YouTubeChatIngestionTestFixture
     private static readonly TimeSpan Duration = TimeSpan.FromMinutes(10);
 
     internal static Task ReportAsync(string scenario, string mode, int calls, int units,
-        int? delivered = null, double? maxSeconds = null) =>
+        int? delivered = null, double? maxSeconds = null, string period = "10 мин") =>
         TestContext.Out.WriteLineAsync("quota-bench " + JsonSerializer.Serialize(new
         {
-            scenario, mode, calls, units, delivered, maxSeconds,
+            scenario, mode, period, calls, units, delivered, maxSeconds,
         }));
 
     [Test]
@@ -87,7 +87,7 @@ public sealed class YouTubeQuotaBenchTests : YouTubeChatIngestionTestFixture
             var lag = _clock.UtcNow - burst;
             Assert.That(units, Is.EqualTo(handler.Requests.Count * YouTubeQuotaCosts.ChatReadUnits));
             await ReportAsync("REST, очередь из 900 сообщений", pageLimit.HasValue ? "200 за раз" : "Текущий",
-                handler.Requests.Count, units, received.Count, lag.TotalSeconds);
+                handler.Requests.Count, units, received.Count, lag.TotalSeconds, "До конца очереди");
             return (handler.Requests.Count, lag);
         }
     }
@@ -166,7 +166,7 @@ public sealed class YouTubeQuotaBenchTests : YouTubeChatIngestionTestFixture
                 worst = Math.Max(worst, result.MaxDelay);
             }
             await ReportAsync($"{source}, сумма за 30 сдвигов", grpcCap.HasValue ? "Прежний" : "Текущий",
-                calls, calls * YouTubeQuotaCosts.ChatReadUnits, 30 * 80, worst);
+                calls, calls * YouTubeQuotaCosts.ChatReadUnits, 30 * 80, worst, "30 × 10 мин");
             return calls;
         }
 

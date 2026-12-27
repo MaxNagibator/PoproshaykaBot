@@ -33,6 +33,7 @@ $rows = foreach ($test in $result.TestRun.Results.UnitTestResult) {
             [pscustomobject]@{
                 'Сценарий' = $item.scenario
                 'Режим' = $item.mode
+                'Период' = $item.period
                 'Запросы' = $item.calls
                 'Единицы' = $item.units
                 'Сообщения' = $item.delivered
@@ -44,8 +45,8 @@ $rows = foreach ($test in $result.TestRun.Results.UnitTestResult) {
 if (-not $rows) {
     throw "В результатах нет измерений. Проверьте $trx"
 }
-$rows = $rows | Sort-Object -Stable -Property 'Сценарий'
+$rows = $rows | Sort-Object -Property 'Сценарий', 'Режим', 'Период'
 $rows | Export-Csv -LiteralPath $csv -Encoding utf8BOM -UseCulture -NoTypeInformation
-Write-Host 'Модель без обращений к YouTube. Чат за 10 минут, очередь до последнего сообщения, поиск за час.'
+Write-Host 'Модель без обращений к YouTube. В таблице указаны запросы Data API и расчётные единицы квоты.'
 $rows | Format-Table -AutoSize -Wrap
 Write-Host "Результаты сохранены в $csv"

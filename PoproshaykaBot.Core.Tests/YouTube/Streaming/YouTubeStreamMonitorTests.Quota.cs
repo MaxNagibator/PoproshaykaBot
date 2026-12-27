@@ -50,8 +50,8 @@ public partial class YouTubeStreamMonitorTests
         var requests = handler.Requests.Count;
         var scenario = $"Четыре канала, в эфире {liveChannels}, ботов {(secondBot ? 2 : 1)}";
         await YouTubeQuotaBenchTests.ReportAsync(scenario, "По одному видео", videoIds.Count,
-            videoIds.Count * YouTubeQuotaCosts.MonitoringPollUnits);
-        await YouTubeQuotaBenchTests.ReportAsync(scenario, "Текущий", requests, status.CommittedUnits);
+            videoIds.Count * YouTubeQuotaCosts.MonitoringPollUnits, period: "1 ч");
+        await YouTubeQuotaBenchTests.ReportAsync(scenario, "Текущий", requests, status.CommittedUnits, period: "1 ч");
         Assert.That(requests, Is.EqualTo(expectedRequests));
         Assert.That(status.CommittedUnits, Is.EqualTo(requests));
         Assert.That(status.BotCommittedUnits, Is.EqualTo(requests));
