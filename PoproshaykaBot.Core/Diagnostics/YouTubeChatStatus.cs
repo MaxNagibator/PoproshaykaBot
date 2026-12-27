@@ -22,7 +22,10 @@ public sealed record YouTubeChatStatus(
     int ReconnectAttempt,
     TimeSpan? PollingInterval = null,
     DateTimeOffset? LastGapStartedAt = null,
-    DateTimeOffset? LastSubscriptionRestoredAt = null)
+    DateTimeOffset? LastSubscriptionRestoredAt = null,
+    IReadOnlyDictionary<YouTubeChatTransport, TimeSpan>? TransportTime = null,
+    IReadOnlyDictionary<string, int>? TransportReasons = null,
+    DateTimeOffset? LastTransportChangeUtc = null)
 {
     public ChatConnectionStatus ToChatConnectionStatus() =>
         new(State, Channel, ConnectedSince, LastMessageAt, Issue, LastGapStartedAt, LastSubscriptionRestoredAt);

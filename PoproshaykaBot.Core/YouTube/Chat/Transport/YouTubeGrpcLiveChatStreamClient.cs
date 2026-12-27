@@ -97,7 +97,7 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
 
                     if (ShouldCommitOnError(classified.Kind))
                     {
-                        lease.Commit();
+                        lease.Commit("liveChatMessages.streamList");
                     }
 
                     throw classified;
@@ -112,7 +112,7 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
                     break;
                 }
 
-                lease.Commit();
+                lease.Commit("liveChatMessages.streamList");
                 yield return MapResponse(call.ResponseStream.Current);
             }
         }

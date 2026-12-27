@@ -280,7 +280,7 @@ internal sealed class YouTubeLiveBroadcastClient(
 
                 if (response.IsSuccessStatusCode)
                 {
-                    lease.Commit();
+                    lease.Commit("liveBroadcasts.update");
                     return YouTubeBroadcastUpdateResult.Success();
                 }
 
@@ -291,7 +291,7 @@ internal sealed class YouTubeLiveBroadcastClient(
                 }
                 else if (response.StatusCode != HttpStatusCode.Unauthorized)
                 {
-                    lease.Commit();
+                    lease.Commit("liveBroadcasts.update");
                 }
 
                 return YouTubeBroadcastUpdateResult.Failure(apiEx.Kind, FormatUpdateErrorMessage(apiEx));
@@ -371,13 +371,13 @@ internal sealed class YouTubeLiveBroadcastClient(
 
                 if (response.IsSuccessStatusCode)
                 {
-                    lease.Commit();
+                    lease.Commit(operation);
                     return body;
                 }
 
                 if (response.StatusCode != HttpStatusCode.Unauthorized)
                 {
-                    lease.Commit();
+                    lease.Commit(operation);
                 }
 
                 var apiEx = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, operation);

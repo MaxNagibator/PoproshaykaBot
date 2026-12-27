@@ -79,13 +79,13 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
                 {
                     if (response.StatusCode != HttpStatusCode.Unauthorized)
                     {
-                        lease.Commit();
+                        lease.Commit("liveChatMessages.list");
                     }
 
                     throw YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, "liveChatMessages.list");
                 }
 
-                lease.Commit();
+                lease.Commit("liveChatMessages.list");
                 return MapResponse(body, _retainRawPayloads);
             }
         }

@@ -60,12 +60,12 @@ internal sealed class YouTubeRestLiveChatSendClient(
             }
             catch (HttpRequestException ex)
             {
-                lease.Commit();
+                lease.Commit("liveChatMessages.insert");
                 throw YouTubeErrorClassifier.FromTransportException(ex, OperationName);
             }
             catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
-                lease.Commit();
+                lease.Commit("liveChatMessages.insert");
                 throw YouTubeErrorClassifier.FromTransportException(ex, OperationName);
             }
 
@@ -79,12 +79,12 @@ internal sealed class YouTubeRestLiveChatSendClient(
                 }
                 catch (HttpRequestException ex)
                 {
-                    lease.Commit();
+                    lease.Commit("liveChatMessages.insert");
                     throw YouTubeErrorClassifier.FromTransportException(ex, OperationName);
                 }
                 catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
                 {
-                    lease.Commit();
+                    lease.Commit("liveChatMessages.insert");
                     throw YouTubeErrorClassifier.FromTransportException(ex, OperationName);
                 }
 
@@ -98,13 +98,13 @@ internal sealed class YouTubeRestLiveChatSendClient(
                     }
                     else if (response.StatusCode != HttpStatusCode.Unauthorized)
                     {
-                        lease.Commit();
+                        lease.Commit("liveChatMessages.insert");
                     }
 
                     throw apiException;
                 }
 
-                lease.Commit();
+                lease.Commit("liveChatMessages.insert");
                 return ParseSuccessResponse(body);
             }
         }

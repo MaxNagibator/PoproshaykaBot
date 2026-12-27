@@ -95,7 +95,7 @@ internal sealed class YouTubeChatIngestionService
         _logger = logger;
         _settingsStore = settingsStore;
         _compositeReader = chatReader as CompositeYouTubeLiveChatReader;
-        _status = new(_sync, eventBus, () => _disposed);
+        _status = new(_sync, eventBus, () => _disposed, timeProvider);
         _readSession = new(_sync, streamMonitor, eventBus, timeProvider);
         _batchProcessor = new(
             mapper,
@@ -497,6 +497,7 @@ internal sealed class YouTubeChatIngestionService
 
                 if (outcome.SwitchedToFallback)
                 {
+                    _status.RecordFallback($"InnerTube.{ex.Kind}");
                     return TimeSpan.FromSeconds(1);
                 }
 
@@ -613,7 +614,7 @@ internal sealed class YouTubeChatIngestionService
 
         lock (_sync)
         {
-            _status.OpenTransport(selectedTransport, _readSession.HasStarted);
+            _status.OpenTransport(selectedTransport, _readSession.HasStarted, target.RequiresOfficialMessageIds);
         }
 
         await _status.PublishIfChangedAsync(loopCt).ConfigureAwait(false);
@@ -860,6 +861,7 @@ internal sealed class YouTubeChatIngestionService
     private void SwitchToRestFallback(string reason)
     {
         _compositeReader?.SwitchToRestFallback();
+        _status.RecordFallback("gRPC.TransportUnsupported");
         _logger.LogWarning("YouTube чат: переключение на REST polling ({Reason}); повторная проба gRPC через 10 мин", reason);
     }
 
@@ -871,6 +873,7 @@ internal sealed class YouTubeChatIngestionService
 
         if (switchedToRest)
         {
+            _status.RecordFallback("gRPC.TransientError");
             _logger.LogWarning(
                 exception,
                 "YouTube чат: после серии сбоев gRPC включается резервный REST polling на 10 мин");

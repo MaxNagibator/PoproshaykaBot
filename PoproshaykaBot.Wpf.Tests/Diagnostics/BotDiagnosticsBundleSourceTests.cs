@@ -481,6 +481,11 @@ public class BotDiagnosticsBundleSourceTests
             Assert.That(snapshotEntry.Text, Does.Contain("запись заморожена до перезапуска"));
             Assert.That(snapshotEntry.Text, Does.Contain("локальная оценка за 2026-11-15 PT"));
             Assert.That(snapshotEntry.Text, Does.Contain("ChatRead=5, ChatSend=20, без категории=100"));
+            Assert.That(snapshotEntry.Text, Does.Contain("liveChatMessages.streamList – вызовов 1, единиц 5"));
+            Assert.That(snapshotEntry.Text, Does.Contain("InnerTube – 00:03:00"));
+            Assert.That(snapshotEntry.Text, Does.Contain("InnerTube.RateLimited – 2"));
+            Assert.That(snapshotEntry.Text, Does.Contain("Без разбивки по методам – единиц 120"));
+            Assert.That(snapshotEntry.Text, Does.Contain("videos.list – вызовов 9, единиц 9"));
             Assert.That(snapshotEntry.Text, Does.Contain("Предыдущие сутки: локальная оценка за 2026-11-14 PT"));
             Assert.That(snapshotEntry.Text, Does.Contain("2026-11-15T07:59:00.0000000+00:00, категории: StreamMonitoring=9, всего 9 из 10000"));
         }
@@ -743,7 +748,9 @@ public class BotDiagnosticsBundleSourceTests
                 DateTimeOffset.UtcNow.AddSeconds(-1),
                 42,
                 1,
-                0);
+                0,
+                TransportTime: new Dictionary<YouTubeChatTransport, TimeSpan> { [YouTubeChatTransport.InnerTube] = TimeSpan.FromMinutes(3) },
+                TransportReasons: new Dictionary<string, int> { ["InnerTube.RateLimited"] = 2 });
     }
 
     private sealed class StubYouTubeQuotaGovernor : IYouTubeQuotaGovernor
@@ -786,6 +793,8 @@ public class BotDiagnosticsBundleSourceTests
                 },
                 PreviousDay: new(new(2026, 11, 14), 10_000, 9, 0, 9, true,
                     new DateTimeOffset(2026, 11, 15, 10, 59, 0, TimeSpan.FromHours(3)),
-                    new Dictionary<YouTubeQuotaCategory, int> { [YouTubeQuotaCategory.StreamMonitoring] = 9 }));
+                    new Dictionary<YouTubeQuotaCategory, int> { [YouTubeQuotaCategory.StreamMonitoring] = 9 },
+                    new Dictionary<string, YouTubeMethodUsage> { ["videos.list"] = new(9, 9) }),
+                Methods: new Dictionary<string, YouTubeMethodUsage> { ["liveChatMessages.streamList"] = new(1, 5) });
     }
 }

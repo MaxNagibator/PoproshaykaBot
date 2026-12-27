@@ -76,6 +76,9 @@ public sealed class YouTubeChatIngestionTransportTests : YouTubeChatIngestionTes
         }
 
         await TestContext.Out.WriteLineAsync($"REST calls in 5 minutes: {calls}");
+        var status = ingestion.CaptureDiagnostics();
+        Assert.That(status.TransportTime![YouTubeChatTransport.RestPolling], Is.GreaterThanOrEqualTo(TimeSpan.FromMinutes(5)));
+        Assert.That(status.TransportReasons!["gRPC.TransportUnsupported"], Is.EqualTo(1));
         Assert.That(calls, Is.LessThanOrEqualTo(13));
         active = true;
         Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(serverInterval));

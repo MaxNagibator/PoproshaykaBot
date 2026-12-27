@@ -7,8 +7,36 @@ using PoproshaykaBot.Core.YouTube.Chat.Transport;
 
 namespace PoproshaykaBot.Core.YouTube.Chat;
 
-internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus, Func<bool> isDisposed)
+internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus, Func<bool> isDisposed, TimeProvider? clock = null)
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly Dictionary<YouTubeChatTransport, TimeSpan> _elapsed = [];
+    private readonly Dictionary<string, int> _reasons = new(StringComparer.Ordinal);
+    private DateTimeOffset? _startedAt;
+    private DateTimeOffset? _changedAt;
+    private YouTubeChatTransport _lastSelected;
+
+    private void Pause()
+    {
+        if (_startedAt is { } start)
+        {
+            var now = _clock.GetUtcNow();
+            if (now > start)
+            {
+                _elapsed[_transport] = _elapsed.GetValueOrDefault(_transport) + (now - start);
+            }
+            _startedAt = null;
+        }
+    }
+
+    internal void RecordFallback(string reason)
+    {
+        lock (sync)
+        {
+            Pause();
+            _reasons[reason] = _reasons.GetValueOrDefault(reason) + 1;
+        }
+    }
     private ConnectionState _state = ConnectionState.Disconnected;
     private ConnectionState _publishedState = ConnectionState.Disconnected;
     private YouTubeChatTransport _transport;
@@ -34,6 +62,8 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     {
         lock (sync)
         {
+            Pause();
+            _lastSelected = YouTubeChatTransport.None;
             _state = ConnectionState.Disconnected;
             _transport = YouTubeChatTransport.None;
             _issue = ChatReadIssue.None;
@@ -47,6 +77,8 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     {
         lock (sync)
         {
+            Pause();
+            _lastSelected = YouTubeChatTransport.None;
             _liveChatId = null;
             _connectedSince = null;
             _transport = YouTubeChatTransport.None;
@@ -74,6 +106,8 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         {
             if (newCursor)
             {
+                Pause();
+                _lastSelected = YouTubeChatTransport.None;
                 _connectedSince = null;
                 _lastGapStartedAt = null;
                 _lastSubscriptionRestoredAt = null;
@@ -89,6 +123,7 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     {
         lock (sync)
         {
+            Pause();
             if (issue != ChatReadIssue.WaitingForActiveBroadcast)
             {
                 RecordGapStart(now);
@@ -101,12 +136,27 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         }
     }
 
-    internal void OpenTransport(YouTubeChatTransportKind transport, bool ingestionStarted)
+    internal void OpenTransport(YouTubeChatTransportKind transport, bool ingestionStarted, bool sharedAccount = false)
     {
         var mappedTransport = MapTransport(transport);
 
         lock (sync)
         {
+            if (_lastSelected != mappedTransport)
+            {
+                Pause();
+                _changedAt = _clock.GetUtcNow();
+                if (_lastSelected != YouTubeChatTransport.None)
+                {
+                    var transition = $"{_lastSelected} -> {mappedTransport}";
+                    _reasons[transition] = _reasons.GetValueOrDefault(transition) + 1;
+                }
+                if (sharedAccount && _lastSelected == YouTubeChatTransport.None)
+                {
+                    _reasons["SharedAccount"] = _reasons.GetValueOrDefault("SharedAccount") + 1;
+                }
+                _lastSelected = mappedTransport;
+            }
             var needsConfirmation = !ingestionStarted || _transport != mappedTransport;
             if (_state == ConnectionState.Disconnected || (_state == ConnectionState.Connected && needsConfirmation))
             {
@@ -130,6 +180,7 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         {
             if (origin.IsCurrent)
             {
+                _startedAt ??= receivedAt;
                 _state = ConnectionState.Connected;
                 _issue = ChatReadIssue.None;
                 _connectedSince ??= receivedAt;
@@ -181,6 +232,7 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     {
         lock (sync)
         {
+            Pause();
             _reconnectAttempt++;
             RecordGapStart(now);
             _state = ConnectionState.Reconnecting;
@@ -202,6 +254,8 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     {
         lock (sync)
         {
+            Pause();
+            _lastSelected = YouTubeChatTransport.None;
             _state = ConnectionState.Disconnected;
             _transport = YouTubeChatTransport.None;
             _connectedSince = null;
@@ -230,6 +284,13 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     {
         lock (sync)
         {
+            var durations = new Dictionary<YouTubeChatTransport, TimeSpan>(_elapsed);
+            var now = _clock.GetUtcNow();
+            if (_startedAt is { } start && now >= start)
+            {
+                durations[_transport] = durations.GetValueOrDefault(_transport) + (now - start);
+            }
+
             return new(
                 _state,
                 _transport,
@@ -244,7 +305,10 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
                 _reconnectAttempt,
                 _transport == YouTubeChatTransport.None ? null : _pollingInterval,
                 _lastGapStartedAt,
-                _lastSubscriptionRestoredAt);
+                _lastSubscriptionRestoredAt,
+                durations,
+                new Dictionary<string, int>(_reasons, StringComparer.Ordinal),
+                _changedAt);
         }
     }
 

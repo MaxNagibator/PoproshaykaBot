@@ -533,6 +533,18 @@ public sealed class BotDiagnosticsBundleSource(
                 + $"сообщений {DiagnosticsFormat.Number(ytChat.ReceivedMessages)}, разрывов курсора {ytChat.GapCount}, "
                 + $"последнее сообщение {Moment(ytChat.LastMessageAt)}, начало разрыва {Moment(ytChat.LastGapStartedAt)}, "
                 + $"чат восстановлен {Moment(ytChat.LastSubscriptionRestoredAt)}");
+            if (ytChat.TransportTime is { } durations && ytChat.TransportReasons is { } reasons)
+            {
+                builder.AppendLine($"  Чтение с запуска приложения, последний выбор транспорта {Moment(ytChat.LastTransportChangeUtc)}");
+                foreach (var (transport, elapsed) in durations.OrderBy(static pair => pair.Key))
+                {
+                    builder.AppendLine($"    {transport} – {elapsed:c}");
+                }
+                foreach (var (reason, count) in reasons.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+                {
+                    builder.AppendLine($"    {reason} – {count}");
+                }
+            }
         }
         else
         {
@@ -581,12 +593,31 @@ public sealed class BotDiagnosticsBundleSource(
                 + $"бот {DiagnosticsFormat.Number(ytQuota.BotCommittedUnits)}, "
                 + $"ведущий {DiagnosticsFormat.Number(ytQuota.BroadcasterCommittedUnits)}, "
                 + $"сброс {Moment(ytQuota.NextResetAt)}{markerSuffix})");
+            void AppendMethods(int total, IReadOnlyDictionary<string, YouTubeMethodUsage>? methods)
+            {
+                if (methods is not null)
+                {
+                    foreach (var (method, usage) in methods.OrderByDescending(static pair => pair.Value.Units).ThenBy(static pair => pair.Key, StringComparer.Ordinal))
+                    {
+                        builder.AppendLine($"    {method} – вызовов {usage.Calls}, единиц {usage.Units}");
+                        total -= usage.Units;
+                    }
+                }
+
+                if (total > 0)
+                {
+                    builder.AppendLine($"    Без разбивки по методам – единиц {total}");
+                }
+            }
+
             builder.AppendLine("  " + Usage(ytQuota.PacificDate, ytQuota.LastChangeUtc, ytQuota.CommittedUnits, ytQuota.CategoryUnits));
+            AppendMethods(ytQuota.CommittedUnits, ytQuota.Methods);
             if (ytQuota.PreviousDay is { } previous)
             {
                 builder.AppendLine("  Предыдущие сутки: " + Usage(previous.PacificDate, previous.LastChangeUtc, previous.CommittedUnits, previous.CategoryUnits)
                     + $", всего {previous.CommittedUnits} из {previous.DailyBudget}, бот {previous.BotCommittedUnits}, ведущий {previous.BroadcasterCommittedUnits}, "
                     + $"исчерпание по ответу сервера: {YesNo(previous.ExhaustedByServer)}");
+                AppendMethods(previous.CommittedUnits, previous.Methods);
             }
             else
             {

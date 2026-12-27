@@ -17,7 +17,10 @@ public sealed record YouTubeQuotaStatus(
     bool CanWriteFile,
     IReadOnlyDictionary<YouTubeQuotaCategory, int>? CategoryUnits = null,
     DateTimeOffset? LastChangeUtc = null,
-    YouTubeQuotaDay? PreviousDay = null);
+    YouTubeQuotaDay? PreviousDay = null,
+    IReadOnlyDictionary<string, YouTubeMethodUsage>? Methods = null);
+
+public sealed record YouTubeMethodUsage(int Calls, int Units);
 
 public sealed record YouTubeQuotaDay(
     DateOnly PacificDate,
@@ -27,4 +30,5 @@ public sealed record YouTubeQuotaDay(
     int BroadcasterCommittedUnits,
     bool ExhaustedByServer,
     DateTimeOffset? LastChangeUtc,
-    IReadOnlyDictionary<YouTubeQuotaCategory, int> CategoryUnits);
+    IReadOnlyDictionary<YouTubeQuotaCategory, int> CategoryUnits,
+    IReadOnlyDictionary<string, YouTubeMethodUsage>? Methods = null);

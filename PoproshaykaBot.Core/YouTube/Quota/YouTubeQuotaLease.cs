@@ -39,14 +39,16 @@ public sealed class YouTubeQuotaLease : IDisposable
 
     public bool IsCommitted => Volatile.Read(ref _state) == 1;
 
-    public void Commit()
+    public void Commit() => Commit(null);
+
+    internal void Commit(string? method)
     {
         if (Interlocked.CompareExchange(ref _state, 1, 0) != 0 || _governor is null)
         {
             return;
         }
 
-        _governor.Commit(_projectKey, _pacificDate, _role, _category, Cost);
+        _governor.Commit(_projectKey, _pacificDate, _role, _category, Cost, method);
     }
 
     public void Refund()

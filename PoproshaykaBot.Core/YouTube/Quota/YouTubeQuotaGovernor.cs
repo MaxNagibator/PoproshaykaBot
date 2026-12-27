@@ -179,12 +179,13 @@ internal sealed class YouTubeQuotaGovernor(
                     && previous.PacificDate.DayNumber == window.PacificDate.DayNumber - 1
                     ? new YouTubeQuotaDay(previous.PacificDate, previous.DailyBudget, previous.CommittedUnits,
                         previous.BotCommittedUnits, previous.BroadcasterCommittedUnits, previous.ExhaustedByServer,
-                        previous.LastChangeUtc, BuildCategoryUnitsSnapshotLocked(previous))
-                    : null);
+                        previous.LastChangeUtc, BuildCategoryUnitsSnapshotLocked(previous), previous.CopyMethods())
+                    : null,
+                bucket.CopyMethods());
         }
     }
 
-    internal void Commit(string projectKey, DateOnly leaseDate, PlatformAuthRole role, YouTubeQuotaCategory category, int cost)
+    internal void Commit(string projectKey, DateOnly leaseDate, PlatformAuthRole role, YouTubeQuotaCategory category, int cost, string? method)
     {
         EnsureHydrated();
 
@@ -207,6 +208,11 @@ internal sealed class YouTubeQuotaGovernor(
             }
 
             bucket.CommittedUnits += cost;
+            if (method is not null)
+            {
+                var usage = bucket.Methods.GetValueOrDefault(method);
+                bucket.Methods[method] = new((usage?.Calls ?? 0) + 1, (usage?.Units ?? 0) + cost);
+            }
 
             if (role == PlatformAuthRole.Bot)
             {
@@ -298,6 +304,23 @@ internal sealed class YouTubeQuotaGovernor(
                     }
                 }
 
+                if (record.Methods is not null)
+                {
+                    var remaining = record.CommittedUnits;
+                    foreach (var (method, usage) in record.Methods)
+                    {
+                        if (usage is { Calls: > 0 } && usage.Calls <= usage.Units && usage.Units <= remaining
+                            && method is "channels.list" or "liveBroadcasts.list" or "videos.list" or "liveBroadcasts.update"
+                                or "liveChatMessages.list" or "liveChatMessages.streamList" or "liveChatMessages.insert"
+                                or "liveChatMessages.insert (poll)" or "liveChatMessages.transition"
+                                or "liveChatMessages.delete" or "liveChatBans.insert")
+                        {
+                            bucketState.Methods[method] = usage;
+                            remaining -= usage.Units;
+                        }
+                    }
+                }
+
                 target[key] = bucketState;
             }
         }
@@ -385,6 +408,7 @@ internal sealed class YouTubeQuotaGovernor(
                 BotCommittedUnits = bucket.BotCommittedUnits,
                 BroadcasterCommittedUnits = bucket.BroadcasterCommittedUnits,
                 CategoryUnits = categoryUnits,
+                Methods = bucket.CopyMethods(),
                 ExhaustedByServer = bucket.ExhaustedByServer,
                 UpdatedAtUtc = bucket.UpdatedAtUtc,
             };
@@ -418,6 +442,11 @@ internal sealed class YouTubeQuotaGovernor(
         public int BroadcasterCommittedUnits { get; set; }
 
         public Dictionary<YouTubeQuotaCategory, int> CategoryUnits { get; } = [];
+
+        public Dictionary<string, YouTubeMethodUsage> Methods { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, YouTubeMethodUsage>? CopyMethods() =>
+            Methods.Count == 0 ? null : new(Methods, StringComparer.Ordinal);
 
         public int ReservedUnits { get; set; }
 

@@ -56,7 +56,7 @@ public sealed class YouTubeChannelIdentityClient(
 
         using var lease = reservation;
         using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
-        lease?.Commit();
+        lease?.Commit("channels.list");
         var content = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)

@@ -1,6 +1,7 @@
 ﻿using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PoproshaykaBot.Core.Diagnostics;
 
 namespace PoproshaykaBot.Core.YouTube.Quota;
 
@@ -72,6 +73,8 @@ internal sealed class YouTubeQuotaProjectRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, int>? CategoryUnits { get; set; }
 
+    public Dictionary<string, YouTubeMethodUsage>? Methods { get; set; }
+
     [JsonPropertyName("exhaustedByServer")]
     public bool ExhaustedByServer { get; set; }
 
@@ -88,6 +91,7 @@ internal sealed class YouTubeQuotaProjectRecord
             BotCommittedUnits = BotCommittedUnits,
             BroadcasterCommittedUnits = BroadcasterCommittedUnits,
             CategoryUnits = CategoryUnits is null ? null : new Dictionary<string, int>(CategoryUnits, StringComparer.Ordinal),
+            Methods = Methods is null ? null : new(Methods, StringComparer.Ordinal),
             ExhaustedByServer = ExhaustedByServer,
             UpdatedAtUtc = UpdatedAtUtc,
         };

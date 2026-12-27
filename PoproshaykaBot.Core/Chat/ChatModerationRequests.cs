@@ -257,7 +257,8 @@ public sealed class ChatModerationRequests(
         }
 
         using var _ = PlatformAuthRequestOptions.UseContext(owner.ContextId, owner.AccountId);
-        return await SendYouTubeChatRequestAsync(owner, YouTubeQuotaCosts.ChatPollWriteUnits, createRequest, action, ct,
+        return await SendYouTubeChatRequestAsync(owner, YouTubeQuotaCosts.ChatPollWriteUnits,
+            closed ? "liveChatMessages.transition" : "liveChatMessages.insert (poll)", createRequest, action, ct,
             response => PublishYouTubePollResponseAsync(target, response, closed)).ConfigureAwait(false);
     }
 
@@ -296,12 +297,12 @@ public sealed class ChatModerationRequests(
     {
         var delete = kind == ChatModerationRequestKind.Delete;
         var cost = delete ? YouTubeQuotaCosts.ChatDeleteUnits : YouTubeQuotaCosts.ChatBanUnits;
-        return SendYouTubeChatRequestAsync(actor, cost, () => delete
+        return SendYouTubeChatRequestAsync(actor, cost, delete ? "liveChatMessages.delete" : "liveChatBans.insert", () => delete
             ? new(HttpMethod.Delete, $"youtube/v3/liveChat/messages?id={Uri.EscapeDataString(target.MessageId)}")
             : CreateYouTubeBan(target, kind), kind.ToString(), ct);
     }
 
-    private async Task<ChatModerationOutcome> SendYouTubeChatRequestAsync(ChatSenderAccount actor, int cost,
+    private async Task<ChatModerationOutcome> SendYouTubeChatRequestAsync(ChatSenderAccount actor, int cost, string method,
         Func<HttpRequestMessage> createRequest, string action, CancellationToken ct,
         Func<HttpResponseMessage, Task>? onSuccess = null)
     {
@@ -340,7 +341,7 @@ public sealed class ChatModerationRequests(
             }
             finally
             {
-                lease.Commit();
+                lease.Commit(method);
             }
         }
     }
