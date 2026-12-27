@@ -458,6 +458,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     internal sealed class LiveChatSuperChatDetailsDto
     {
         [JsonPropertyName("amountMicros")]
+        [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
         public long? AmountMicros { get; set; }
 
         [JsonPropertyName("currency")]
@@ -476,6 +477,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     internal sealed class LiveChatSuperStickerDetailsDto
     {
         [JsonPropertyName("amountMicros")]
+        [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
         public long? AmountMicros { get; set; }
 
         [JsonPropertyName("currency")]
@@ -503,6 +505,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     internal sealed class LiveChatFanFundingEventDetailsDto
     {
         [JsonPropertyName("amountMicros")]
+        [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
         public long? AmountMicros { get; set; }
 
         [JsonPropertyName("currency")]
@@ -614,6 +617,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
         public string? BanType { get; set; }
 
         [JsonPropertyName("banDurationSeconds")]
+        [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
         public long? BanDurationSeconds { get; set; }
     }
 

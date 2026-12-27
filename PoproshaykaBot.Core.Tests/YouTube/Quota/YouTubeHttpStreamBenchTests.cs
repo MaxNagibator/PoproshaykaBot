@@ -283,6 +283,45 @@ public sealed class YouTubeHttpStreamBenchTests : YouTubeChatIngestionTestFixtur
         Assert.That(_quotaGovernor.CaptureDiagnostics().CommittedUnits, Is.EqualTo(YouTubeQuotaCosts.ChatReadUnits));
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Monetary_events_and_temporary_ban_keep_the_cursor_and_do_not_trigger_a_paid_retry(bool streaming)
+    {
+        const string page = """
+            {"nextPageToken":"continue","items":[
+                {"id":"chat","snippet":{"type":"superChatEvent","superChatDetails":{"amountMicros":"1500000","currency":"USD"}}},
+                {"id":"sticker","snippet":{"type":"superStickerEvent","superStickerDetails":{"amountMicros":"2500000"}}},
+                {"id":"funding","snippet":{"type":"fanFundingEvent","fanFundingEventDetails":{"amountMicros":"3500000"}}},
+                {"id":"ban","snippet":{"type":"userBannedEvent","userBannedDetails":{"banType":"temporary","banDurationSeconds":"30","bannedUserDetails":{"channelId":"viewer"}}}},
+                {"id":"legacy","snippet":{"type":"superChatEvent","superChatDetails":{"amountMicros":4500000}}},
+                {"id":"next","snippet":{"type":"textMessageEvent","textMessageDetails":{"messageText":"Дальше"}}}
+            ]}
+            """;
+        using var handler = StubHttpMessageHandler.ReturnsJson(HttpStatusCode.OK, streaming ? $"[{page}]" : page);
+        var factory = Factory(handler);
+        YouTubeLiveChatBatch batch;
+        if (streaming)
+        {
+            var client = new YouTubeHttpLiveChatStreamClient(factory, _quotaGovernor);
+            await using var messages = client.StreamBatchesAsync("chat", null, CancellationToken.None).GetAsyncEnumerator();
+            Assert.That(await messages.MoveNextAsync(), Is.True);
+            batch = messages.Current;
+            Assert.That(await messages.MoveNextAsync(), Is.False);
+        }
+        else
+        {
+            var client = new YouTubeRestLiveChatPollingClient(factory, _quotaGovernor);
+            batch = await client.ListMessagesAsync("chat", null, CancellationToken.None);
+        }
+        Assert.That(batch.NextCursor?.Value, Is.EqualTo("continue"));
+        Assert.That(batch.Items.Where(item => item.Monetary is not null).Select(item => item.Monetary!.AmountValue),
+            Is.EqualTo(new[] { 1.5m, 2.5m, 3.5m, 4.5m }));
+        Assert.That(batch.Items[3].Moderation!.BanDuration, Is.EqualTo(TimeSpan.FromSeconds(30)));
+        Assert.That(batch.Items[^1].MessageText, Is.EqualTo("Дальше"));
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+        Assert.That(_quotaGovernor.CaptureDiagnostics().CommittedUnits, Is.EqualTo(YouTubeQuotaCosts.ChatReadUnits));
+    }
+
     private static IHttpClientFactory Factory(HttpMessageHandler handler)
     {
         var factory = Substitute.For<IHttpClientFactory>();
