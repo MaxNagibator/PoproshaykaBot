@@ -12,7 +12,8 @@ internal static class YouTubeApiRead
     }
 
     internal static async Task<string> SendForStringAsync(
-        HttpClient client, HttpRequestMessage request, string method, YouTubeQuotaLease lease, CancellationToken cancellationToken)
+        HttpClient client, HttpRequestMessage request, string method, YouTubeQuotaLease lease, CancellationToken cancellationToken,
+        bool readSuccessBody = true)
     {
         // ResponseHeadersRead позволяет учесть статус и квоту, даже если чтение тела оборвётся.
         // Сохраняем исходный таймаут HttpClient на весь запрос, включая получение тела.
@@ -23,7 +24,9 @@ internal static class YouTubeApiRead
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             await EnsureSuccessAsync(response, method, lease, cancellationToken, timeout.Token).ConfigureAwait(false);
             lease.Commit(method);
-            return await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            return readSuccessBody
+                ? await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false)
+                : string.Empty;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException
             || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))

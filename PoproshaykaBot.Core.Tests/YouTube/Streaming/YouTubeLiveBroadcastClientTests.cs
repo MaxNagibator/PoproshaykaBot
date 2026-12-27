@@ -3,6 +3,7 @@ using NSubstitute;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Tests.Polls;
+using PoproshaykaBot.Core.Tests.YouTube.Fixtures;
 using PoproshaykaBot.Core.YouTube;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
@@ -439,6 +440,22 @@ public class YouTubeLiveBroadcastClientTests
 
             Assert.That(quota.BroadcasterCommittedUnits, Is.EqualTo(2));
         });
+    }
+
+    [TestCase(HttpStatusCode.OK, YouTubeApiErrorKind.None)]
+    [TestCase(HttpStatusCode.Unauthorized, YouTubeApiErrorKind.Unauthorized)]
+    [Category("YouTubeQuotaBench")]
+    public async Task Update_with_interrupted_body_preserves_http_result_and_cost(HttpStatusCode status, YouTubeApiErrorKind kind)
+    {
+        var client = CreateClient(_ => new(status) { Content = new InterruptedContent() });
+        var result = await client.UpdateBroadcastMetadataAsync(new("vid-1", "Заголовок", null, null, null), null, CancellationToken.None);
+        var quota = _governor.CaptureDiagnostics();
+        Assert.That(_requests, Has.Count.EqualTo(1));
+        Assert.That(result.IsSuccess, Is.EqualTo(status == HttpStatusCode.OK));
+        Assert.That(result.ErrorKind, Is.EqualTo(kind));
+        Assert.That(quota.CommittedUnits, Is.EqualTo(1));
+        Assert.That(quota.Methods!["liveBroadcasts.update"].MinimumCostCalls, Is.EqualTo(status == HttpStatusCode.OK ? 0 : 1));
+        Assert.That(quota.ReservedUnits, Is.Zero);
     }
 
     [Test]

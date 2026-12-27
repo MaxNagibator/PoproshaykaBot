@@ -8,6 +8,7 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Tests.Polls;
+using PoproshaykaBot.Core.Tests.YouTube.Fixtures;
 using PoproshaykaBot.Core.YouTube;
 using PoproshaykaBot.Core.YouTube.Auth;
 using PoproshaykaBot.Core.YouTube.Quota;
@@ -704,6 +705,22 @@ public sealed class YouTubeOAuthServiceTests
             Assert.That(status.BotCommittedUnits, Is.EqualTo(1));
             Assert.That(status.ReservedUnits, Is.Zero);
         }
+    }
+
+    [Test]
+    [Category("YouTubeQuotaBench")]
+    public void Identity_with_interrupted_body_preserves_unauthorized_status_and_cost()
+    {
+        using var store = new YouTubeQuotaStore(NullLogger<YouTubeQuotaStore>.Instance, Path.Combine(_tempDir, "quota.json"));
+        var quota = new YouTubeQuotaGovernor(store, _settingsStore, _clock, NullLogger<YouTubeQuotaGovernor>.Instance);
+        var client = new YouTubeChannelIdentityClient(_httpFactory, _options, NullLogger<YouTubeChannelIdentityClient>.Instance, quota);
+        _handler.Responder = (_, _) => new(HttpStatusCode.Unauthorized) { Content = new InterruptedContent() };
+        var error = Assert.ThrowsAsync<YouTubeOAuthException>(() => client.GetOwnChannelAsync("token", PlatformAuthRole.Bot));
+        var status = quota.CaptureDiagnostics();
+        Assert.That(error!.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+        Assert.That(status.CommittedUnits, Is.EqualTo(1));
+        Assert.That(status.ReservedUnits, Is.Zero);
+        Assert.That(status.Methods!["channels.list"].MinimumCostCalls, Is.EqualTo(1));
     }
 
     [Test]

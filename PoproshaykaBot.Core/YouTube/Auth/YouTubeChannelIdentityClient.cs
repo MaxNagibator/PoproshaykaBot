@@ -55,29 +55,28 @@ public sealed class YouTubeChannelIdentityClient(
             throw new YouTubeOAuthException("Суточный бюджет YouTube исчерпан. Повторите проверку канала после сброса квоты.");
         }
 
-        using var lease = reservation;
-        using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
-        var content = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
+        using var lease = reservation ?? YouTubeQuotaLease.Empty;
+        string content;
+        try
         {
-            var reason = TryExtractErrorReason(content);
-            var error = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, content, "channels.list");
-            lease?.Commit("channels.list", error.Kind);
-            if (error.Kind == YouTubeApiErrorKind.QuotaExceeded)
+            content = await YouTubeApiRead.SendForStringAsync(client, request, "channels.list", lease, ct).ConfigureAwait(false);
+        }
+        catch (YouTubeApiException ex) when (ex.StatusCode is { } status)
+        {
+            if (ex.Kind == YouTubeApiErrorKind.QuotaExceeded)
             {
-                lease?.MarkExhaustedFromServer();
+                lease.MarkExhaustedFromServer();
             }
 
-            logger.LogWarning(
-                "YouTube Data API channels.list вернул {StatusCode} (reason={Reason})",
-                (int)response.StatusCode,
-                reason ?? "-");
-
-            throw CreateApiException(response.StatusCode, reason);
+            logger.LogWarning(ex, "YouTube Data API channels.list вернул {StatusCode} (reason={Reason})",
+                (int)status, ex.Reason ?? "-");
+            throw CreateApiException(status, ex.Reason);
         }
-
-        lease?.Commit("channels.list");
+        catch (YouTubeApiException ex)
+        {
+            logger.LogWarning(ex, "Не удалось получить сведения о канале YouTube");
+            throw new YouTubeOAuthException("Не удалось получить сведения о канале YouTube. Повторите проверку.", innerException: ex);
+        }
         var dto = JsonSerializer.Deserialize<YouTubeChannelsResponseDto>(content);
         var channel = dto?.Items?.FirstOrDefault();
         if (channel is null || string.IsNullOrWhiteSpace(channel.Id))
@@ -110,41 +109,6 @@ public sealed class YouTubeChannelIdentityClient(
             isPermanentRejection: isPermanentRejection);
     }
 
-    private static string? TryExtractErrorReason(string body)
-    {
-        if (string.IsNullOrWhiteSpace(body))
-        {
-            return null;
-        }
-
-        try
-        {
-            var dto = JsonSerializer.Deserialize<GoogleApiErrorEnvelopeDto>(body);
-            return dto?.Error?.Errors?.FirstOrDefault(static item => !string.IsNullOrWhiteSpace(item.Reason))?.Reason;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private sealed class GoogleApiErrorEnvelopeDto
-    {
-        [JsonPropertyName("error")]
-        public GoogleApiErrorBodyDto? Error { get; set; }
-    }
-
-    private sealed class GoogleApiErrorBodyDto
-    {
-        [JsonPropertyName("errors")]
-        public List<GoogleApiErrorItemDto>? Errors { get; set; }
-    }
-
-    private sealed class GoogleApiErrorItemDto
-    {
-        [JsonPropertyName("reason")]
-        public string? Reason { get; set; }
-    }
 
     private sealed class YouTubeChannelsResponseDto
     {

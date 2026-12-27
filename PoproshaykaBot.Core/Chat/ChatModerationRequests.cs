@@ -280,15 +280,14 @@ public sealed class ChatModerationRequests(
                 response => PublishYouTubePollResponseAsync(target, response, closed)), ct).ConfigureAwait(false);
     }
 
-    private async Task PublishYouTubePollResponseAsync(YouTubePollTarget target, HttpResponseMessage response, bool closed)
+    private async Task PublishYouTubePollResponseAsync(YouTubePollTarget target, string body, bool closed)
     {
         YouTubeLiveChatItem? item;
         try
         {
-            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             item = YouTubeRestLiveChatPollingClient.MapPollResponse(body);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        catch (JsonException ex)
         {
             logger.LogWarning(ex, "YouTube подтвердил действие, сведения об опросе не получены");
             return;
@@ -322,7 +321,7 @@ public sealed class ChatModerationRequests(
 
     private async Task<ChatModerationOutcome> SendYouTubeChatRequestAsync(ChatSenderAccount actor, int cost, string method,
         Func<HttpRequestMessage> createRequest, string action, CancellationToken ct,
-        Func<HttpResponseMessage, Task>? onSuccess = null)
+        Func<string, Task>? onSuccess = null)
     {
         if (!quota.TryReserve(actor.Role, YouTubeQuotaPriority.CommandReply, cost, out var lease, YouTubeQuotaCategory.ChatSend))
         {
@@ -334,47 +333,46 @@ public sealed class ChatModerationRequests(
                    ? YouTubeEndpoints.BroadcasterApiHttpClient : YouTubeEndpoints.BotApiHttpClient))
         using (var request = createRequest())
         {
-            HttpResponseMessage response;
+            string body;
             try
             {
-                response = await client.SendAsync(request, ct).ConfigureAwait(false);
+                body = await YouTubeApiRead.SendForStringAsync(client, request, method, lease, ct,
+                    readSuccessBody: onSuccess is not null).ConfigureAwait(false);
             }
-            catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.Unauthorized)
+            catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.Unauthorized && !lease.IsCommitted)
             {
                 logger.LogWarning(ex, "Операция чата YouTube {Action} отменена до отправки из-за смены или отсутствия авторизации", action);
                 return ChatModerationOutcome.Denied;
             }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
+            catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.QuotaExceeded)
             {
-                lease.Commit(method);
-                throw;
+                lease.MarkExhaustedFromServer();
+                return ChatModerationOutcome.QuotaExhausted;
             }
-
-            using (response)
+            catch (YouTubeApiException ex) when (ex.StatusCode is not null)
             {
-                if (response.IsSuccessStatusCode)
-                {
-                    lease.Commit(method);
-                    if (onSuccess is not null)
-                    {
-                        await onSuccess(response).ConfigureAwait(false);
-                    }
-
-                    return ChatModerationOutcome.Confirmed;
-                }
-
-                var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                var error = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, action);
-                lease.Commit(method, error.Kind);
-                if (error.Kind == YouTubeApiErrorKind.QuotaExceeded)
-                {
-                    lease.MarkExhaustedFromServer();
-                    return ChatModerationOutcome.QuotaExhausted;
-                }
-
-                logger.LogWarning("Операция чата YouTube {Action} отклонена, HTTP {Status}", action, (int)response.StatusCode);
+                logger.LogWarning(ex, "Операция чата YouTube {Action} отклонена, HTTP {Status}", action, (int)ex.StatusCode);
                 return ChatModerationOutcome.Denied;
             }
+            catch (YouTubeApiException ex) when (lease.IsCommitted && onSuccess is not null)
+            {
+                // Успех уже подтверждён заголовками. Повторно создавать или закрывать опрос нельзя.
+                logger.LogWarning(ex, "YouTube подтвердил действие, сведения об опросе не получены");
+                return ChatModerationOutcome.Confirmed;
+            }
+            catch (YouTubeApiException ex)
+            {
+                lease.Commit(method);
+                logger.LogWarning(ex, "Нет подтверждения операции чата YouTube {Action}", action);
+                return ChatModerationOutcome.Denied;
+            }
+
+            if (onSuccess is not null)
+            {
+                await onSuccess(body).ConfigureAwait(false);
+            }
+
+            return ChatModerationOutcome.Confirmed;
         }
     }
 

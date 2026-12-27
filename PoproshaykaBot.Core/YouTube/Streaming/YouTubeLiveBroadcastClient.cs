@@ -256,60 +256,21 @@ internal sealed class YouTubeLiveBroadcastClient(
             };
             httpRequest.Options.Set(PlatformAuthRequestOptions.ContextIdKey, AuthContextIds.Normalize(contextId));
 
-            HttpResponseMessage response;
-
             try
             {
-                response = await client.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+                // Для изменения эфира достаточно статуса. Обрыв тела после 2xx не отменяет запись.
+                await YouTubeApiRead.SendForStringAsync(client, httpRequest, UpdateOperationName, lease, cancellationToken,
+                    readSuccessBody: false).ConfigureAwait(false);
+                return YouTubeBroadcastUpdateResult.Success();
             }
             catch (YouTubeApiException ex)
             {
-                return YouTubeBroadcastUpdateResult.Failure(ex.Kind, FormatUpdateErrorMessage(ex));
-            }
-            catch (HttpRequestException ex)
-            {
-                var apiEx = YouTubeErrorClassifier.FromTransportException(ex, UpdateOperationName);
-                return YouTubeBroadcastUpdateResult.Failure(apiEx.Kind, FormatUpdateErrorMessage(apiEx));
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                var apiEx = YouTubeErrorClassifier.FromTransportException(ex, UpdateOperationName);
-                return YouTubeBroadcastUpdateResult.Failure(apiEx.Kind, FormatUpdateErrorMessage(apiEx));
-            }
-
-            using (response)
-            {
-                string body;
-
-                try
-                {
-                    body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (HttpRequestException ex)
-                {
-                    var transportEx = YouTubeErrorClassifier.FromTransportException(ex, UpdateOperationName);
-                    return YouTubeBroadcastUpdateResult.Failure(transportEx.Kind, FormatUpdateErrorMessage(transportEx));
-                }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    var transportEx = YouTubeErrorClassifier.FromTransportException(ex, UpdateOperationName);
-                    return YouTubeBroadcastUpdateResult.Failure(transportEx.Kind, FormatUpdateErrorMessage(transportEx));
-                }
-
-                if (response.IsSuccessStatusCode)
-                {
-                    lease.Commit("liveBroadcasts.update");
-                    return YouTubeBroadcastUpdateResult.Success();
-                }
-
-                var apiEx = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, UpdateOperationName);
-                lease.Commit(UpdateOperationName, apiEx.Kind);
-                if (apiEx.Kind == YouTubeApiErrorKind.QuotaExceeded)
+                if (ex.Kind == YouTubeApiErrorKind.QuotaExceeded && lease.IsCommitted)
                 {
                     lease.MarkExhaustedFromServer();
                 }
 
-                return YouTubeBroadcastUpdateResult.Failure(apiEx.Kind, FormatUpdateErrorMessage(apiEx));
+                return YouTubeBroadcastUpdateResult.Failure(ex.Kind, FormatUpdateErrorMessage(ex));
             }
         }
     }
