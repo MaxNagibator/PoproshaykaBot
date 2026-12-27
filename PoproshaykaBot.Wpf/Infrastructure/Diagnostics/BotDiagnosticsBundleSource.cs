@@ -540,7 +540,7 @@ public sealed class BotDiagnosticsBundleSource(
             if (ytChat.TransportTime is { } durations && ytChat.TransportReasons is { } reasons)
             {
                 builder.AppendLine($"  Чтение с запуска приложения, последний выбор транспорта {Moment(ytChat.LastTransportChangeUtc)}");
-                builder.AppendLine($"  Увеличенные паузы в пустом чате с запуска приложения – gRPC {ytChat.IdleGrpcDelays}, REST {ytChat.IdleRestDelays}, поток HTTP {ytChat.IdleHttpStreamDelays}");
+                builder.AppendLine($"  Увеличенные паузы без новых событий чата с запуска приложения – gRPC {ytChat.IdleGrpcDelays}, REST {ytChat.IdleRestDelays}, поток HTTP {ytChat.IdleHttpStreamDelays}");
                 builder.AppendLine($"  Сигналы закрытия или недоступности чата – {ytChat.EndedChatSignals}, запросы обновления эфира по ним – {ytChat.EndedChatRefreshes}");
                 if (ytChat.PollingInterval is { } interval)
                 {

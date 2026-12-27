@@ -13,6 +13,7 @@ internal sealed class YouTubeChatSessionCursor(
 {
     private readonly BoundedSeenMessageIdSet _seenIds = new(seenCapacity);
     private readonly BoundedSeenMessageIdSet _seenModerationIds = new(seenCapacity);
+    private (string Id, YouTubeLiveChatPoll Details)? _lastPoll;
 
     public string LiveChatId { get; } = liveChatId;
 
@@ -28,9 +29,11 @@ internal sealed class YouTubeChatSessionCursor(
 
     public int SeenCount => _seenIds.Count;
 
-    public int EmptyRestPages { get; private set; }
+    public bool LastBatchWasIdle { get; private set; }
 
-    public int EmptyOfficialStreams { get; set; }
+    public int IdleRestPages { get; private set; }
+
+    public int IdleOfficialStreams { get; set; }
 
     public CursorBatchResult ProcessBatch(YouTubeLiveChatBatch batch)
     {
@@ -119,10 +122,9 @@ internal sealed class YouTubeChatSessionCursor(
         var isEnded = (batch.OfflineAtUtc is not null && !batch.HasContinuation)
             || batch.Items.Any(static item => item.Kind == YouTubeLiveChatItemKind.ChatEnded);
 
-        EmptyRestPages = ActiveTransport == YouTubeChatTransportKind.OfficialRest
-            && batch.Items.Count == 0 && !isEnded
-            && batch.HasContinuation
-            ? EmptyRestPages + 1
+        LastBatchWasIdle = ObserveIdleBatch(batch);
+        IdleRestPages = ActiveTransport == YouTubeChatTransportKind.OfficialRest && LastBatchWasIdle
+            ? IdleRestPages + 1
             : 0;
 
         if (isEnded)
@@ -147,6 +149,34 @@ internal sealed class YouTubeChatSessionCursor(
         {
             HasTransitionedToLive = true;
         }
+    }
+
+    private bool ObserveIdleBatch(YouTubeLiveChatBatch batch)
+    {
+        var previous = _lastPoll;
+        _lastPoll = null;
+        if (!batch.HasContinuation || !ActiveTransport.IsOfficial())
+        {
+            return false;
+        }
+
+        // YouTube прикладывает activePollItem и к страницам без новых сообщений.
+        if (batch.Items is not [{ Poll: { IsClosed: false } poll } item])
+        {
+            return batch.Items.Count == 0;
+        }
+
+        _lastPoll = (item.Id, poll);
+        return previous is { } last && last.Id == item.Id
+            && last.Details.Question == poll.Question && last.Details.Options.SequenceEqual(poll.Options);
+    }
+
+    private void ResetIdleState()
+    {
+        _lastPoll = null;
+        LastBatchWasIdle = false;
+        IdleRestPages = 0;
+        IdleOfficialStreams = 0;
     }
 
     public YouTubeChatCursorToken? GetCursorTokenFor(YouTubeChatTransportKind nextTransport, YouTubeChatMode nextMode)
@@ -185,8 +215,7 @@ internal sealed class YouTubeChatSessionCursor(
 
     public void ResetAfterInvalidToken(DateTimeOffset newBoundaryUtc)
     {
-        EmptyRestPages = 0;
-        EmptyOfficialStreams = 0;
+        ResetIdleState();
         PageToken = null;
         CursorToken = null;
         HasTransitionedToLive = false;
@@ -226,8 +255,7 @@ internal sealed class YouTubeChatSessionCursor(
             return false;
         }
 
-        EmptyRestPages = 0;
-        EmptyOfficialStreams = 0;
+        ResetIdleState();
         if (IsCompatible(ActiveTransport, nextTransport))
         {
             ActiveTransport = nextTransport;

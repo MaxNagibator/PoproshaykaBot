@@ -269,6 +269,55 @@ public sealed class YouTubeQuotaBenchTests : YouTubeChatIngestionTestFixture
         }
     }
 
+    [TestCase("vote")]
+    [TestCase("closed")]
+    [TestCase("message")]
+    [TestCase("new-poll")]
+    public async Task Grpc_resets_idle_interval_on_poll_activity_even_if_the_last_batch_is_unchanged(string activity)
+    {
+        var start = _clock.UtcNow;
+        var poll = TextItem("poll", start, "Дальше?") with
+        {
+            Kind = YouTubeLiveChatItemKind.Poll,
+            Poll = new("Дальше?", [new("Да", 0)], false),
+        };
+        var change = activity switch
+        {
+            "vote" => poll with { Poll = new("Дальше?", [new("Да", 1)], false) },
+            "closed" => poll with { Poll = poll.Poll with { IsClosed = true } },
+            "message" => TextItem("viewer", start.AddSeconds(1), "Да"),
+            _ => poll with { Id = "another" },
+        };
+        var delivered = new List<string>();
+        using var sub = _eventBus.Subscribe<RawChatMessageReceived>(message => delivered.Add(message.Message.Message));
+        var sequence = 0;
+        var changed = false;
+        using var ingestion = CreateIngestion(new Stream(Connect), Substitute.For<IYouTubeLiveChatPollingClient>());
+        foreach (var seconds in new[] { 5, 5, 10, 20, 30 })
+        {
+            var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+            Assert.That(delay.TotalSeconds, Is.EqualTo(seconds));
+            _clock.UtcNow += delay;
+        }
+        Assert.That(delivered, Has.Count.EqualTo(1));
+        changed = true;
+        Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(Interval));
+        Assert.That(delivered, Has.Count.EqualTo(activity == "vote" ? 1 : 2));
+        Assert.That(ingestion.CaptureDiagnostics().IdleGrpcDelays, Is.EqualTo(3));
+
+        IEnumerable<YouTubeLiveChatBatch> Connect(string? token)
+        {
+            Assert.That(token, Is.EqualTo(sequence == 0 ? null : $"cursor-{sequence}"));
+            if (changed)
+            {
+                yield return new(activity == "message" ? [poll, change] : [change], $"cursor-{++sequence}", Interval, null);
+            }
+            _clock.UtcNow = _clock.UtcNow.AddSeconds(10);
+            var currentPoll = changed && activity != "message" ? change : poll;
+            yield return new(currentPoll.Poll?.IsClosed == true ? [] : [currentPoll], $"cursor-{++sequence}", Interval, null);
+        }
+    }
+
     private sealed class Stream(Func<string?, IEnumerable<YouTubeLiveChatBatch>> connect) : IYouTubeLiveChatStreamClient
     {
         public async IAsyncEnumerable<YouTubeLiveChatBatch> StreamBatchesAsync(string liveChatId, string? pageToken,

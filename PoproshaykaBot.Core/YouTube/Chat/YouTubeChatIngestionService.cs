@@ -656,8 +656,8 @@ internal sealed class YouTubeChatIngestionService
             : _chatReader.ReadBatchesAsync(target, candidateCursorToken, maxBatches, streamCt);
 
         var transitionCommitted = false;
-        var previousEmptyStreams = cursor.ActiveTransport == selectedTransport ? cursor.EmptyOfficialStreams : 0;
-        cursor.EmptyOfficialStreams = 0;
+        var previousIdleStreams = cursor.ActiveTransport == selectedTransport ? cursor.IdleOfficialStreams : 0;
+        cursor.IdleOfficialStreams = 0;
         var idleStream = selectedTransport.IsOfficialStream();
         var origin = _readSession.GetOrigin(broadcast, cursor.LiveChatId);
 
@@ -697,9 +697,9 @@ internal sealed class YouTubeChatIngestionService
                 return new(TimeSpan.Zero, RefreshSnapshot: false);
             }
 
-            idleStream &= batch.Items.Count == 0 && batch.HasContinuation;
+            idleStream &= cursor.LastBatchWasIdle;
             lastPollingInterval = selectedTransport == YouTubeChatTransportKind.OfficialRest
-                ? GetIdleInterval(batch.PollingInterval, cursor.EmptyRestPages)
+                ? GetIdleInterval(batch.PollingInterval, cursor.IdleRestPages)
                 : batch.PollingInterval;
             _status.RecordTransportBatch(lastPollingInterval,
                 lastPollingInterval > MinimumRestInterval && lastPollingInterval > batch.PollingInterval);
@@ -740,9 +740,9 @@ internal sealed class YouTubeChatIngestionService
                 : MinimumStreamReconnectFloor;
             if (idleStream && (transitionCommitted || candidateCursorToken is not null) && elapsed >= RapidCloseThreshold)
             {
-                cursor.EmptyOfficialStreams = previousEmptyStreams + 1;
+                cursor.IdleOfficialStreams = previousIdleStreams + 1;
                 var previousInterval = streamInterval;
-                streamInterval = GetIdleInterval(streamInterval, cursor.EmptyOfficialStreams);
+                streamInterval = GetIdleInterval(streamInterval, cursor.IdleOfficialStreams);
                 _status.RecordTransportBatch(streamInterval, streamInterval > previousInterval);
             }
             var remainingFloor = MinimumStreamReconnectFloor - elapsed;
@@ -756,9 +756,9 @@ internal sealed class YouTubeChatIngestionService
             RefreshSnapshot: false);
     }
 
-    private static TimeSpan GetIdleInterval(TimeSpan serverInterval, int emptyReads)
+    private static TimeSpan GetIdleInterval(TimeSpan serverInterval, int idleReads)
     {
-        var floor = emptyReads switch
+        var floor = idleReads switch
         {
             <= 1 => MinimumRestInterval,
             2 => TimeSpan.FromSeconds(10),

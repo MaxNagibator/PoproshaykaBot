@@ -20,12 +20,15 @@ namespace PoproshaykaBot.Core.Tests.YouTube.Quota;
 [TestFixture, Category("YouTubeQuotaBench")]
 public sealed class YouTubeHttpStreamBenchTests : YouTubeChatIngestionTestFixture
 {
-    [TestCase(true, 120, 40)]
-    [TestCase(false, 22, 17)]
-    public async Task Grpc_blocked_http_stream_vs_polling_on_the_same_events(bool active, int polls, int streams)
+    [TestCase("messages", 120, 40)]
+    [TestCase("quiet", 22, 17)]
+    [TestCase("poll", 23, 17)]
+    [TestCase("voting", 120, 40)]
+    public async Task Grpc_blocked_http_stream_vs_polling_on_the_same_events(string traffic, int polls, int streams)
     {
         var start = _clock.UtcNow;
-        var expected = Enumerable.Range(0, active ? 120 : 0).Select(i => $"event-{i}").ToList();
+        var hasPoll = traffic is "poll" or "voting";
+        var expected = Enumerable.Range(0, traffic == "messages" ? 120 : 0).Select(i => $"event-{i}").ToList();
         await ReplayAsync(false, polls);
         await ReplayAsync(true, streams);
 
@@ -58,7 +61,25 @@ public sealed class YouTubeHttpStreamBenchTests : YouTubeChatIngestionTestFixtur
                     authorDetails = new { channelId = "UCviewer", displayName = "Viewer" },
                 });
                 offset = available;
-                var batch = new { nextPageToken = $"cursor+/{calls}=", items };
+                var activePollItem = hasPoll ? new
+                {
+                    id = "poll",
+                    snippet = new
+                    {
+                        type = "pollEvent",
+                        publishedAt = start.AddSeconds(1),
+                        pollDetails = new
+                        {
+                            metadata = new
+                            {
+                                questionText = "Дальше?",
+                                options = new[] { new { optionText = "Да", tally = traffic == "voting" ? calls.ToString() : "0" } },
+                            },
+                        },
+                    },
+                    authorDetails = new { channelId = ChannelId, displayName = "Owner" },
+                } : null;
+                var batch = new { nextPageToken = $"cursor+/{calls}=", items, activePollItem };
                 return new(HttpStatusCode.OK) { Content = streaming ? JsonContent.Create(new[] { batch }) : JsonContent.Create(batch) };
             };
             var factory = Factory(handler);
@@ -75,14 +96,30 @@ public sealed class YouTubeHttpStreamBenchTests : YouTubeChatIngestionTestFixtur
             }
 
             var units = _quotaGovernor.CaptureDiagnostics().CommittedUnits - before;
-            await YouTubeQuotaBenchTests.ReportAsync($"gRPC недоступен, {(active ? "активный чат" : "тишина")}",
+            var scenario = traffic switch
+            {
+                "messages" => "активный чат",
+                "poll" => "опрос без изменений",
+                "voting" => "новые голоса",
+                _ => "тишина",
+            };
+            await YouTubeQuotaBenchTests.ReportAsync($"gRPC недоступен, {scenario}",
                 streaming ? "HTTP streamList" : "REST list", calls, units, received.Count);
-            Assert.That(received, Is.EqualTo(expected));
+            if (hasPoll)
+            {
+                Assert.That(received, Has.Count.EqualTo(1));
+                Assert.That(received[0], Does.Contain("Дальше?"));
+            }
+            else
+            {
+                Assert.That(received, Is.EqualTo(expected));
+            }
             Assert.That(calls, Is.EqualTo(requests));
             Assert.That(units, Is.EqualTo(calls * YouTubeQuotaCosts.ChatReadUnits));
             var status = ingestion.CaptureDiagnostics();
             Assert.That(status.Transport, Is.EqualTo(streaming ? YouTubeChatTransport.HttpStream : YouTubeChatTransport.RestPolling));
-            Assert.That(status.IdleHttpStreamDelays, Is.EqualTo(streaming && !active ? streams - 1 : 0));
+            var idleDelays = traffic switch { "quiet" => streams - 1, "poll" => streams - 2, _ => 0 };
+            Assert.That(status.IdleHttpStreamDelays, Is.EqualTo(streaming ? idleDelays : 0));
             Assert.That(status.TransportReasons!["gRPC.TransportUnsupported"], Is.EqualTo(1));
         }
     }

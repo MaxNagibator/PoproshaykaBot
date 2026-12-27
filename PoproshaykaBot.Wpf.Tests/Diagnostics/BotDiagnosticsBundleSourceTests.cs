@@ -190,7 +190,7 @@ public class BotDiagnosticsBundleSourceTests
                         .And.Contain("videos.list – вызовов 9, единиц 9")
                         .And.Contain("отказов по авторизации или квоте – 2 (оценка по 1 единице)")
                         .And.Contain("InnerTube.RateLimited – 2")
-                        .And.Contain("Увеличенные паузы в пустом чате с запуска приложения – gRPC 4, REST 7, поток HTTP 2")
+                        .And.Contain("Увеличенные паузы без новых событий чата с запуска приложения – gRPC 4, REST 7, поток HTTP 2")
                         .And.Contain("Сигналы закрытия или недоступности чата – 5, запросы обновления эфира по ним – 1")
                         .And.Contain("Интервал чтения чата 00:00:30")
                         .And.Contain("InnerTube – 00:03:00")
