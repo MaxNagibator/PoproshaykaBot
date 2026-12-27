@@ -499,7 +499,7 @@ internal sealed class YouTubeChatIngestionService
             {
                 if (outcome.ResetCursorOnly)
                 {
-                    return await HandleInvalidPageTokenAsync(broadcast, cursor, channelLabel, ct).ConfigureAwait(false);
+                    return await HandleInvalidPageTokenAsync(broadcast, cursor, selectedTransport, channelLabel, ex, ct).ConfigureAwait(false);
                 }
 
                 if (outcome.RequiresBotAuth)
@@ -527,7 +527,7 @@ internal sealed class YouTubeChatIngestionService
         }
         catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.InvalidPageToken)
         {
-            return await HandleInvalidPageTokenAsync(broadcast, cursor, channelLabel, ct).ConfigureAwait(false);
+            return await HandleInvalidPageTokenAsync(broadcast, cursor, selectedTransport, channelLabel, ex, ct).ConfigureAwait(false);
         }
         catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.LiveChatEnded)
         {
@@ -845,7 +845,9 @@ internal sealed class YouTubeChatIngestionService
     private async Task<TimeSpan> HandleInvalidPageTokenAsync(
         YouTubeBroadcastSummary broadcast,
         YouTubeChatSessionCursor cursor,
+        YouTubeChatTransportKind transport,
         string channelLabel,
+        Exception exception,
         CancellationToken ct)
     {
         if (!_readSession.IsBroadcastCurrent(broadcast))
@@ -854,8 +856,13 @@ internal sealed class YouTubeChatIngestionService
             return TimeSpan.Zero;
         }
 
-        var nowUtc = _timeProvider.GetUtcNow();
+        // Без курсора сбрасывать нечего. Сохраняем границу выдачи и курсор другого источника.
+        if (cursor.GetCursorTokenFor(transport, YouTubeChatMode.LiveChat) is null)
+        {
+            return HandleTransientFailure(exception, ChatReadIssue.TransientError, countTowardsGrpcFallback: false);
+        }
 
+        var nowUtc = _timeProvider.GetUtcNow();
         _status.RecordGap();
 
         cursor.ResetAfterInvalidToken(nowUtc);

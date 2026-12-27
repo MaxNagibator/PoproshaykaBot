@@ -12,6 +12,56 @@ namespace PoproshaykaBot.Core.Tests.YouTube.Quota;
 [TestFixture, Category("YouTubeQuotaBench")]
 public sealed class YouTubeChatRecoveryBenchTests : YouTubeChatIngestionTestFixture
 {
+    [TestCase(true, 14)]
+    [TestCase(false, 13)]
+    public async Task Repeated_invalid_token_without_a_cursor_backs_off_until_recovery(bool hadCursor, int expectedCalls)
+    {
+        var gaps = new List<ChatReadingGapDetected>();
+        var received = new List<RawChatMessageReceived>();
+        using var gSub = _eventBus.Subscribe<ChatReadingGapDetected>(gaps.Add);
+        using var rSub = _eventBus.Subscribe<RawChatMessageReceived>(received.Add);
+        var initial = hadCursor;
+        var recovered = false;
+        var failedTokens = new List<string?>();
+        var stream = new FakeStreamClient(token =>
+        {
+            if (initial)
+            {
+                initial = false;
+                return [new([], "expired", TimeSpan.FromSeconds(5), null)];
+            }
+            if (recovered)
+            {
+                return [new([TextItem("recovered", _clock.UtcNow, "live")], "fresh", TimeSpan.FromSeconds(5), null)];
+            }
+            failedTokens.Add(token);
+            throw new YouTubeApiException(YouTubeApiErrorKind.InvalidPageToken, "expired", "pageTokenInvalid");
+        });
+        using var ingestion = CreateIngestion(stream, new FakePollingClient((_, _) => throw new AssertionException("REST")));
+        if (hadCursor)
+        {
+            _clock.UtcNow += await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        }
+        var endAt = _clock.UtcNow.AddMinutes(10);
+        while (_clock.UtcNow < endAt)
+        {
+            var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+            Assert.That(delay, Is.GreaterThan(TimeSpan.Zero));
+            _clock.UtcNow += delay;
+        }
+        await YouTubeQuotaBenchTests.ReportAsync(hadCursor ? "Повторная ошибка после сброса курсора" : "Ошибка без курсора",
+            "Текущий", failedTokens.Count, failedTokens.Count * YouTubeQuotaCosts.ChatReadUnits);
+        Assert.That(failedTokens.Count, Is.EqualTo(expectedCalls));
+        Assert.That(failedTokens.First(), Is.EqualTo(hadCursor ? "expired" : null));
+        Assert.That(failedTokens.Skip(1), Is.All.Null);
+        Assert.That(gaps, Has.Count.EqualTo(hadCursor ? 1 : 0));
+        Assert.That(ingestion.CaptureDiagnostics().State, Is.EqualTo(ConnectionState.Reconnecting));
+        recovered = true;
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(received.Single().Message.Message, Is.EqualTo("live"));
+        Assert.That(ingestion.CaptureDiagnostics().State, Is.EqualTo(ConnectionState.Connected));
+    }
+
     [TestCase("liveChatEnded")]
     [TestCase("liveChatDisabled")]
     [TestCase("liveChatNotFound")]
