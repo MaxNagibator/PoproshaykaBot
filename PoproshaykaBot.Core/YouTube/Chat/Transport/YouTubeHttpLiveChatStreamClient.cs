@@ -74,7 +74,7 @@ internal sealed class YouTubeHttpLiveChatStreamClient(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        await EnsureChatResponseAsync(response, Method, lease, caller, ct).ConfigureAwait(false);
+        await YouTubeApiRead.EnsureSuccessAsync(response, Method, lease, caller, ct).ConfigureAwait(false);
 
         try
         {

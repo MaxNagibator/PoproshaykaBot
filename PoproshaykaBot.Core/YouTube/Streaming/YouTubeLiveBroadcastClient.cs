@@ -352,61 +352,18 @@ internal sealed class YouTubeLiveBroadcastClient(
         using (lease)
         using (var client = httpClientFactory.CreateClient(clientName))
         {
-            HttpResponseMessage response;
-
             try
             {
-                response = await client.GetAsync(relativeUri, cancellationToken).ConfigureAwait(false);
+                return await YouTubeApiRead.GetStringAsync(client, relativeUri, operation, lease, cancellationToken)
+                    .ConfigureAwait(false);
             }
-            catch (HttpRequestException ex)
+            catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.QuotaExceeded && lease.IsCommitted)
             {
-                throw YouTubeErrorClassifier.FromTransportException(ex, operation);
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw YouTubeErrorClassifier.FromTransportException(ex, operation);
-            }
-
-            using (response)
-            {
-                string body;
-
-                try
+                lease.MarkExhaustedFromServer();
+                throw new YouTubeApiException(ex.Kind, ex.Message, ex.Reason, ex.StatusCode, ex.InnerException)
                 {
-                    body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (HttpRequestException ex)
-                {
-                    throw YouTubeErrorClassifier.FromTransportException(ex, operation);
-                }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    throw YouTubeErrorClassifier.FromTransportException(ex, operation);
-                }
-
-                if (response.IsSuccessStatusCode)
-                {
-                    lease.Commit(operation);
-                    return body;
-                }
-
-                var apiEx = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, operation);
-                lease.Commit(operation, apiEx.Kind);
-                if (apiEx.Kind == YouTubeApiErrorKind.QuotaExceeded)
-                {
-                    lease.MarkExhaustedFromServer();
-                    throw new YouTubeApiException(
-                        apiEx.Kind,
-                        apiEx.Message,
-                        apiEx.Reason,
-                        apiEx.StatusCode,
-                        apiEx.InnerException)
-                    {
-                        QuotaExhaustionRecorded = true,
-                    };
-                }
-
-                throw apiEx;
+                    QuotaExhaustionRecorded = true,
+                };
             }
         }
     }

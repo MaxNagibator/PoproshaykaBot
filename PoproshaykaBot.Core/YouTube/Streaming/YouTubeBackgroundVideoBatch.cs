@@ -11,6 +11,8 @@ internal sealed class YouTubeBackgroundVideoBatch(IYouTubeLiveBroadcastClient cl
 
     public int Count => _ids.Count;
 
+    public bool HasStarted => _single is not null || _read is not null;
+
     public void Add(string videoId) => _ids.Add(videoId);
 
     public async Task<(YouTubeVideoLiveSample? Sample, bool FirstRead)> ReadAsync(string videoId, CancellationToken ct)

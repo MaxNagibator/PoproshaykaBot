@@ -141,6 +141,85 @@ public partial class YouTubeStreamMonitorTests
         Assert.That(HttpUtility.ParseQueryString(handler.Requests[^1].RequestUri!.Query)["id"], Is.EqualTo("video-1"));
     }
 
+    [TestCase(429)]
+    [TestCase(503)]
+    [Category("YouTubeQuotaBench")]
+    public async Task Background_retry_after_does_not_delay_other_video_requests(int status)
+    {
+        var start = _clock.UtcNow;
+        var foreground = new List<DateTimeOffset>();
+        var limited = new List<DateTimeOffset>();
+        var other = new List<DateTimeOffset>();
+        using var handler = new StubHttpMessageHandler();
+        using var monitor = CreatePublicMonitor(handler, 4, true, ids =>
+        {
+            if (ids.Contains("video-2"))
+            {
+                Assert.That(ids, Is.EquivalentTo(new[] { "video-2", "video-3" }));
+                limited.Add(_clock.UtcNow);
+                return new((HttpStatusCode)status) { Headers = { RetryAfter = new(TimeSpan.FromMinutes(5)) } };
+            }
+            (ids.Contains("video-1") ? foreground : other).Add(_clock.UtcNow);
+            return SampleResponse(ids, start);
+        });
+        while (_clock.UtcNow < start.AddMinutes(10))
+        {
+            var delay = await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
+            Assert.That(delay, Is.GreaterThan(TimeSpan.Zero));
+            _clock.UtcNow += delay;
+        }
+
+        await YouTubeQuotaBenchTests.ReportAsync($"Четыре канала, фоновый HTTP {status}, Retry-After 300 с", "Текущий",
+            handler.Requests.Count, _governor.CaptureDiagnostics().CommittedUnits);
+        Assert.That(limited, Is.EqualTo(new[] { start, start.AddMinutes(5) }));
+        Assert.That(foreground, Is.EqualTo(Enumerable.Range(0, 10).Select(i => start.AddMinutes(i))));
+        Assert.That(other, Is.EqualTo(Enumerable.Range(0, 7).Select(i => start.AddSeconds(90 * i))));
+        Assert.That(_governor.CaptureDiagnostics().CommittedUnits, Is.EqualTo(19));
+        Assert.That(monitor.CaptureDiagnostics().RetryAfterResponses, Is.EqualTo(2));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    [Category("YouTubeQuotaBench")]
+    public async Task Broadcaster_retry_after_survives_wake_and_recovers_on_time(bool withCatalog)
+    {
+        var start = _clock.UtcNow;
+        var catalog = withCatalog ? new ChannelCatalogStore(null, Path.Combine(_directory, "retry-channels.json")) : null;
+        catalog?.Save(new()
+        {
+            Channels = [new() { Platform = StreamingPlatform.YouTube, ChannelId = ChannelId, IsConfigured = true, MonitoringEnabled = true }],
+            Platforms = [new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = ChannelId }],
+        });
+        var attempts = new List<DateTimeOffset>();
+        var resolver = new YouTubeTargetChannelResolver(_broadcastClient, _accountsStore, NullLogger<YouTubeTargetChannelResolver>.Instance);
+        using var monitor = new YouTubeStreamMonitor(_broadcastClient, resolver, _selectionStore, _authService,
+            _settingsStore, _governor, _eventBus, _clock, NullLogger<YouTubeStreamMonitor>.Instance, catalog, _accountsStore);
+        _broadcastClient.ListActiveBroadcastsAsync(Arg.Any<CancellationToken>()).Returns(_ => Respond());
+        _broadcastClient.ListActiveBroadcastsAsync(AuthContextIds.Default, Arg.Any<CancellationToken>()).Returns(_ => Respond());
+        for (var i = 0; i <= 5; i++)
+        {
+            _clock.UtcNow = start.AddMinutes(i);
+            var delay = await monitor.PollOnceAsync(false, CancellationToken.None);
+            if (i < 5)
+            {
+                Assert.That(delay, Is.EqualTo(TimeSpan.FromMinutes(5 - i)));
+            }
+        }
+        Assert.That(attempts, Is.EqualTo(new[] { start, start.AddMinutes(5) }));
+        Assert.That(monitor.CaptureDiagnostics().RetryAfterResponses, Is.EqualTo(1));
+        Assert.That(monitor.CurrentBroadcast!.LiveChatId, Is.EqualTo("chat"));
+
+        YouTubeBroadcastSummary[] Respond()
+        {
+            attempts.Add(_clock.UtcNow);
+            if (_clock.UtcNow < start.AddMinutes(5))
+            {
+                throw new YouTubeApiException(YouTubeApiErrorKind.Transient, "503") { RetryAfter = new(start.AddMinutes(5)) };
+            }
+            return [BuildBroadcast("vid", "chat", "Live") with { DiscoveredViewers = 12 }];
+        }
+    }
+
     private YouTubeStreamMonitor CreatePublicMonitor(StubHttpMessageHandler handler, int liveChannels, bool secondBot,
         Func<string[], HttpResponseMessage> respond, int channelCount = 4, bool duplicateVideo = false)
     {

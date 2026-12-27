@@ -64,6 +64,7 @@ internal sealed class YouTubeStreamMonitor
     private int _reusedViewerSamples;
     private int _batchedVideoRequests;
     private int _batchedVideoIds;
+    private int _retryAfterResponses;
     private int _joinedRefreshes;
     private int _obsDiscoveryRequests;
     private string? _pendingObsChannel;
@@ -80,6 +81,7 @@ internal sealed class YouTubeStreamMonitor
     private IReadOnlyList<YouTubeBroadcastSummary> _activeCandidates = [];
     private string? _lastLoggedMultiSetKey;
     private DateTimeOffset? _lastPollAt;
+    private (long SettingsRevision, DateTimeOffset RetryAtUtc)? _singleChannelRetry;
     private int _consecutiveFailures;
     private bool _wakeSubscriptionsAttached;
     private bool _wakePending;
@@ -381,7 +383,8 @@ internal sealed class YouTubeStreamMonitor
                 _consecutiveFailures,
                 _transport,
                 _transport == YouTubeMonitoringTransport.None ? null : _pollingInterval,
-                _reusedViewerSamples, _joinedRefreshes, _obsDiscoveryRequests, _batchedVideoRequests, _batchedVideoIds);
+                _reusedViewerSamples, _joinedRefreshes, _obsDiscoveryRequests, _batchedVideoRequests, _batchedVideoIds,
+                _retryAfterResponses);
         }
     }
 
@@ -576,8 +579,19 @@ internal sealed class YouTubeStreamMonitor
         var monitoredEntries = channelCatalogStore?.GetMonitoredChannels(StreamingPlatform.YouTube) ?? [];
         if (monitoredEntries.Count > 0)
         {
+            _singleChannelRetry = null;
             return await PollMultiChannelAsync(settings, monitoredEntries, forceActiveSample, settingsRevision, ct).ConfigureAwait(false);
         }
+
+        if (!forceActiveSample && _singleChannelRetry is { } retry && retry.SettingsRevision == settingsRevision)
+        {
+            var remaining = retry.RetryAtUtc - timeProvider.GetUtcNow();
+            if (remaining > TimeSpan.Zero)
+            {
+                return remaining > QuotaWaitCheckCap ? QuotaWaitCheckCap : remaining;
+            }
+        }
+        _singleChannelRetry = null;
 
         lock (_sync)
         {
@@ -746,11 +760,16 @@ internal sealed class YouTubeStreamMonitor
             }
 
             var retryDelay = HandleTransientFailure(ex, YouTubeMonitorIssue.TransientError);
+            var now = timeProvider.GetUtcNow();
+            if (RecordRetryAfter(ex, now))
+            {
+                _singleChannelRetry = (settingsRevision, now + retryDelay);
+            }
             await PublishMonitoringStatusIfChangedAsync(
                 StreamMonitoringStatus.Reconnecting,
                 "повтор после ошибки API",
                 activeRole).ConfigureAwait(false);
-            return retryDelay;
+            return retryDelay > QuotaWaitCheckCap ? QuotaWaitCheckCap : retryDelay;
         }
     }
 
@@ -1258,11 +1277,12 @@ internal sealed class YouTubeStreamMonitor
                 var affectsActive = contextSlots.Any(s => string.Equals(s.ChannelId, currentActiveId, StringComparison.Ordinal));
                 var nowFailure = timeProvider.GetUtcNow();
                 var maxGroupDelay = TransientBackoffSteps[0];
+                RecordRetryAfter(ex, nowFailure);
 
                 foreach (var slot in contextSlots)
                 {
                     slot.ConsecutiveFailures++;
-                    var slotDelay = TransientBackoffSteps[Math.Clamp(slot.ConsecutiveFailures - 1, 0, TransientBackoffSteps.Length - 1)];
+                    var slotDelay = GetTransientDelay(ex, slot.ConsecutiveFailures, nowFailure);
                     slot.NextRetryAtUtc = nowFailure + slotDelay;
                     if (slotDelay > maxGroupDelay)
                     {
@@ -1299,6 +1319,7 @@ internal sealed class YouTubeStreamMonitor
         while (pending.TryDequeue(out var poll))
         {
             var (slot, botContextId, pendingVideo, pendingBatch) = poll;
+            var sharedResponse = pendingBatch?.HasStarted == true;
             if (!IsCurrentSettings(settingsRevision))
             {
                 return TimeSpan.Zero;
@@ -1616,8 +1637,13 @@ internal sealed class YouTubeStreamMonitor
             catch (Exception ex) when (ex is YouTubeApiException or HttpRequestException)
             {
                 slot.ConsecutiveFailures++;
-                var slotDelay = TransientBackoffSteps[Math.Clamp(slot.ConsecutiveFailures - 1, 0, TransientBackoffSteps.Length - 1)];
-                slot.NextRetryAtUtc = timeProvider.GetUtcNow() + slotDelay;
+                var nowFailure = timeProvider.GetUtcNow();
+                var slotDelay = GetTransientDelay(ex, slot.ConsecutiveFailures, nowFailure);
+                if (!sharedResponse)
+                {
+                    RecordRetryAfter(ex, nowFailure);
+                }
+                slot.NextRetryAtUtc = nowFailure + slotDelay;
 
                 await MarkSlotTransientUnavailableAsync(slot).ConfigureAwait(false);
 
@@ -1639,7 +1665,7 @@ internal sealed class YouTubeStreamMonitor
                         "YouTubeStreamMonitor: сбой фонового опроса канала {ChannelId} (попытка #{Failures}), повтор через {DelaySeconds} с",
                         slot.ChannelId,
                         slot.ConsecutiveFailures,
-                        (int)slotDelay.TotalSeconds);
+                        (long)slotDelay.TotalSeconds);
                     if (slotDelay < nextDelay)
                     {
                         nextDelay = slotDelay;
@@ -3119,6 +3145,28 @@ internal sealed class YouTubeStreamMonitor
         }
     }
 
+    private bool RecordRetryAfter(Exception exception, DateTimeOffset now)
+    {
+        if (exception is not YouTubeApiException apiError || apiError.RetryDelay(now) <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        lock (_sync)
+        {
+            _retryAfterResponses++;
+        }
+        return true;
+    }
+
+    private static TimeSpan GetTransientDelay(Exception exception, int failures, DateTimeOffset now)
+    {
+        var index = Math.Clamp(failures - 1, 0, TransientBackoffSteps.Length - 1);
+        var delay = TransientBackoffSteps[index];
+        var requested = (exception as YouTubeApiException)?.RetryDelay(now) ?? TimeSpan.Zero;
+        return requested > delay ? requested : delay;
+    }
+
     private TimeSpan HandleTransientFailure(Exception exception, YouTubeMonitorIssue issue)
     {
         int failures;
@@ -3130,15 +3178,14 @@ internal sealed class YouTubeStreamMonitor
             _issue = issue;
         }
 
-        var index = Math.Clamp(failures - 1, 0, TransientBackoffSteps.Length - 1);
-        var delay = TransientBackoffSteps[index];
+        var delay = GetTransientDelay(exception, failures, timeProvider.GetUtcNow());
 
         logger.LogWarning(
             exception,
             "YouTubeStreamMonitor: сбой опроса ({Issue}, попытка #{Failures}), повтор через {DelaySeconds} с",
             issue,
             failures,
-            (int)delay.TotalSeconds);
+            (long)delay.TotalSeconds);
 
         return delay;
     }

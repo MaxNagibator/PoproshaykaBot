@@ -44,48 +44,10 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
                 uri += $"&pageToken={Uri.EscapeDataString(pageToken)}";
             }
 
-            const string method = "liveChatMessages.list";
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(client.Timeout);
-            try
-            {
-                using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-                await EnsureChatResponseAsync(response, method, lease, cancellationToken, timeout.Token).ConfigureAwait(false);
-                lease.Commit(method);
-                var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-                return MapResponse(body, _retainRawPayloads);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or IOException
-                || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                throw YouTubeErrorClassifier.FromTransportException(ex, method);
-            }
+            var body = await YouTubeApiRead.GetStringAsync(client, uri, "liveChatMessages.list", lease, cancellationToken)
+                .ConfigureAwait(false);
+            return MapResponse(body, _retainRawPayloads);
         }
-    }
-
-    internal static async Task EnsureChatResponseAsync(
-        HttpResponseMessage response, string method, YouTubeQuotaLease lease, CancellationToken caller, CancellationToken ct)
-    {
-        if (response.IsSuccessStatusCode)
-        {
-            return;
-        }
-
-        string? body;
-        try
-        {
-            body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
-        {
-            // Даже при обрыве тела сохраняем статус ответа и срок следующей попытки.
-            body = null;
-        }
-        var error = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, method, response.Headers.RetryAfter);
-        lease.Commit(method, error.Kind);
-        caller.ThrowIfCancellationRequested();
-        throw error;
     }
 
     internal static YouTubeLiveChatBatch MapResponse(string json, bool retainRawPayloads = false)

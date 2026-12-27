@@ -38,7 +38,8 @@ public sealed record YouTubeMonitoringStatus(
     int JoinedRefreshes = 0,
     int ObsDiscoveryRequests = 0,
     int BatchedVideoRequests = 0,
-    int BatchedVideoIds = 0);
+    int BatchedVideoIds = 0,
+    int RetryAfterResponses = 0);
 
 public interface IYouTubeMonitorDiagnostics
 {
