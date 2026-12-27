@@ -228,7 +228,7 @@ public sealed partial class DonationsPageViewModel : ObservableObject, IPageHead
                 var selected = keys.Contains(preferred, StringComparer.Ordinal) ? preferred : keys.FirstOrDefault();
                 var rows = selected is null ? [] : _archive.Read(selected).OrderByDescending(e => e.Date, StringComparer.Ordinal).ToArray();
                 return (keys.Select(k => new DonationAccountOption(k)).ToArray(), selected, rows);
-            });
+            }, CancellationToken.None);
             if (revision != _revision) return;
             _applyingAccounts = true;
             try

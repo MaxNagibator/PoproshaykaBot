@@ -891,7 +891,7 @@ public partial class App : Application
         if (_services is not null) await _services.GetRequiredService<DonationsPageViewModel>().Live.StopAsync();
         try
         {
-            await _startupDonationRead.WaitAsync(ShutdownDeadlines.SoftDeadline);
+            await _startupDonationRead.WaitAsync(ShutdownDeadlines.SoftDeadline, CancellationToken.None);
         }
         catch (TimeoutException exception)
         {

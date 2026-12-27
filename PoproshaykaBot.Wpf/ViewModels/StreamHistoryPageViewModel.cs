@@ -846,7 +846,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
     private async Task SaveVisibilityAsync(Guid id, bool hide)
     {
-        var result = await Task.Run(() => _historyStore.SetHidden(id, hide));
+        var result = await Task.Run(() => _historyStore.SetHidden(id, hide), CancellationToken.None);
         if (_isDisposed)
         {
             return;
@@ -1936,7 +1936,7 @@ public sealed class StreamCategoryRowViewModel
 
     internal bool HasSameContent(StreamCategoryRowViewModel other) =>
         Position == other.Position && Game == other.Game && ReferenceEquals(BoxArt, other.BoxArt)
-        && Share == other.Share && AirTimeText == other.AirTimeText
+        && Share.Equals(other.Share) && AirTimeText == other.AirTimeText
         && SessionsText == other.SessionsText && ShareText == other.ShareText;
 }
 
