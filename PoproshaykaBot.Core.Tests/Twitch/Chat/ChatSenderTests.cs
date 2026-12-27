@@ -4,6 +4,7 @@ using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings.Stores;
+using PoproshaykaBot.Core.Tests.Chat;
 using PoproshaykaBot.Core.Tests.Debugging;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.Tests.Server;
@@ -128,6 +129,29 @@ public class ChatSenderTests
         await _helix.Received(1).SendChatMessageAsync(TestChannel.ChannelId, "2", "reply", "incoming-id", Arg.Any<CancellationToken>());
         origin.Close();
         Assert.That(_sender.Enqueue("late", "incoming-id", null, origin), Is.EqualTo(ChatEnqueueResult.NotConnected));
+    }
+
+    [TestCaseSource(typeof(ChatParityCases), nameof(ChatParityCases.Messages))]
+    public async Task OutboundChat_ForwardsEachMessageToTwitch(string first, string second, string third)
+    {
+        var texts = new[] { first, second, third };
+        var sent = new List<string>();
+        _helix.SendChatMessageAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                sent.Add(call.ArgAt<string>(2));
+                return Task.FromResult<string?>($"id-{sent.Count}");
+            });
+        var progress = new Progress<string>();
+        var receipts = texts.Select(text => _sender.EnqueueTracked(text)).ToArray();
+        await _sender.StartAsync(progress, CancellationToken.None);
+        await _sender.StopAsync(progress, CancellationToken.None);
+        foreach (var receipt in receipts)
+        {
+            Assert.That((await receipt.Delivery!).DeliveryStatus, Is.EqualTo(ChatDeliveryStatus.Sent));
+        }
+
+        Assert.That(sent, Is.EqualTo(texts));
     }
 
     [Test]

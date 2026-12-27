@@ -19,13 +19,13 @@ namespace PoproshaykaBot.Core.Tests.Chat;
 [TestFixture]
 public sealed class ChatHistoryPipelineIsolationTests
 {
-    private sealed class FakeServerHistoryPlatform : IChatPlatform
+    private sealed class FakeServerHistoryPlatform(StreamingPlatform platform = StreamingPlatform.YouTube) : IChatPlatform
     {
-        public StreamingPlatform Id => StreamingPlatform.YouTube;
+        public StreamingPlatform Id => platform;
 
-        public string DisplayName => "YouTube";
+        public string DisplayName => platform.ToString();
 
-        public PlatformCapabilities Capabilities => PlatformCapabilities.ServerChatHistory;
+        public PlatformCapabilities Capabilities => platform == StreamingPlatform.YouTube ? PlatformCapabilities.ServerChatHistory : default;
 
         public bool IsEnabled => true;
 
@@ -50,6 +50,49 @@ public sealed class ChatHistoryPipelineIsolationTests
     public void TearDown()
     {
         _directory.Delete(recursive: true);
+    }
+
+    [TestCaseSource(typeof(ChatParityCases), nameof(ChatParityCases.Messages))]
+    public async Task CommonChat_PreservesDistinctMessagesFromBothPlatforms(string first, string second, string third)
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        string FilePath(string name) => Path.Combine(_directory.FullName, name);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, FilePath("settings.json"));
+        settings.Mutate(s => s.Twitch.Messages.WelcomeEnabled = false);
+        var obsChat = new ObsChatStore(bus, NullLogger<ObsChatStore>.Instance, FilePath("obs-chat.json"));
+        var commands = new CommandSettingsStore(null, FilePath("commands.json"));
+        var platforms = new[] { new FakeServerHistoryPlatform(StreamingPlatform.Twitch), new FakeServerHistoryPlatform(StreamingPlatform.YouTube) };
+        foreach (var platform in platforms)
+        {
+            platform.Decorations.ExtractEmotes(Arg.Any<ChatMessage>(), Arg.Any<int>()).Returns([]);
+            platform.Decorations.ExtractBadgeUrls(Arg.Any<IReadOnlyList<(string SetId, string BadgeId)>>(), Arg.Any<int>())
+                .Returns(new Dictionary<string, string>(StringComparer.Ordinal));
+        }
+
+        var registry = new ChatPlatformRegistry(platforms);
+        var processor = new ChatCommandProcessor([], commands, new CommandUsageRepository(TimeProvider.System),
+            NullLogger<ChatCommandProcessor>.Instance, platformRegistry: registry);
+        using var pipeline = new ChatPipelineHandler(registry, new PlatformChannelRegistry(), settings, obsChat, commands,
+            new AudienceTracker(settings), processor, new CommandResponseTracker(TimeProvider.System), bus, NullLogger<ChatPipelineHandler>.Instance);
+        var received = new List<ChatMessageReceived>();
+        using var subscription = bus.Subscribe<ChatMessageReceived>(message => received.Add(message));
+        var texts = new[] { first, second, third };
+        var now = DateTimeOffset.UtcNow;
+        for (var index = 0; index < texts.Length; index++)
+        {
+            foreach (var platform in platforms)
+            {
+                var message = new ChatMessage(platform.Id, "Chan", $"message-{index}", "u-1", "viewer", "Viewer",
+                    texts[index], [], [], false, false, false, false, ChannelId: "channel-1",
+                    ChatSessionId: platform.Id == StreamingPlatform.YouTube ? "live-1" : null);
+                await bus.PublishAsync(new RawChatMessageReceived(message, now.AddSeconds(index)));
+            }
+        }
+
+        foreach (var platform in platforms)
+        {
+            Assert.That(received.Where(e => e.Platform == platform.Id).Select(e => e.Text), Is.EqualTo(texts), platform.DisplayName);
+        }
     }
 
     [TestCase(false)]

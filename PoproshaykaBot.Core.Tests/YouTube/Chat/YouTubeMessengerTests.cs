@@ -7,6 +7,7 @@ using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
+using PoproshaykaBot.Core.Tests.Chat;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.Twitch.Chat;
 using PoproshaykaBot.Core.YouTube;
@@ -433,6 +434,29 @@ public class YouTubeMessengerTests
 
         await messenger2.StopAsync(new Progress<string>(), CancellationToken.None);
         Assert.That(calls, Is.EqualTo(1), "Просроченные и относящиеся к старому liveChatId элементы не должны отправляться");
+    }
+
+    [TestCaseSource(typeof(ChatParityCases), nameof(ChatParityCases.Messages))]
+    public async Task OutboundChat_ForwardsEachMessageToYouTube(string first, string second, string third)
+    {
+        var texts = new[] { first, second, third };
+        var sent = new ConcurrentQueue<string>();
+        using var messenger = CreateMessenger(new StubSendClient((_, text, _, _) =>
+        {
+            sent.Enqueue(text);
+            return Task.FromResult(new YouTubeInsertMessageResult($"id-{sent.Count}", _clock.GetUtcNow()));
+        }));
+        var progress = new Progress<string>();
+        await messenger.StartAsync(progress, CancellationToken.None);
+        var deliveries = texts.Select(text => messenger.SendTracked(text, ChatSendCategory.ScheduledBroadcast).Delivery!).ToArray();
+        await WaitAndAdvanceUntilAsync(() => deliveries.All(task => task.IsCompleted));
+        await messenger.StopAsync(progress, CancellationToken.None);
+        foreach (var delivery in deliveries)
+        {
+            Assert.That((await delivery).DeliveryStatus, Is.EqualTo(ChatDeliveryStatus.Sent));
+        }
+
+        Assert.That(sent, Is.EqualTo(texts));
     }
 
     [Test]
