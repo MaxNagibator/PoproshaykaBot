@@ -220,9 +220,117 @@ public sealed class YouTubeHttpStreamBenchTests : YouTubeChatIngestionTestFixtur
         Assert.That(statusAfter.Methods!["liveChatMessages.streamList"].Calls, Is.EqualTo(1));
     }
 
-    [TestCase(429, YouTubeApiErrorKind.RateLimitExceeded, 5)]
-    [TestCase(401, YouTubeApiErrorKind.Unauthorized, 1)]
-    public async Task Interrupted_error_body_does_not_hide_the_status_or_retry_on_rest(int status, YouTubeApiErrorKind kind, int units)
+    [TestCase(true, 429, false)]
+    [TestCase(false, 429, true)]
+    [TestCase(true, 503, true)]
+    [TestCase(false, 503, false)]
+    public async Task Retry_after_prevents_early_paid_retries_across_official_transports(bool streaming, int status, bool absolute)
+    {
+        var recovered = false;
+        using var handler = new StubHttpMessageHandler
+        {
+            Responder = _ =>
+            {
+                if (recovered)
+                {
+                    return new(HttpStatusCode.OK) { Content = new StringContent("{\"nextPageToken\":\"new\"}") };
+                }
+                var response = new HttpResponseMessage((HttpStatusCode)status);
+                response.Headers.RetryAfter = absolute ? new(_clock.UtcNow.AddMinutes(2)) : new(TimeSpan.FromMinutes(2));
+                return response;
+            },
+        };
+        var factory = Factory(handler);
+        var rest = new YouTubeRestLiveChatPollingClient(factory, _quotaGovernor);
+        var blocked = new FakeStreamClient(_ => throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "HTTP/2"));
+        using var ingestion = streaming
+            ? CreateWithHttpFallback(blocked, new(factory, _quotaGovernor), rest)
+            : CreateIngestion(blocked, rest);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        var end = _clock.UtcNow.AddMinutes(10);
+        while (_clock.UtcNow < end)
+        {
+            var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+            Assert.That(delay, Is.EqualTo(TimeSpan.FromMinutes(2)));
+            _clock.UtcNow += TimeSpan.FromSeconds(110);
+            var remaining = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+            Assert.That(remaining, Is.EqualTo(TimeSpan.FromSeconds(10)));
+            _clock.UtcNow += remaining;
+        }
+
+        var mode = streaming ? "HTTP streamList" : "REST list";
+        await YouTubeQuotaBenchTests.ReportAsync($"Retry-After 120 с, HTTP {status}", mode, handler.Requests.Count,
+            _quotaGovernor.CaptureDiagnostics().CommittedUnits);
+        Assert.That(handler.Requests, Has.Count.EqualTo(5));
+        Assert.That(handler.Requests.All(request => request.RequestUri!.AbsolutePath.EndsWith("/stream", StringComparison.Ordinal) == streaming), Is.True);
+        var diagnostics = ingestion.CaptureDiagnostics();
+        Assert.That(diagnostics.TransportReasons![streaming ? "HttpStream.RetryAfter" : "REST.RetryAfter"], Is.EqualTo(5));
+        Assert.That(diagnostics.PollingInterval, Is.EqualTo(TimeSpan.FromMinutes(2)));
+        recovered = true;
+        // Через 10 минут заново проверяется доступность gRPC.
+        _clock.UtcNow += await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(handler.Requests, Has.Count.EqualTo(6));
+        Assert.That(ingestion.CaptureDiagnostics().State, Is.EqualTo(ConnectionState.Connected));
+    }
+
+    [TestCase("chat")]
+    [TestCase("session")]
+    public async Task Retry_after_waits_for_the_same_context_only_and_outlasts_transport_cooldown(string change)
+    {
+        var source = new MutableBroadcastSource { CurrentBroadcast = _streamMonitor.CurrentBroadcast };
+        var blocked = new FakeStreamClient(_ => throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "HTTP/2"));
+        using var handler = new StubHttpMessageHandler
+        {
+            Responder = _ => new(HttpStatusCode.TooManyRequests)
+            {
+                Headers = { RetryAfter = new(TimeSpan.FromHours(1)) },
+            },
+        };
+        var rest = new YouTubeRestLiveChatPollingClient(Factory(handler), _quotaGovernor);
+        using var ingestion = CreateIngestion(blocked, rest, source);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        _clock.UtcNow += TimeSpan.FromMinutes(59);
+        source.CurrentBroadcast = source.CurrentBroadcast! with { Title = "Новое название" };
+        Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(TimeSpan.FromMinutes(1)));
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+        if (change == "chat")
+        {
+            source.CurrentBroadcast = source.CurrentBroadcast with { LiveChatId = "other" };
+        }
+        else
+        {
+            _sessionContext.Begin(_sessionContext.Current! with { BotChannelId = "UCother" });
+        }
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(handler.Requests, Has.Count.EqualTo(2));
+    }
+
+    [Test]
+    public async Task Successful_rest_polling_interval_survives_an_early_wake_for_the_same_broadcast()
+    {
+        var blocked = new FakeStreamClient(_ => throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "HTTP/2"));
+        using var handler = StubHttpMessageHandler.ReturnsJson(HttpStatusCode.OK, """{"nextPageToken":"continue","pollingIntervalMillis":45000}""");
+        var rest = new YouTubeRestLiveChatPollingClient(Factory(handler), _quotaGovernor);
+        using var ingestion = CreateIngestion(blocked, rest);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(TimeSpan.FromSeconds(45)));
+        _clock.UtcNow += TimeSpan.FromSeconds(10);
+        Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(TimeSpan.FromSeconds(35)));
+        Assert.That(handler.Requests, Has.Count.EqualTo(1));
+        _clock.UtcNow += TimeSpan.FromSeconds(35);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(handler.Requests, Has.Count.EqualTo(2));
+        Assert.That(HttpUtility.ParseQueryString(handler.Requests[1].RequestUri!.Query)["pageToken"], Is.EqualTo("continue"));
+    }
+
+    [TestCase(429, YouTubeApiErrorKind.RateLimitExceeded, 5, true)]
+    [TestCase(401, YouTubeApiErrorKind.Unauthorized, 1, true)]
+    [TestCase(429, YouTubeApiErrorKind.RateLimitExceeded, 5, false)]
+    [TestCase(401, YouTubeApiErrorKind.Unauthorized, 1, false)]
+    public async Task Interrupted_error_body_does_not_hide_the_status_or_retry_on_rest(int status, YouTubeApiErrorKind kind, int units, bool streaming)
     {
         var pipe = new Pipe();
         await pipe.Writer.CompleteAsync(new IOException("Оборвано при получении ошибки"));
@@ -230,9 +338,12 @@ public sealed class YouTubeHttpStreamBenchTests : YouTubeChatIngestionTestFixtur
         {
             Responder = _ => new((HttpStatusCode)status) { Content = new StreamContent(pipe.Reader.AsStream()) },
         };
-        var client = new YouTubeHttpLiveChatStreamClient(Factory(handler), _quotaGovernor);
+        var factory = Factory(handler);
+        var client = new YouTubeHttpLiveChatStreamClient(factory, _quotaGovernor);
+        var rest = new YouTubeRestLiveChatPollingClient(factory, _quotaGovernor);
         await using var messages = client.StreamBatchesAsync("chat", null, CancellationToken.None).GetAsyncEnumerator();
-        var error = Assert.ThrowsAsync<YouTubeApiException>(async () => await messages.MoveNextAsync());
+        var error = streaming ? Assert.ThrowsAsync<YouTubeApiException>(async () => await messages.MoveNextAsync())
+            : Assert.ThrowsAsync<YouTubeApiException>(async () => await rest.ListMessagesAsync("chat", null, CancellationToken.None));
         Assert.That(error!.Kind, Is.EqualTo(kind));
         Assert.That(_quotaGovernor.CaptureDiagnostics().CommittedUnits, Is.EqualTo(units));
     }

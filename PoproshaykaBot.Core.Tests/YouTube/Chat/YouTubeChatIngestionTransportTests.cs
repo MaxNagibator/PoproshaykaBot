@@ -82,6 +82,10 @@ public sealed class YouTubeChatIngestionTransportTests : YouTubeChatIngestionTes
         Assert.That(calls, Is.LessThanOrEqualTo(13));
         active = true;
         Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(serverInterval));
+        var afterMessage = calls;
+        Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(serverInterval));
+        Assert.That(calls, Is.EqualTo(afterMessage));
+        _clock.UtcNow += serverInterval;
         active = false;
         serverInterval = TimeSpan.FromSeconds(45);
         Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(serverInterval));

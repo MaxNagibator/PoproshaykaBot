@@ -44,49 +44,48 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
                 uri += $"&pageToken={Uri.EscapeDataString(pageToken)}";
             }
 
-            HttpResponseMessage response;
-
+            const string method = "liveChatMessages.list";
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(client.Timeout);
             try
             {
-                response = await client.GetAsync(uri, cancellationToken).ConfigureAwait(false);
-            }
-            catch (HttpRequestException ex)
-            {
-                throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
-            }
-
-            using (response)
-            {
-                string body;
-
-                try
-                {
-                    body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (HttpRequestException ex)
-                {
-                    throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
-                }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
-                }
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    var error = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, "liveChatMessages.list");
-                    lease.Commit("liveChatMessages.list", error.Kind);
-                    throw error;
-                }
-
-                lease.Commit("liveChatMessages.list");
+                using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                await EnsureChatResponseAsync(response, method, lease, cancellationToken, timeout.Token).ConfigureAwait(false);
+                lease.Commit(method);
+                var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
                 return MapResponse(body, _retainRawPayloads);
             }
+            catch (Exception ex) when (ex is HttpRequestException or IOException
+                || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw YouTubeErrorClassifier.FromTransportException(ex, method);
+            }
         }
+    }
+
+    internal static async Task EnsureChatResponseAsync(
+        HttpResponseMessage response, string method, YouTubeQuotaLease lease, CancellationToken caller, CancellationToken ct)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+
+        string? body;
+        try
+        {
+            body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+        {
+            // Даже при обрыве тела сохраняем статус ответа и срок следующей попытки.
+            body = null;
+        }
+        var error = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, method, response.Headers.RetryAfter);
+        lease.Commit(method, error.Kind);
+        caller.ThrowIfCancellationRequested();
+        throw error;
     }
 
     internal static YouTubeLiveChatBatch MapResponse(string json, bool retainRawPayloads = false)

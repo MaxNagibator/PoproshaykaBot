@@ -11,7 +11,8 @@ internal static class YouTubeErrorClassifier
     public static YouTubeApiException FromHttpResponse(
         HttpStatusCode statusCode,
         string? responseBody,
-        string operation)
+        string operation,
+        System.Net.Http.Headers.RetryConditionHeaderValue? retryAfter = null)
     {
         var reason = TryExtractHttpReason(responseBody);
         var kind = ClassifyFromReason(reason);
@@ -39,7 +40,7 @@ internal static class YouTubeErrorClassifier
             ? $"YouTube Data API ({operation}) вернул {(int)statusCode}."
             : $"YouTube Data API ({operation}) вернул {(int)statusCode} ({reason}).";
 
-        return new(kind, message, reason, statusCode);
+        return new(kind, message, reason, statusCode) { RetryAfter = retryAfter };
     }
 
     public static YouTubeApiException FromRpcException(RpcException exception, string operation)

@@ -67,7 +67,8 @@ internal sealed class YouTubeChatIngestionService
 
 
     private bool _wakePending;
-    private EndedChat? _endedChat;
+    private ChatRetry? _endedChat;
+    private ChatRetry? _officialRetry;
     private bool _isRunning;
     private bool _disposed;
 
@@ -168,6 +169,7 @@ internal sealed class YouTubeChatIngestionService
 
                 _runCts = new();
                 _endedChat = null;
+                _officialRetry = null;
                 _wakePending = false;
                 _isRunning = true;
                 _broadcastSub ??= _eventBus.Subscribe<YouTubeActiveBroadcastChanged>(OnActiveBroadcastChangedAsync);
@@ -326,7 +328,7 @@ internal sealed class YouTubeChatIngestionService
         if (_endedChat is { } ended)
         {
             var remaining = ended.RetryAtUtc - _timeProvider.GetUtcNow();
-            if (!ReferenceEquals(session, ended.Session) || !YouTubeChatReadSession.BroadcastMatches(broadcast, ended.Broadcast))
+            if (!ended.Matches(broadcast, session))
             {
                 _endedChat = null;
             }
@@ -420,6 +422,15 @@ internal sealed class YouTubeChatIngestionService
 
         if (selectedTransport.IsOfficial())
         {
+            if (_officialRetry is { } retry && retry.Matches(broadcast, session))
+            {
+                var remaining = retry.RetryAtUtc - _timeProvider.GetUtcNow();
+                if (remaining > TimeSpan.Zero)
+                {
+                    return GetOfficialWaitDelay(remaining);
+                }
+            }
+            _officialRetry = null;
             var botContextId = AuthContextIds.Normalize(session?.BotContextId);
             var botToken = AuthContextIds.IsDefault(botContextId)
                 ? await _authService.GetAccessTokenAsync(PlatformAuthRole.Bot, false, ct).ConfigureAwait(false)
@@ -547,6 +558,15 @@ internal sealed class YouTubeChatIngestionService
         }
         catch (Exception ex) when (ex is YouTubeApiException or HttpRequestException)
         {
+            var nowUtc = _timeProvider.GetUtcNow();
+            var requested = (ex as YouTubeApiException)?.RetryDelay(nowUtc) ?? TimeSpan.Zero;
+            if (selectedTransport.IsOfficial() && requested > TimeSpan.Zero)
+            {
+                var delay = HandleTransientFailure(ex, ChatReadIssue.TransientError, minimumDelay: requested);
+                _officialRetry = new(broadcast, session, nowUtc + delay);
+                _status.RecordRetryAfter(selectedTransport, delay);
+                return GetOfficialWaitDelay(delay);
+            }
             return HandleTransientFailure(ex, ChatReadIssue.TransientError, selectedTransport);
         }
         finally
@@ -708,6 +728,12 @@ internal sealed class YouTubeChatIngestionService
             {
                 sawChatEnded = true;
                 break;
+            }
+
+            if (selectedTransport == YouTubeChatTransportKind.OfficialRest && batch.PollingInterval > TimeSpan.Zero)
+            {
+                // События авторизации и настроек прерывают ожидание, но не отменяют минимум YouTube.
+                _officialRetry = new(broadcast, session, _timeProvider.GetUtcNow() + batch.PollingInterval);
             }
         }
 
@@ -883,6 +909,11 @@ internal sealed class YouTubeChatIngestionService
             return MinimumRestInterval;
         }
 
+        return GetOfficialWaitDelay(remaining);
+    }
+
+    private TimeSpan GetOfficialWaitDelay(TimeSpan remaining)
+    {
         var boundedDelay = remaining > QuotaWaitCheckCap ? QuotaWaitCheckCap : remaining;
         var innerTubeCooldown = _compositeReader?.GetRemainingInnerTubeCooldown();
 
@@ -895,7 +926,7 @@ internal sealed class YouTubeChatIngestionService
     }
 
     private TimeSpan HandleTransientFailure(Exception exception, ChatReadIssue issue,
-        YouTubeChatTransportKind transport = YouTubeChatTransportKind.None)
+        YouTubeChatTransportKind transport = YouTubeChatTransportKind.None, TimeSpan minimumDelay = default)
     {
         var kind = (exception as YouTubeApiException)?.Kind ?? YouTubeApiErrorKind.Transient;
         var failures = _status.Reconnect(issue, _timeProvider.GetUtcNow());
@@ -911,13 +942,17 @@ internal sealed class YouTubeChatIngestionService
 
         var index = Math.Clamp(failures - 1, 0, TransientBackoffSteps.Length - 1);
         var delay = TransientBackoffSteps[index];
+        if (minimumDelay > delay)
+        {
+            delay = minimumDelay;
+        }
 
         _logger.LogWarning(
             exception,
             "YouTubeChatIngestionService: сбой чтения чата ({Issue}, попытка #{Failures}), повтор через {DelaySeconds} с",
             issue,
             failures,
-            (int)delay.TotalSeconds);
+            (long)delay.TotalSeconds);
 
         return delay;
     }
@@ -1083,5 +1118,9 @@ internal sealed class YouTubeChatIngestionService
 
     private readonly record struct IterationStepResult(TimeSpan Delay, bool RefreshSnapshot);
 
-    private sealed record EndedChat(YouTubeBroadcastSummary Broadcast, YouTubeSessionState? Session, DateTimeOffset RetryAtUtc);
+    private sealed record ChatRetry(YouTubeBroadcastSummary Broadcast, YouTubeSessionState? Session, DateTimeOffset RetryAtUtc)
+    {
+        public bool Matches(YouTubeBroadcastSummary? broadcast, YouTubeSessionState? session) =>
+            ReferenceEquals(session, Session) && YouTubeChatReadSession.BroadcastMatches(broadcast, Broadcast);
+    }
 }

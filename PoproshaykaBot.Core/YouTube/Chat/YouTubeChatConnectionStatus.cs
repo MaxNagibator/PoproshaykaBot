@@ -231,6 +231,16 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         }
     }
 
+    internal void RecordRetryAfter(YouTubeChatTransportKind transport, TimeSpan delay)
+    {
+        lock (sync)
+        {
+            var reason = transport == YouTubeChatTransportKind.OfficialHttpStream ? "HttpStream.RetryAfter" : "REST.RetryAfter";
+            _reasons[reason] = _reasons.GetValueOrDefault(reason) + 1;
+            _pollingInterval = delay;
+        }
+    }
+
     internal int RecordStreamClose(bool rapid, DateTimeOffset now)
     {
         lock (sync)

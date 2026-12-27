@@ -74,23 +74,7 @@ internal sealed class YouTubeHttpLiveChatStreamClient(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-        {
-            string? body;
-            try
-            {
-                body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
-            {
-                // Даже при обрыве тела статус 401 или 429 запрещает повтор через другой транспорт.
-                body = null;
-            }
-            var error = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, Method);
-            lease.Commit(Method, error.Kind);
-            caller.ThrowIfCancellationRequested();
-            throw error;
-        }
+        await EnsureChatResponseAsync(response, Method, lease, caller, ct).ConfigureAwait(false);
 
         try
         {
@@ -108,7 +92,8 @@ internal sealed class YouTubeHttpLiveChatStreamClient(
                     {
                         var status = error.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number
                             && code.TryGetInt32(out var value) ? (HttpStatusCode)value : HttpStatusCode.InternalServerError;
-                        var failure = YouTubeErrorClassifier.FromHttpResponse(status, "{\"error\":" + error.GetRawText() + "}", Method);
+                        var failure = YouTubeErrorClassifier.FromHttpResponse(status, "{\"error\":" + error.GetRawText() + "}",
+                            Method, response.Headers.RetryAfter);
                         lease.Commit(Method, failure.Kind);
                         throw failure;
                     }

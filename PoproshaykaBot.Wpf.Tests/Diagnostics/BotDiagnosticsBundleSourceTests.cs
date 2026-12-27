@@ -190,6 +190,8 @@ public class BotDiagnosticsBundleSourceTests
                         .And.Contain("videos.list – вызовов 9, единиц 9")
                         .And.Contain("отказов по авторизации или квоте – 2 (оценка по 1 единице)")
                         .And.Contain("InnerTube.RateLimited – 2")
+                        .And.Contain("HttpStream.RetryAfter – 3")
+                        .And.Contain("REST.RetryAfter – 1")
                         .And.Contain("Увеличенные паузы без новых событий чата с запуска приложения – gRPC 4, REST 7, поток HTTP 2")
                         .And.Contain("Сигналы закрытия или недоступности чата – 5, запросы обновления эфира по ним – 1")
                         .And.Contain("Интервал чтения чата 00:00:30")
@@ -766,7 +768,10 @@ public class BotDiagnosticsBundleSourceTests
                 0,
                 PollingInterval: TimeSpan.FromSeconds(30),
                 TransportTime: new Dictionary<YouTubeChatTransport, TimeSpan> { [YouTubeChatTransport.InnerTube] = TimeSpan.FromMinutes(3) },
-                TransportReasons: new Dictionary<string, int> { ["InnerTube.RateLimited"] = 2 },
+                TransportReasons: new Dictionary<string, int>
+                {
+                    ["InnerTube.RateLimited"] = 2, ["HttpStream.RetryAfter"] = 3, ["REST.RetryAfter"] = 1,
+                },
                 IdleGrpcDelays: 4, IdleRestDelays: 7, EndedChatSignals: 5, EndedChatRefreshes: 1, IdleHttpStreamDelays: 2);
     }
 
