@@ -1733,6 +1733,71 @@ public class YouTubeStreamMonitorTests
     }
 
     [Test]
+    public async Task Overlapping_refreshes_share_a_live_sample_but_a_later_request_polls_again()
+    {
+        _broadcastClient.ListActiveBroadcastsAsync(Arg.Any<CancellationToken>())
+            .Returns([BuildBroadcast("vid", "chat", "Live")]);
+        await _monitor.RefreshLiveSnapshotAsync();
+
+        var pending = new TaskCompletionSource<YouTubeVideoLiveSample?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _broadcastClient.GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>()).Returns(pending.Task);
+        var first = _monitor.RefreshLiveSnapshotAsync();
+        var second = _monitor.RefreshLiveSnapshotAsync();
+        pending.SetResult(new YouTubeVideoLiveSample("vid", "Live", _clock.UtcNow, null, 123));
+        await Task.WhenAll(first, second);
+
+        Assert.That(_monitor.CurrentStream?.ViewerCount, Is.EqualTo(123));
+        await _broadcastClient.Received(1).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
+        await _monitor.RefreshLiveSnapshotAsync();
+        await _broadcastClient.Received(2).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task Idle_broadcaster_ignores_early_wakes_but_refreshes_immediately_on_manual_request()
+    {
+        var catalog = new ChannelCatalogStore(null, Path.Combine(_directory, "channels-idle.json"));
+        catalog.Save(new()
+        {
+            Channels = [new() { Platform = StreamingPlatform.YouTube, ChannelId = ChannelId, IsConfigured = true, MonitoringEnabled = true }],
+            Platforms = [new() { Platform = StreamingPlatform.YouTube, ActiveChannelId = ChannelId }],
+        });
+        var resolver = new YouTubeTargetChannelResolver(_broadcastClient, _accountsStore, NullLogger<YouTubeTargetChannelResolver>.Instance);
+        using var monitor = new YouTubeStreamMonitor(
+            _broadcastClient, resolver, _selectionStore, _authService, _settingsStore, _governor, _eventBus, _clock,
+            NullLogger<YouTubeStreamMonitor>.Instance, catalog, _accountsStore);
+        var calls = 0;
+        var live = false;
+        _broadcastClient.ListActiveBroadcastsAsync(AuthContextIds.Default, Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                calls++;
+                return live ? new[] { BuildBroadcast("vid", "chat", "Live") } : Array.Empty<YouTubeBroadcastSummary>();
+            });
+
+        for (var minute = 0; minute < 60; minute++)
+        {
+            var delay = await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
+            Assert.That(delay, Is.EqualTo(TimeSpan.FromMinutes(5 - minute % 5)), $"minute {minute}");
+            _clock.UtcNow += TimeSpan.FromMinutes(1);
+        }
+
+        Assert.That(calls, Is.EqualTo(12));
+        await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
+        _broadcastClient.GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>())
+            .Returns(new YouTubeVideoLiveSample("vid", "Live", _clock.UtcNow, null, 100));
+        live = true;
+        await monitor.RefreshLiveSnapshotAsync();
+        Assert.That(calls, Is.EqualTo(14));
+        Assert.That(monitor.CurrentBroadcast?.VideoId, Is.EqualTo("vid"));
+        Assert.That(monitor.CaptureDiagnostics().PollingInterval, Is.EqualTo(TimeSpan.FromMinutes(1)));
+        await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
+        await _broadcastClient.Received(1).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
+        _clock.UtcNow += TimeSpan.FromMinutes(1);
+        await monitor.PollOnceAsync(forceActiveSample: false, CancellationToken.None);
+        await _broadcastClient.Received(2).GetVideoLiveSampleAsync("vid", Arg.Any<CancellationToken>());
+    }
+
+    [Test]
     public async Task Failing_Background_Bot_Slot_Does_Not_Trigger_Early_Foreground_VideosList()
     {
         var catalogStore = new ChannelCatalogStore(null, Path.Combine(_directory, "channels-cadence.json"));
@@ -2181,7 +2246,7 @@ public class YouTubeStreamMonitorTests
         _broadcastClient.ListActiveBroadcastsAsync(Arg.Any<CancellationToken>())
             .Returns(Array.Empty<YouTubeBroadcastSummary>());
         await _monitor.RefreshLiveSnapshotAsync();
-        Assert.That(_monitor.CaptureDiagnostics().PollingInterval, Is.EqualTo(TimeSpan.FromSeconds(90)));
+        Assert.That(_monitor.CaptureDiagnostics().PollingInterval, Is.EqualTo(TimeSpan.FromMinutes(5)));
 
         _broadcastClient.ListActiveBroadcastsAsync(Arg.Any<CancellationToken>())
             .Returns([BuildBroadcast("vid-poll", "chat-poll", "Live")]);
@@ -2209,7 +2274,7 @@ public class YouTubeStreamMonitorTests
 
         await _monitor.RefreshLiveSnapshotAsync();
 
-        Assert.That(intervalAtFirstConnected, Is.EqualTo(TimeSpan.FromSeconds(90)));
+        Assert.That(intervalAtFirstConnected, Is.EqualTo(TimeSpan.FromMinutes(5)));
     }
 
     private YouTubeBroadcastSummary BuildBroadcast(string videoId, string liveChatId, string title)
