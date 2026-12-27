@@ -68,7 +68,7 @@ internal sealed class YouTubeChatBatchProcessor : IDisposable
 
         var broadcasterChannelId = origin.Channel.ChannelId;
 
-        var sawChatEnded = false;
+        var sawChatEnded = batch.IsOfflineWithoutContinuation(nowUtc);
         var historyScope = ChatHistoryScope.ForYouTube(broadcasterChannelId, cursor.LiveChatId, channelLabel);
         List<(ChatMessage Message, DateTimeOffset Timestamp)> historicalMessages = [];
         List<ChatModerationAction> historicalModerations = [];

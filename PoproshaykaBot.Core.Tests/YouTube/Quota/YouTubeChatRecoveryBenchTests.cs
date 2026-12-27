@@ -66,6 +66,7 @@ public sealed class YouTubeChatRecoveryBenchTests : YouTubeChatIngestionTestFixt
     [TestCase("liveChatDisabled")]
     [TestCase("liveChatNotFound")]
     [TestCase("chatEndedEvent")]
+    [TestCase("offlineAt")]
     public async Task Stale_broadcast_after_end_does_not_trigger_a_refresh_loop(string reason)
     {
         var source = Substitute.For<IYouTubeActiveBroadcastSource>();
@@ -84,6 +85,10 @@ public sealed class YouTubeChatRecoveryBenchTests : YouTubeChatIngestionTestFixt
             {
                 var end = TextItem("end", _clock.UtcNow, "") with { Kind = YouTubeLiveChatItemKind.ChatEnded };
                 return [new([end], null, TimeSpan.FromSeconds(5), null)];
+            }
+            if (reason == "offlineAt")
+            {
+                return [new([], null, TimeSpan.FromSeconds(5), _clock.UtcNow.AddSeconds(-1))];
             }
             throw new YouTubeApiException(YouTubeApiErrorKind.LiveChatEnded, "ended", reason);
         });
@@ -108,6 +113,40 @@ public sealed class YouTubeChatRecoveryBenchTests : YouTubeChatIngestionTestFixt
         recovered = true;
         await ingestion.RunSingleIterationAsync(CancellationToken.None);
         Assert.That(received.Single().Message.Message, Is.EqualTo("live"));
+    }
+
+    [TestCase(-1)]
+    [TestCase(3600)]
+    public async Task Offline_timestamp_with_continuation_does_not_discard_the_last_messages(int offset)
+    {
+        var source = Substitute.For<IYouTubeActiveBroadcastSource>();
+        source.CurrentBroadcast.Returns(_streamMonitor.CurrentBroadcast);
+        var tokens = new List<string?>();
+        var stoppedAt = _clock.UtcNow.AddSeconds(offset);
+        var rest = new FakePollingClient((_, token) =>
+        {
+            tokens.Add(token);
+            var message = TextItem($"id-{tokens.Count}", _clock.UtcNow, $"event-{tokens.Count}");
+            return Task.FromResult(new YouTubeLiveChatBatch([message], tokens.Count == 1 ? "continue" : null,
+                TimeSpan.FromSeconds(45), tokens.Count == 1 ? stoppedAt : _clock.UtcNow));
+        });
+        var received = new List<RawChatMessageReceived>();
+        using var sub = _eventBus.Subscribe<RawChatMessageReceived>(received.Add);
+        using var ingestion = CreateIngestion(new FakeStreamClient(_ =>
+            throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "HTTP/2")), rest, source);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(delay, Is.EqualTo(TimeSpan.FromSeconds(45)));
+        Assert.That(ingestion.CaptureDiagnostics().EndedChatSignals, Is.Zero);
+        _clock.UtcNow += delay;
+        var lastDelay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(tokens, Is.EqualTo(new string?[] { null, "continue" }));
+        Assert.That(received.Select(e => e.Message.Message), Is.EqualTo(new[] { "event-1", "event-2" }));
+        Assert.That(ingestion.CaptureDiagnostics().EndedChatSignals, Is.EqualTo(1));
+        Assert.That(lastDelay, Is.EqualTo(TimeSpan.FromSeconds(45)));
+        _clock.UtcNow += TimeSpan.FromSeconds(30);
+        Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(TimeSpan.FromSeconds(15)));
+        Assert.That(tokens, Has.Count.EqualTo(2));
     }
 
     [TestCase(true)]

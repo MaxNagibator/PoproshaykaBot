@@ -116,12 +116,12 @@ internal sealed class YouTubeChatSessionCursor(
             ActiveTransport = batch.Transport;
         }
 
-        var isEnded = batch.OfflineAtUtc is not null
+        var isEnded = (batch.OfflineAtUtc is not null && !batch.HasContinuation)
             || batch.Items.Any(static item => item.Kind == YouTubeLiveChatItemKind.ChatEnded);
 
         EmptyRestPages = ActiveTransport == YouTubeChatTransportKind.OfficialRest
             && batch.Items.Count == 0 && !isEnded
-            && (batch.NextCursor is not null || !string.IsNullOrEmpty(batch.NextPageToken))
+            && batch.HasContinuation
             ? EmptyRestPages + 1
             : 0;
 

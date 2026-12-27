@@ -166,7 +166,13 @@ internal sealed record YouTubeLiveChatBatch(
     TimeSpan PollingInterval,
     DateTimeOffset? OfflineAtUtc,
     YouTubeChatCursorToken? NextCursor = null,
-    YouTubeChatTransportKind Transport = YouTubeChatTransportKind.None);
+    YouTubeChatTransportKind Transport = YouTubeChatTransportKind.None)
+{
+    public bool HasContinuation => !string.IsNullOrWhiteSpace(NextCursor?.Value ?? NextPageToken);
+
+    // Завершение видео не отменяет выданную YouTube позицию для дочитывания чата.
+    public bool IsOfflineWithoutContinuation(DateTimeOffset nowUtc) => OfflineAtUtc <= nowUtc && !HasContinuation;
+}
 
 internal interface IYouTubeLiveChatReader
 {

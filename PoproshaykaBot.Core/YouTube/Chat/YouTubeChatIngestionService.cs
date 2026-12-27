@@ -567,7 +567,8 @@ internal sealed class YouTubeChatIngestionService
 
         var now = _timeProvider.GetUtcNow();
         var firstEnd = _endedChat is null;
-        _endedChat = new(broadcast, session, now + WaitingBroadcastInterval);
+        var retryDelay = resultDelay > WaitingBroadcastInterval ? resultDelay : WaitingBroadcastInterval;
+        _endedChat = new(broadcast, session, now + retryDelay);
         _status.RecordChatEnd(firstEnd);
         _status.WaitForTransport(ConnectionState.Connecting, ChatReadIssue.WaitingForActiveBroadcast, now);
         if (firstEnd)
@@ -575,7 +576,7 @@ internal sealed class YouTubeChatIngestionService
             await _streamMonitor.RefreshLiveSnapshotAsync(ct).ConfigureAwait(false);
         }
 
-        return _readSession.IsBroadcastCurrent(broadcast) ? WaitingBroadcastInterval : TimeSpan.Zero;
+        return _readSession.IsBroadcastCurrent(broadcast) ? retryDelay : TimeSpan.Zero;
     }
 
     private async Task RunLoopAsync(CancellationToken ct)
@@ -696,8 +697,7 @@ internal sealed class YouTubeChatIngestionService
                 return new(TimeSpan.Zero, RefreshSnapshot: false);
             }
 
-            idleStream &= batch.Items.Count == 0 && batch.OfflineAtUtc is null
-                && !string.IsNullOrWhiteSpace(batch.NextCursor?.Value ?? batch.NextPageToken);
+            idleStream &= batch.Items.Count == 0 && batch.HasContinuation;
             lastPollingInterval = selectedTransport == YouTubeChatTransportKind.OfficialRest
                 ? GetIdleInterval(batch.PollingInterval, cursor.EmptyRestPages)
                 : batch.PollingInterval;
@@ -720,7 +720,7 @@ internal sealed class YouTubeChatIngestionService
         if (sawChatEnded)
         {
             await _readSession.MarkIngestionStoppedAsync(_timeProvider.GetUtcNow(), loopCt).ConfigureAwait(false);
-            return new(defaultPolling, RefreshSnapshot: _readSession.IsBroadcastCurrent(broadcast));
+            return new(lastPollingInterval, RefreshSnapshot: _readSession.IsBroadcastCurrent(broadcast));
         }
 
         if (selectedTransport.IsOfficialStream())

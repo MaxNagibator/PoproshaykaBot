@@ -91,9 +91,9 @@ internal sealed class OfficialRestYouTubeLiveChatReader(
         }
     }
 
-    private static bool IsEnded(YouTubeLiveChatBatch batch)
+    private bool IsEnded(YouTubeLiveChatBatch batch)
     {
-        if (batch.OfflineAtUtc is not null)
+        if (batch.IsOfflineWithoutContinuation(_timeProvider.GetUtcNow()))
         {
             return true;
         }
