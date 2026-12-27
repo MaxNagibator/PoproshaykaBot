@@ -136,9 +136,22 @@ internal sealed class YouTubeLiveBroadcastClient(
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(videoId);
+        var samples = await GetVideoLiveSamplesAsync([videoId], role, contextId, cancellationToken).ConfigureAwait(false);
+        return samples.GetValueOrDefault(videoId);
+    }
+
+    public async Task<IReadOnlyDictionary<string, YouTubeVideoLiveSample>> GetVideoLiveSamplesAsync(
+        IReadOnlyCollection<string> videoIds, PlatformAuthRole role, string? contextId, CancellationToken cancellationToken)
+    {
+        var ids = videoIds.ToHashSet(StringComparer.Ordinal);
+        if (ids.Count is 0 or > IYouTubeLiveBroadcastClient.MaxVideosPerRequest
+            || ids.Any(static id => string.IsNullOrWhiteSpace(id) || id.Contains(',')))
+        {
+            throw new YouTubeApiException(YouTubeApiErrorKind.BadRequest, "Некорректный список видео для videos.list.");
+        }
         using var _ = PlatformAuthRequestOptions.UseContext(contextId);
 
-        var uri = $"youtube/v3/videos?part=snippet,liveStreamingDetails&id={Uri.EscapeDataString(videoId)}";
+        var uri = $"youtube/v3/videos?part=snippet,liveStreamingDetails&id={Uri.EscapeDataString(string.Join(',', ids))}";
         var json = await SendAuthorizedGetAsync(
                 role,
                 uri,
@@ -147,13 +160,19 @@ internal sealed class YouTubeLiveBroadcastClient(
                 cancellationToken)
             .ConfigureAwait(false);
         var dto = DeserializeResponse<VideosListResponseDto>(json, "videos.list");
-        var item = dto?.Items?.FirstOrDefault();
-
-        if (item is null || string.IsNullOrWhiteSpace(item.Id))
+        var samples = new Dictionary<string, YouTubeVideoLiveSample>(StringComparer.Ordinal);
+        foreach (var item in dto?.Items ?? [])
         {
-            return null;
+            if (item?.Id is { } id && ids.Contains(id))
+            {
+                samples.TryAdd(id, MapVideo(id, item));
+            }
         }
+        return samples;
+    }
 
+    private static YouTubeVideoLiveSample MapVideo(string videoId, VideoItemDto item)
+    {
         var channelId = string.IsNullOrWhiteSpace(item.Snippet?.ChannelId) ? null : item.Snippet.ChannelId.Trim();
         var channelTitle = string.IsNullOrWhiteSpace(item.Snippet?.ChannelTitle) ? null : item.Snippet.ChannelTitle.Trim();
         var activeLiveChatId = string.IsNullOrWhiteSpace(item.LiveStreamingDetails?.ActiveLiveChatId)
@@ -161,7 +180,7 @@ internal sealed class YouTubeLiveBroadcastClient(
             : item.LiveStreamingDetails.ActiveLiveChatId.Trim();
 
         return new(
-            item.Id,
+            videoId,
             item.Snippet?.Title ?? string.Empty,
             item.LiveStreamingDetails?.ActualStartTime,
             item.LiveStreamingDetails?.ActualEndTime,

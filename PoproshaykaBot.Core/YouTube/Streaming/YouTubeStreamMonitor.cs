@@ -62,6 +62,8 @@ internal sealed class YouTubeStreamMonitor
     private long _activeChannelRevision;
     private long _liveSampleRevision;
     private int _reusedViewerSamples;
+    private int _batchedVideoRequests;
+    private int _batchedVideoIds;
     private int _joinedRefreshes;
     private int _obsDiscoveryRequests;
     private string? _pendingObsChannel;
@@ -379,7 +381,7 @@ internal sealed class YouTubeStreamMonitor
                 _consecutiveFailures,
                 _transport,
                 _transport == YouTubeMonitoringTransport.None ? null : _pollingInterval,
-                _reusedViewerSamples, _joinedRefreshes, _obsDiscoveryRequests);
+                _reusedViewerSamples, _joinedRefreshes, _obsDiscoveryRequests, _batchedVideoRequests, _batchedVideoIds);
         }
     }
 
@@ -1291,8 +1293,12 @@ internal sealed class YouTubeStreamMonitor
             }
         }
 
-        foreach (var (slot, botContextId) in botOnlySlots)
+        // Активный канал обрабатываем сразу. Фоновые видео возвращаем в очередь после публичного поиска.
+        var batches = new Dictionary<string, YouTubeBackgroundVideoBatch>(StringComparer.Ordinal);
+        var pending = new Queue<BotChannelPoll>(botOnlySlots.Select(static pair => new BotChannelPoll(pair.Slot, pair.BotContextId)));
+        while (pending.TryDequeue(out var poll))
         {
+            var (slot, botContextId, pendingVideo, pendingBatch) = poll;
             if (!IsCurrentSettings(settingsRevision))
             {
                 return TimeSpan.Zero;
@@ -1421,7 +1427,7 @@ internal sealed class YouTubeStreamMonitor
                     continue;
                 }
 
-                var discovered = await publicDiscovery!.FindActiveLiveVideoAsync(slot.ChannelId, ct).ConfigureAwait(false);
+                var discovered = pendingVideo ?? await publicDiscovery!.FindActiveLiveVideoAsync(slot.ChannelId, ct).ConfigureAwait(false);
                 if (!IsCurrentSettings(settingsRevision))
                 {
                     return TimeSpan.Zero;
@@ -1440,11 +1446,36 @@ internal sealed class YouTubeStreamMonitor
 
                 if (discovered is not null)
                 {
-                    initialSample = await GetVideoLiveSampleForRoleAsync(
-                        discovered.VideoId,
-                        PlatformAuthRole.Bot,
-                        botContextId,
-                        ct).ConfigureAwait(false);
+                    if (pendingBatch is null && !isActive && botOnlySlots.Count > 1
+                        && !string.IsNullOrWhiteSpace(discovered.VideoId) && !discovered.VideoId.Contains(','))
+                    {
+                        if (!batches.TryGetValue(botContextId, out var batch) || batch.Count >= IYouTubeLiveBroadcastClient.MaxVideosPerRequest)
+                        {
+                            batches[botContextId] = batch = new(broadcastClient, botContextId);
+                        }
+                        batch.Add(discovered.VideoId);
+                        pending.Enqueue(new(slot, botContextId, discovered, batch));
+                        continue;
+                    }
+
+                    if (pendingBatch is not null)
+                    {
+                        var result = await pendingBatch.ReadAsync(discovered.VideoId, ct).ConfigureAwait(false);
+                        initialSample = result.Sample;
+                        if (result.FirstRead)
+                        {
+                            lock (_sync)
+                            {
+                                _batchedVideoRequests++;
+                                _batchedVideoIds += pendingBatch.Count;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        initialSample = await GetVideoLiveSampleForRoleAsync(
+                            discovered.VideoId, PlatformAuthRole.Bot, botContextId, ct).ConfigureAwait(false);
+                    }
                     if (!IsCurrentSettings(settingsRevision))
                     {
                         return TimeSpan.Zero;
@@ -3378,6 +3409,9 @@ internal sealed class YouTubeStreamMonitor
             ThumbnailUrl = thumbnailUrl,
         };
     }
+
+    private readonly record struct BotChannelPoll(YouTubeChannelSlot Slot, string BotContextId,
+        YouTubePublicLiveVideo? Video = null, YouTubeBackgroundVideoBatch? Batch = null);
 
     private sealed class YouTubeChannelSlot(ChannelCatalogEntry entry, TimeProvider timeProvider)
     {

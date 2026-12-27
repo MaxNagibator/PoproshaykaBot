@@ -29,7 +29,7 @@ using PoproshaykaBot.Core.YouTube.Streaming;
 namespace PoproshaykaBot.Core.Tests.YouTube.Streaming;
 
 [TestFixture]
-public class YouTubeStreamMonitorTests
+public partial class YouTubeStreamMonitorTests
 {
     private const string ChannelId = "UC0000000000000000000001";
 

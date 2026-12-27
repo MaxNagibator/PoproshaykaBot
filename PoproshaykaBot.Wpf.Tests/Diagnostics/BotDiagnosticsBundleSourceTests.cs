@@ -195,6 +195,7 @@ public class BotDiagnosticsBundleSourceTests
                         .And.Contain("Интервал чтения чата 00:00:30")
                         .And.Contain("InnerTube – 00:03:00")
                         .And.Contain("сигналы запуска OBS для поиска эфира 0")
+                        .And.Contain("успешных групповых запросов 2, видео в них 8")
                         .And.Contain("Предотвращено повторных действий в чате с запуска приложения: 3"));
                     Assert.That(entries["bot-snapshot.txt"], Does.Contain("2026-11-15 PT")
                         .And.Contain("ChatRead=5, ChatSend=20").And.Contain("2026-11-14 PT")
@@ -497,6 +498,7 @@ public class BotDiagnosticsBundleSourceTests
             Assert.That(snapshotEntry.Text, Does.Contain("поток HTTP 2"));
             Assert.That(snapshotEntry.Text, Does.Contain("Предотвращено повторных действий в чате с запуска приложения: 3"));
             Assert.That(snapshotEntry.Text, Does.Contain("сигналы запуска OBS для поиска эфира 0"));
+            Assert.That(snapshotEntry.Text, Does.Contain("успешных групповых запросов 2, видео в них 8"));
             Assert.That(snapshotEntry.Text, Does.Contain("Без разбивки по методам – единиц 120"));
             Assert.That(snapshotEntry.Text, Does.Contain("videos.list – вызовов 9, единиц 9"));
             Assert.That(snapshotEntry.Text, Does.Contain("Предыдущие сутки: локальная оценка за 2026-11-14 PT"));
@@ -744,7 +746,7 @@ public class BotDiagnosticsBundleSourceTests
                 "chat-1",
                 2,
                 DateTimeOffset.UtcNow,
-                0);
+                0, BatchedVideoRequests: 2, BatchedVideoIds: 8);
     }
 
     private sealed class StubYouTubeChatDiagnostics : IYouTubeChatDiagnostics

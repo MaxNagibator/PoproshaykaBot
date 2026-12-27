@@ -503,6 +503,7 @@ public sealed class BotDiagnosticsBundleSource(
                 + $"состояние: {issueText}, последний опрос {Moment(ytMonitor.LastPollAt)}, транспорт {transportText}");
             builder.AppendLine($"  С запуска приложения: зрители из ответа поиска {ytMonitor.ReusedViewerSamples}, "
                 + $"совмещённые обновления {ytMonitor.JoinedRefreshes}, сигналы запуска OBS для поиска эфира {ytMonitor.ObsDiscoveryRequests}");
+            builder.AppendLine($"  Фоновые видео с запуска приложения – успешных групповых запросов {ytMonitor.BatchedVideoRequests}, видео в них {ytMonitor.BatchedVideoIds}");
         }
         else
         {

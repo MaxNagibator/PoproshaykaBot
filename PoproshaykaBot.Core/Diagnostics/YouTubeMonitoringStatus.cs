@@ -36,7 +36,9 @@ public sealed record YouTubeMonitoringStatus(
     TimeSpan? PollingInterval = null,
     int ReusedViewerSamples = 0,
     int JoinedRefreshes = 0,
-    int ObsDiscoveryRequests = 0);
+    int ObsDiscoveryRequests = 0,
+    int BatchedVideoRequests = 0,
+    int BatchedVideoIds = 0);
 
 public interface IYouTubeMonitorDiagnostics
 {
