@@ -664,10 +664,6 @@ internal sealed class YouTubeChatIngestionService
             }
 
             _compositeReader?.RecordSuccess(selectedTransport);
-            lastPollingInterval = batch.PollingInterval;
-
-            _status.RecordTransportBatch(batch.PollingInterval);
-
             var batchOutcome = await _batchProcessor.ProcessBatchAsync(broadcast, cursor, batch, channelLabel, botChannelId, origin, loopCt).ConfigureAwait(false);
 
             if (batchOutcome.AbortedByBroadcastChange)
@@ -675,6 +671,11 @@ internal sealed class YouTubeChatIngestionService
                 await ResetInactiveStateAsync(loopCt).ConfigureAwait(false);
                 return new(TimeSpan.Zero, RefreshSnapshot: false);
             }
+
+            lastPollingInterval = selectedTransport == YouTubeChatTransportKind.OfficialRest
+                ? GetRestInterval(batch.PollingInterval, cursor.EmptyRestPages)
+                : batch.PollingInterval;
+            _status.RecordTransportBatch(lastPollingInterval);
 
             if (batchOutcome.SawChatEnded)
             {
@@ -716,16 +717,22 @@ internal sealed class YouTubeChatIngestionService
 
         _status.RecordTransportClose();
 
-        if (selectedTransport == YouTubeChatTransportKind.OfficialRest)
-        {
-            return new(
-                lastPollingInterval > MinimumRestInterval ? lastPollingInterval : MinimumRestInterval,
-                RefreshSnapshot: false);
-        }
-
         return new(
             lastPollingInterval > TimeSpan.Zero ? lastPollingInterval : MinimumStreamReconnectFloor,
             RefreshSnapshot: false);
+    }
+
+    private static TimeSpan GetRestInterval(TimeSpan serverInterval, int emptyPages)
+    {
+        // Увеличиваем паузу только при непрерывной серии пустых страниц с курсором.
+        var floor = emptyPages switch
+        {
+            <= 1 => MinimumRestInterval,
+            2 => TimeSpan.FromSeconds(10),
+            3 => TimeSpan.FromSeconds(20),
+            _ => TimeSpan.FromSeconds(30)
+        };
+        return serverInterval > floor ? serverInterval : floor;
     }
 
     private static CompositeYouTubeLiveChatReader CreateOfficialCompositeReader(

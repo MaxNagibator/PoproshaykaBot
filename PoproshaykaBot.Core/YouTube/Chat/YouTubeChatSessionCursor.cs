@@ -28,6 +28,8 @@ internal sealed class YouTubeChatSessionCursor(
 
     public int SeenCount => _seenIds.Count;
 
+    public int EmptyRestPages { get; private set; }
+
     public CursorBatchResult ProcessBatch(YouTubeLiveChatBatch batch)
     {
         var result = FilterBatch(batch);
@@ -115,6 +117,12 @@ internal sealed class YouTubeChatSessionCursor(
         var isEnded = batch.OfflineAtUtc is not null
             || batch.Items.Any(static item => item.Kind == YouTubeLiveChatItemKind.ChatEnded);
 
+        EmptyRestPages = ActiveTransport == YouTubeChatTransportKind.OfficialRest
+            && batch.Items.Count == 0 && !isEnded
+            && (batch.NextCursor is not null || !string.IsNullOrEmpty(batch.NextPageToken))
+            ? EmptyRestPages + 1
+            : 0;
+
         if (isEnded)
         {
             PageToken = null;
@@ -175,6 +183,7 @@ internal sealed class YouTubeChatSessionCursor(
 
     public void ResetAfterInvalidToken(DateTimeOffset newBoundaryUtc)
     {
+        EmptyRestPages = 0;
         PageToken = null;
         CursorToken = null;
         HasTransitionedToLive = false;
@@ -214,6 +223,7 @@ internal sealed class YouTubeChatSessionCursor(
             return false;
         }
 
+        EmptyRestPages = 0;
         if (IsCompatible(ActiveTransport, nextTransport))
         {
             ActiveTransport = nextTransport;
