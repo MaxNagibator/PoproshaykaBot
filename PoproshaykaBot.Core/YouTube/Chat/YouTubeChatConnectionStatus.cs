@@ -56,9 +56,23 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     private int _consecutiveRapidCloses;
     private int _idleGrpcDelays;
     private int _idleRestDelays;
+    private int _endedChatSignals;
+    private int _endedChatRefreshes;
     private string? _loggedChatDisabledVideoId;
 
     internal bool IsConnected => _state == ConnectionState.Connected;
+
+    internal void RecordChatEnd(bool refresh)
+    {
+        lock (sync)
+        {
+            _endedChatSignals++;
+            if (refresh)
+            {
+                _endedChatRefreshes++;
+            }
+        }
+    }
 
     internal void Stopped()
     {
@@ -320,7 +334,9 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
                 new Dictionary<string, int>(_reasons, StringComparer.Ordinal),
                 _changedAt,
                 _idleGrpcDelays,
-                _idleRestDelays);
+                _idleRestDelays,
+                _endedChatSignals,
+                _endedChatRefreshes);
         }
     }
 

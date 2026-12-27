@@ -67,6 +67,7 @@ internal sealed class YouTubeChatIngestionService
 
 
     private bool _wakePending;
+    private EndedChat? _endedChat;
     private bool _isRunning;
     private bool _disposed;
 
@@ -166,6 +167,7 @@ internal sealed class YouTubeChatIngestionService
                 }
 
                 _runCts = new();
+                _endedChat = null;
                 _wakePending = false;
                 _isRunning = true;
                 _broadcastSub ??= _eventBus.Subscribe<YouTubeActiveBroadcastChanged>(OnActiveBroadcastChangedAsync);
@@ -320,6 +322,19 @@ internal sealed class YouTubeChatIngestionService
         var broadcastKey = YouTubeChatReadSession.GetBroadcastKey(broadcast);
         var session = _sessionContext.Current;
         using var _ = PlatformAuthRequestOptions.UseContext(session?.BotContextId);
+
+        if (_endedChat is { } ended)
+        {
+            var remaining = ended.RetryAtUtc - _timeProvider.GetUtcNow();
+            if (!ReferenceEquals(session, ended.Session) || !YouTubeChatReadSession.BroadcastMatches(broadcast, ended.Broadcast))
+            {
+                _endedChat = null;
+            }
+            else if (remaining > TimeSpan.Zero)
+            {
+                return remaining;
+            }
+        }
 
         var isDisabledForTarget = broadcast is { IsChatDisabled: true }
             && !string.IsNullOrWhiteSpace(broadcast.ChannelId)
@@ -516,7 +531,7 @@ internal sealed class YouTubeChatIngestionService
         }
         catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.LiveChatEnded)
         {
-            _logger.LogInformation(ex, "YouTube чат {LiveChatId} завершён, обновляем статус трансляции", cursor.LiveChatId);
+            _logger.LogInformation(ex, "YouTube чат {LiveChatId} недоступен", cursor.LiveChatId);
             await _readSession.MarkIngestionStoppedAsync(_timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
             shouldRefreshLiveSnapshot = _readSession.IsBroadcastCurrent(broadcast);
             resultDelay = MinimumStreamReconnectFloor;
@@ -551,12 +566,28 @@ internal sealed class YouTubeChatIngestionService
             _readSession.CompleteRead(streamScope.Value);
         }
 
-        if (shouldRefreshLiveSnapshot && ReferenceEquals(session, _sessionContext.Current) && _readSession.IsBroadcastCurrent(broadcast))
+        if (!shouldRefreshLiveSnapshot)
+        {
+            _endedChat = null;
+            return resultDelay;
+        }
+
+        if (!ReferenceEquals(session, _sessionContext.Current) || !_readSession.IsBroadcastCurrent(broadcast))
+        {
+            return TimeSpan.Zero;
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        var firstEnd = _endedChat is null;
+        _endedChat = new(broadcast, session, now + WaitingBroadcastInterval);
+        _status.RecordChatEnd(firstEnd);
+        _status.WaitForTransport(ConnectionState.Connecting, ChatReadIssue.WaitingForActiveBroadcast, now);
+        if (firstEnd)
         {
             await _streamMonitor.RefreshLiveSnapshotAsync(ct).ConfigureAwait(false);
         }
 
-        return resultDelay;
+        return _readSession.IsBroadcastCurrent(broadcast) ? WaitingBroadcastInterval : TimeSpan.Zero;
     }
 
     private async Task RunLoopAsync(CancellationToken ct)
@@ -1066,4 +1097,6 @@ internal sealed class YouTubeChatIngestionService
     }
 
     private readonly record struct IterationStepResult(TimeSpan Delay, bool RefreshSnapshot);
+
+    private sealed record EndedChat(YouTubeBroadcastSummary Broadcast, YouTubeSessionState? Session, DateTimeOffset RetryAtUtc);
 }

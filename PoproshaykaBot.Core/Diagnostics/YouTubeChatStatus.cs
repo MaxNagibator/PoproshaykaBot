@@ -27,7 +27,9 @@ public sealed record YouTubeChatStatus(
     IReadOnlyDictionary<string, int>? TransportReasons = null,
     DateTimeOffset? LastTransportChangeUtc = null,
     int IdleGrpcDelays = 0,
-    int IdleRestDelays = 0)
+    int IdleRestDelays = 0,
+    int EndedChatSignals = 0,
+    int EndedChatRefreshes = 0)
 {
     public ChatConnectionStatus ToChatConnectionStatus() =>
         new(State, Channel, ConnectedSince, LastMessageAt, Issue, LastGapStartedAt, LastSubscriptionRestoredAt);

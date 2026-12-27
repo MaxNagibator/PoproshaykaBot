@@ -1,0 +1,88 @@
+﻿using NSubstitute;
+using PoproshaykaBot.Core.Diagnostics;
+using PoproshaykaBot.Core.Infrastructure.Events.Chat;
+using PoproshaykaBot.Core.Tests.YouTube.Chat;
+using PoproshaykaBot.Core.YouTube.Chat.Transport;
+using PoproshaykaBot.Core.YouTube.Client;
+using PoproshaykaBot.Core.YouTube.Quota;
+using PoproshaykaBot.Core.YouTube.Streaming;
+
+namespace PoproshaykaBot.Core.Tests.YouTube.Quota;
+
+[TestFixture, Category("YouTubeQuotaBench")]
+public sealed class YouTubeChatRecoveryBenchTests : YouTubeChatIngestionTestFixture
+{
+    [TestCase("liveChatEnded")]
+    [TestCase("liveChatDisabled")]
+    [TestCase("liveChatNotFound")]
+    [TestCase("chatEndedEvent")]
+    public async Task Stale_broadcast_after_end_does_not_trigger_a_refresh_loop(string reason)
+    {
+        var source = Substitute.For<IYouTubeActiveBroadcastSource>();
+        var active = _streamMonitor.CurrentBroadcast!;
+        source.CurrentBroadcast.Returns(_ => active);
+        var reads = 0;
+        var recovered = false;
+        var stream = new FakeStreamClient(_ =>
+        {
+            reads++;
+            if (recovered)
+            {
+                return [new([TextItem("recovered", _clock.UtcNow, "live")], "cursor", TimeSpan.FromSeconds(5), null)];
+            }
+            if (reason == "chatEndedEvent")
+            {
+                var end = TextItem("end", _clock.UtcNow, "") with { Kind = YouTubeLiveChatItemKind.ChatEnded };
+                return [new([end], null, TimeSpan.FromSeconds(5), null)];
+            }
+            throw new YouTubeApiException(YouTubeApiErrorKind.LiveChatEnded, "ended", reason);
+        });
+        var received = new List<RawChatMessageReceived>();
+        using var sub = _eventBus.Subscribe<RawChatMessageReceived>(received.Add);
+        using var ingestion = CreateIngestion(stream, new FakePollingClient((_, _) => throw new AssertionException("REST")), source);
+        var endAt = _clock.UtcNow.AddMinutes(10);
+        while (_clock.UtcNow < endAt)
+        {
+            var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+            Assert.That(delay, Is.GreaterThan(TimeSpan.Zero));
+            _clock.UtcNow += delay;
+        }
+        var refreshes = source.ReceivedCalls().Count(call => call.GetMethodInfo().Name == nameof(source.RefreshLiveSnapshotAsync));
+        await YouTubeQuotaBenchTests.ReportAsync($"Чат недоступен, {reason}", "Текущий", reads + refreshes,
+            reads * YouTubeQuotaCosts.ChatReadUnits + refreshes * YouTubeQuotaCosts.MonitoringPollUnits);
+        Assert.That(reads, Is.EqualTo(20));
+        Assert.That(refreshes, Is.EqualTo(1));
+        Assert.That(ingestion.CaptureDiagnostics().EndedChatSignals, Is.EqualTo(reads));
+        Assert.That(ingestion.CaptureDiagnostics().EndedChatRefreshes, Is.EqualTo(refreshes));
+        Assert.That(ingestion.CaptureDiagnostics().State, Is.Not.EqualTo(ConnectionState.Connected));
+        recovered = true;
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(received.Single().Message.Message, Is.EqualTo("live"));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Ending_one_chat_does_not_delay_a_new_chat_or_a_persistent_chat_on_a_new_video(bool persistent)
+    {
+        var active = _streamMonitor.CurrentBroadcast!;
+        var source = new MutableBroadcastSource { CurrentBroadcast = active };
+        var calls = 0;
+        var stream = new FakeStreamClient(_ =>
+        {
+            if (++calls == 1)
+            {
+                throw new YouTubeApiException(YouTubeApiErrorKind.LiveChatEnded, "ended", "liveChatEnded");
+            }
+            return [new([], "cursor", TimeSpan.FromSeconds(5), null)];
+        });
+        using var ingestion = CreateIngestion(stream, new FakePollingClient((_, _) => throw new AssertionException("REST")), source);
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        source.CurrentBroadcast = active with { Title = "Новое название" };
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(calls, Is.EqualTo(1));
+        source.CurrentBroadcast = persistent ? active with { VideoId = "next" } : active with { LiveChatId = "next" };
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(calls, Is.EqualTo(2));
+        Assert.That(ingestion.CaptureDiagnostics().State, Is.EqualTo(ConnectionState.Connected));
+    }
+}

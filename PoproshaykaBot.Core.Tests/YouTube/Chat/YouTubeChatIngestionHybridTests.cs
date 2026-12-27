@@ -307,7 +307,7 @@ internal sealed class YouTubeChatIngestionHybridTests
     }
 
     [Test]
-    public async Task Repeated_InnerTube_Ended_Still_Signals_Stopped_And_Failed_Probe_Preserves_Official_Cursor()
+    public async Task Repeated_InnerTube_Ended_Refreshes_Once_And_Failed_Probe_Preserves_Official_Cursor()
     {
         var watchHtml = InnerTubeFixtureLoader.ReadText("watch_live_chat_selector.html");
         using var endedDoc = JsonDocument.Parse(InnerTubeFixtureLoader.ReadText("reload_and_ended.json"));
@@ -345,12 +345,17 @@ internal sealed class YouTubeChatIngestionHybridTests
         using var ingestion = CreateHybridService(handler, new MutableAuthService("bot-token"), streamClient);
 
         var delay1 = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        _clock.UtcNow += delay1;
         var delay2 = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        _clock.UtcNow += delay2;
 
         Assert.Multiple(() =>
         {
-            Assert.That(delay1, Is.EqualTo(TimeSpan.FromSeconds(2)));
-            Assert.That(delay2, Is.EqualTo(TimeSpan.FromSeconds(2)));
+            Assert.That(delay1, Is.EqualTo(TimeSpan.FromSeconds(30)));
+            Assert.That(delay2, Is.EqualTo(TimeSpan.FromSeconds(30)));
+            Assert.That(httpCall, Is.EqualTo(4));
+            Assert.That(_broadcastSource.Refreshes, Is.EqualTo(1));
+            Assert.That(ingestion.CaptureDiagnostics().State, Is.Not.EqualTo(ConnectionState.Connected));
             Assert.That(gaps, Is.Empty);
         });
 
@@ -479,7 +484,13 @@ internal sealed class YouTubeChatIngestionHybridTests
     {
         public YouTubeBroadcastSummary? CurrentBroadcast { get; set; }
 
-        public Task RefreshLiveSnapshotAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public int Refreshes { get; private set; }
+
+        public Task RefreshLiveSnapshotAsync(CancellationToken cancellationToken)
+        {
+            Refreshes++;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class MutableAuthService(string? botToken) : IPlatformAuthService

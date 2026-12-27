@@ -539,6 +539,7 @@ public sealed class BotDiagnosticsBundleSource(
             {
                 builder.AppendLine($"  Чтение с запуска приложения, последний выбор транспорта {Moment(ytChat.LastTransportChangeUtc)}");
                 builder.AppendLine($"  Увеличенные паузы в пустом чате с запуска приложения – gRPC {ytChat.IdleGrpcDelays}, REST {ytChat.IdleRestDelays}");
+                builder.AppendLine($"  Сигналы закрытия или недоступности чата – {ytChat.EndedChatSignals}, запросы обновления эфира по ним – {ytChat.EndedChatRefreshes}");
                 if (ytChat.PollingInterval is { } interval)
                 {
                     builder.AppendLine($"  Интервал чтения чата {interval:c}");

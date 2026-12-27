@@ -240,7 +240,7 @@ internal sealed class YouTubeChatReadSession(
         return string.Equals(GetBroadcastKey(streamMonitor.CurrentBroadcast), liveChatId, StringComparison.Ordinal);
     }
 
-    private static bool BroadcastMatches(YouTubeBroadcastSummary? current, YouTubeBroadcastSummary? candidate)
+    internal static bool BroadcastMatches(YouTubeBroadcastSummary? current, YouTubeBroadcastSummary? candidate)
     {
         return current is not null
             && candidate is not null
