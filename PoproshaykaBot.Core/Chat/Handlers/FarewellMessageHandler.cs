@@ -99,39 +99,43 @@ public sealed class FarewellMessageHandler : IEventHandler<PlatformConnectionCha
             image = messageSettings.MarkFor(BotMessageKeys.Disconnect) ?? image;
         }
 
+        SendFarewell(platform.Id, messages, image);
+        return Task.CompletedTask;
+    }
+
+    private void SendFarewell(StreamingPlatform platform, List<string> messages, CommandResponseMark? image)
+    {
         if (messages.Count == 0)
         {
-            _logger.LogDebug("На фазе Disconnecting не сформировано ни одного прощального сообщения для {Platform}", platform.Id);
-            return Task.CompletedTask;
+            _logger.LogDebug("На фазе Disconnecting не сформировано ни одного прощального сообщения для {Platform}", platform);
+            return;
         }
 
         var text = string.Join(" ", messages);
 
         try
         {
-            var result = _messenger.Send(platform.Id, text, ChatSendCategory.Greeting, image);
+            var result = _messenger.Send(platform, text, ChatSendCategory.Greeting, image);
 
             if (result is ChatEnqueueResult.Queued)
             {
                 _logger.LogInformation(
                     "Прощальное сообщение для {Platform} поставлено в очередь ({Length} симв.)",
-                    platform.Id,
+                    platform,
                     text.Length);
             }
             else
             {
                 _logger.LogDebug(
                     "Прощальное сообщение для {Platform} не поставлено в очередь ChatSender: {Reason}",
-                    platform.Id,
+                    platform,
                     ChatEnqueueResults.DescribeRefusal(result));
             }
         }
         catch (Exception exception)
         {
-            _logger.LogError(exception, "Не удалось поставить прощальное сообщение для {Platform} в очередь", platform.Id);
+            _logger.LogError(exception, "Не удалось поставить прощальное сообщение для {Platform} в очередь", platform);
         }
-
-        return Task.CompletedTask;
     }
 
     public void Dispose()
@@ -169,10 +173,7 @@ public sealed class FarewellMessageHandler : IEventHandler<PlatformConnectionCha
         }
 
         var disconnect = dispatcher.DispatchAsync(fact, Compose, cancellationToken);
-        if (messages.Count > 0)
-        {
-            _messenger.Send(change.Platform, string.Join(" ", messages), ChatSendCategory.Greeting, image);
-        }
+        SendFarewell(change.Platform, messages, image);
         _eventBus.ContinueAfterPublish(() => disconnect);
     }
 }
