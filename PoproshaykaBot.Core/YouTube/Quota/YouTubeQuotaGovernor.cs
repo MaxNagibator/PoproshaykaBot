@@ -15,6 +15,7 @@ internal sealed class YouTubeQuotaGovernor(
 {
     private readonly Lock _sync = new();
     private readonly Dictionary<string, BucketState> _buckets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, BucketState> _previous = new(StringComparer.OrdinalIgnoreCase);
     private bool _hydratedFromStore;
     private long _snapshotSequence;
 
@@ -172,7 +173,14 @@ internal sealed class YouTubeQuotaGovernor(
                 bucket.ExhaustedByServer,
                 store.Reliability,
                 store.CanWriteFile,
-                BuildCategoryUnitsSnapshotLocked(bucket));
+                BuildCategoryUnitsSnapshotLocked(bucket),
+                bucket.LastChangeUtc,
+                _previous.TryGetValue(projectKey, out var previous)
+                    && previous.PacificDate.DayNumber == window.PacificDate.DayNumber - 1
+                    ? new YouTubeQuotaDay(previous.PacificDate, previous.DailyBudget, previous.CommittedUnits,
+                        previous.BotCommittedUnits, previous.BroadcasterCommittedUnits, previous.ExhaustedByServer,
+                        previous.LastChangeUtc, BuildCategoryUnitsSnapshotLocked(previous))
+                    : null);
         }
     }
 
@@ -246,7 +254,14 @@ internal sealed class YouTubeQuotaGovernor(
                 return;
             }
 
-            foreach (var (key, record) in loaded.Projects)
+            Restore(loaded.Projects, _buckets);
+            Restore(loaded.PreviousProjects, _previous);
+            _hydratedFromStore = true;
+        }
+
+        static void Restore(Dictionary<string, YouTubeQuotaProjectRecord> records, Dictionary<string, BucketState> target)
+        {
+            foreach (var (key, record) in records)
             {
                 if (!DateOnly.TryParseExact(
                         record.PacificDate,
@@ -283,10 +298,8 @@ internal sealed class YouTubeQuotaGovernor(
                     }
                 }
 
-                _buckets[key] = bucketState;
+                target[key] = bucketState;
             }
-
-            _hydratedFromStore = true;
         }
     }
 
@@ -312,15 +325,17 @@ internal sealed class YouTubeQuotaGovernor(
 
         if (bucket.PacificDate != currentPacificDate)
         {
-            bucket.PacificDate = currentPacificDate;
-            bucket.DailyBudget = dailyBudget;
-            bucket.CommittedUnits = 0;
-            bucket.BotCommittedUnits = 0;
-            bucket.BroadcasterCommittedUnits = 0;
-            bucket.CategoryUnits.Clear();
-            bucket.ReservedUnits = 0;
-            bucket.ExhaustedByServer = false;
-            bucket.ExhaustedWarningLogged = false;
+            if (bucket.PacificDate.DayNumber == currentPacificDate.DayNumber - 1 && bucket.HasUsage)
+            {
+                _previous[projectKey] = bucket;
+            }
+            else
+            {
+                _previous.Remove(projectKey);
+            }
+
+            bucket = new() { PacificDate = currentPacificDate, DailyBudget = dailyBudget };
+            _buckets[projectKey] = bucket;
             rolledOver = true;
         }
         else
@@ -335,12 +350,16 @@ internal sealed class YouTubeQuotaGovernor(
     {
         var doc = YouTubeQuotaDocument.CreateEmpty();
 
-        foreach (var (key, bucket) in _buckets)
+        CopyUsage(_buckets, doc.Projects);
+        CopyUsage(_previous, doc.PreviousProjects);
+        return doc;
+    }
+
+    private static void CopyUsage(Dictionary<string, BucketState> buckets, Dictionary<string, YouTubeQuotaProjectRecord> target)
+    {
+        foreach (var (key, bucket) in buckets)
         {
-            if (bucket.CommittedUnits == 0
-                && !bucket.ExhaustedByServer
-                && bucket.BotCommittedUnits == 0
-                && bucket.BroadcasterCommittedUnits == 0)
+            if (!bucket.HasUsage)
             {
                 continue;
             }
@@ -358,7 +377,7 @@ internal sealed class YouTubeQuotaGovernor(
                 }
             }
 
-            doc.Projects[key] = new()
+            target[key] = new()
             {
                 PacificDate = bucket.PacificDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 DailyBudget = bucket.DailyBudget,
@@ -370,8 +389,6 @@ internal sealed class YouTubeQuotaGovernor(
                 UpdatedAtUtc = bucket.UpdatedAtUtc,
             };
         }
-
-        return doc;
     }
 
     private static Dictionary<YouTubeQuotaCategory, int> BuildCategoryUnitsSnapshotLocked(BucketState bucket)
@@ -409,5 +426,9 @@ internal sealed class YouTubeQuotaGovernor(
         public bool ExhaustedWarningLogged { get; set; }
 
         public DateTimeOffset UpdatedAtUtc { get; set; }
+
+        public DateTimeOffset? LastChangeUtc => UpdatedAtUtc == default ? null : UpdatedAtUtc.ToUniversalTime();
+
+        public bool HasUsage => CommittedUnits != 0 || ExhaustedByServer || BotCommittedUnits != 0 || BroadcasterCommittedUnits != 0;
     }
 }

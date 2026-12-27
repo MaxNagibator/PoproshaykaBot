@@ -21,6 +21,8 @@ internal sealed class YouTubeQuotaDocument
     [JsonPropertyName("projects")]
     public Dictionary<string, YouTubeQuotaProjectRecord> Projects { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    public Dictionary<string, YouTubeQuotaProjectRecord> PreviousProjects { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public static YouTubeQuotaDocument CreateEmpty()
     {
         return new()
@@ -38,6 +40,11 @@ internal sealed class YouTubeQuotaDocument
         foreach (var (key, record) in Projects)
         {
             copy.Projects[key] = record.Clone();
+        }
+
+        foreach (var (key, record) in PreviousProjects)
+        {
+            copy.PreviousProjects[key] = record.Clone();
         }
 
         return copy;

@@ -147,7 +147,7 @@ internal sealed class YouTubeChannelAdapter(
 
         try
         {
-            var identity = await identityClient.GetOwnChannelAsync(token, cancellationToken).ConfigureAwait(false);
+            var identity = await identityClient.GetOwnChannelAsync(token, role, cancellationToken).ConfigureAwait(false);
             if (!string.Equals(identity.ChannelId, channel.ChannelId, StringComparison.Ordinal))
             {
                 return new(false, identity.ChannelId, $"Авторизованный аккаунт ведёт канал {identity.ChannelTitle} ({identity.ChannelId}), а не {channel.ChannelId}.");

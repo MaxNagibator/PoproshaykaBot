@@ -385,7 +385,7 @@ public class YouTubeLiveBroadcastClientTests
     }
 
     [Test]
-    public async Task UpdateBroadcastMetadata_Sends_SnippetOnly_And_SnippetWithStatus_And_Commits_50_Units()
+    public async Task UpdateBroadcastMetadata_Sends_SnippetOnly_And_SnippetWithStatus_And_Commits_One_Unit_Each()
     {
         var capturedBodies = new List<string>();
         var capturedContexts = new List<string?>();
@@ -434,7 +434,7 @@ public class YouTubeLiveBroadcastClientTests
             Assert.That(secondDoc.RootElement.GetProperty("snippet").TryGetProperty("scheduledStartTime", out _), Is.False);
             Assert.That(secondDoc.RootElement.GetProperty("status").GetProperty("privacyStatus").GetString(), Is.EqualTo("public"));
 
-            Assert.That(quota.BroadcasterCommittedUnits, Is.EqualTo(YouTubeLiveBroadcastClient.YouTubeQuotaCost * 2));
+            Assert.That(quota.BroadcasterCommittedUnits, Is.EqualTo(2));
         });
     }
 

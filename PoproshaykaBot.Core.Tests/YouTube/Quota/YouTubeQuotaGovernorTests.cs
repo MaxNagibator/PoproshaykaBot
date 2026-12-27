@@ -69,6 +69,40 @@ public class YouTubeQuotaGovernorTests
     }
 
     [Test]
+    public void Previous_Pacific_Day_Survives_Restart_Without_Charging_The_New_Budget()
+    {
+        using var send = ReserveOrFail(PlatformAuthRole.Bot, YouTubeQuotaPriority.CommandReply, 20, YouTubeQuotaCategory.ChatSend);
+        send.Commit();
+        _governor.MarkExhaustedFromServer(PlatformAuthRole.Bot);
+        var exhaustedAt = _clock.UtcNow;
+        _clock.UtcNow = exhaustedAt.AddDays(1);
+        Assert.That(_governor.CaptureDiagnostics().LastChangeUtc, Is.Null);
+        using var read = ReserveOrFail(PlatformAuthRole.Broadcaster, YouTubeQuotaPriority.CriticalReadAndMonitor, 1, YouTubeQuotaCategory.StreamMonitoring);
+        read.Commit();
+
+        using var store = new YouTubeQuotaStore(NullLogger<YouTubeQuotaStore>.Instance, _store.FilePath);
+        var restarted = new YouTubeQuotaGovernor(store, _settingsStore, _clock, NullLogger<YouTubeQuotaGovernor>.Instance);
+        var status = restarted.CaptureDiagnostics();
+        Assert.That(status.PreviousDay, Is.Not.Null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(status.PreviousDay!.PacificDate, Is.EqualTo(new DateOnly(2026, 11, 15)));
+            Assert.That(status.PreviousDay.LastChangeUtc, Is.EqualTo(exhaustedAt));
+            Assert.That(status.PreviousDay.CategoryUnits[YouTubeQuotaCategory.ChatSend], Is.EqualTo(20));
+            Assert.That(status.PreviousDay.ExhaustedByServer, Is.True);
+            Assert.That(status.ExhaustedByServer, Is.False);
+            Assert.That(status.CommittedUnits, Is.EqualTo(1));
+            Assert.That(status.Tier1RemainingUnits, Is.EqualTo(9999));
+        }
+
+        _settingsStore.Mutate(s => s.ProjectId = "Other");
+        Assert.That(restarted.CaptureDiagnostics().PreviousDay, Is.Null);
+        _settingsStore.Mutate(s => s.ProjectId = "Project-One");
+        _clock.UtcNow = exhaustedAt.AddDays(3);
+        Assert.That(restarted.CaptureDiagnostics().PreviousDay, Is.Null);
+    }
+
+    [Test]
     public void Changing_ProjectId_Isolates_Buckets()
     {
         Assert.That(_governor.TryReserve(PlatformAuthRole.Bot, YouTubeQuotaPriority.CriticalReadAndMonitor, 100, out var lease), Is.True);

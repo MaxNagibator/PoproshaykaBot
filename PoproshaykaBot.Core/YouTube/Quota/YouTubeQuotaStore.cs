@@ -297,7 +297,16 @@ internal sealed class YouTubeQuotaStore(
             return false;
         }
 
-        foreach (var (key, record) in parsed.Projects)
+        return NormalizeProjects(parsed.Projects, normalized.Projects)
+            && parsed.PreviousProjects is not null
+            && NormalizeProjects(parsed.PreviousProjects, normalized.PreviousProjects);
+    }
+
+    private static bool NormalizeProjects(
+        Dictionary<string, YouTubeQuotaProjectRecord> projects,
+        Dictionary<string, YouTubeQuotaProjectRecord> normalized)
+    {
+        foreach (var (key, record) in projects)
         {
             if (string.IsNullOrWhiteSpace(key) || record is null)
             {
@@ -341,7 +350,7 @@ internal sealed class YouTubeQuotaStore(
                 return false;
             }
 
-            normalized.Projects[key.Trim().ToLowerInvariant()] = record.Clone();
+            normalized[key.Trim().ToLowerInvariant()] = record.Clone();
         }
 
         return true;

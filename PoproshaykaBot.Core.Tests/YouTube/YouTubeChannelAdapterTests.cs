@@ -72,7 +72,7 @@ public class YouTubeChannelAdapterTests
         Exception failure = rejected
             ? new YouTubeOAuthException("Отклонено", isPermanentRejection: true)
             : new HttpRequestException();
-        _identityClient.GetOwnChannelAsync("token", Arg.Any<CancellationToken>())
+        _identityClient.GetOwnChannelAsync("token", PlatformAuthRole.Broadcaster, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<YouTubeChannelIdentity>(failure));
 
         var result = await _adapter.VerifyChannelAccessAsync(new(StreamingPlatform.YouTube, OwnChannelId),

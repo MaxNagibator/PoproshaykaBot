@@ -99,7 +99,7 @@ public sealed class YouTubeOAuthService(
         {
             try
             {
-                var channel = await channelIdentityClient.GetOwnChannelAsync(accessToken, ct);
+                var channel = await channelIdentityClient.GetOwnChannelAsync(accessToken, ct: ct);
                 return info with { ChannelId = channel.ChannelId, ChannelTitle = channel.ChannelTitle };
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

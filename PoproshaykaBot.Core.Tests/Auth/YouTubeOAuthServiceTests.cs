@@ -10,6 +10,7 @@ using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.YouTube;
 using PoproshaykaBot.Core.YouTube.Auth;
+using PoproshaykaBot.Core.YouTube.Quota;
 using System.Buffers.Text;
 using System.Net;
 using System.Net.Sockets;
@@ -679,20 +680,28 @@ public sealed class YouTubeOAuthServiceTests
 
     [TestCase("accessNotConfigured", true)]
     [TestCase("quotaExceeded", false)]
+    [TestCase("rateLimitExceeded", false)]
     [TestCase("youtubeSignupRequired", true)]
     public void GetOwnChannelAsync_OnGoogleErrorReason_ThrowsTypedExceptionWithExpectedPermanentFlag(string reason, bool expectedPermanent)
     {
-        var client = new YouTubeChannelIdentityClient(_httpFactory, _options, NullLogger<YouTubeChannelIdentityClient>.Instance);
+        using var store = new YouTubeQuotaStore(NullLogger<YouTubeQuotaStore>.Instance, Path.Combine(_tempDir, "quota.json"));
+        var quota = new YouTubeQuotaGovernor(store, _settingsStore, _clock, NullLogger<YouTubeQuotaGovernor>.Instance);
+        var client = new YouTubeChannelIdentityClient(_httpFactory, _options, NullLogger<YouTubeChannelIdentityClient>.Instance, quota);
         _handler.Responder = (_, _) => MakeJson(HttpStatusCode.Forbidden,
             $$$"""{"error":{"code":403,"errors":[{"reason":"{{{reason}}}"}]}}""");
 
-        var ex = Assert.ThrowsAsync<YouTubeOAuthException>(async () => await client.GetOwnChannelAsync("access-token"));
+        var ex = Assert.ThrowsAsync<YouTubeOAuthException>(async () => await client.GetOwnChannelAsync("access-token", role: PlatformAuthRole.Bot));
+        var status = quota.CaptureDiagnostics();
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(ex!.ErrorCode, Is.EqualTo(reason));
             Assert.That(ex.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
             Assert.That(ex.IsPermanentRejection, Is.EqualTo(expectedPermanent));
+            Assert.That(status.ExhaustedByServer, Is.EqualTo(reason == "quotaExceeded"));
+            Assert.That(status.CategoryUnits![YouTubeQuotaCategory.ChannelAndBroadcastInfo], Is.EqualTo(1));
+            Assert.That(status.BotCommittedUnits, Is.EqualTo(1));
+            Assert.That(status.ReservedUnits, Is.Zero);
         }
     }
 
@@ -827,7 +836,9 @@ public sealed class YouTubeOAuthServiceTests
     [Test]
     public async Task YouTubeChannelIdentityClient_ResolveChannelByHandleAsync_FindsChannelAndReturnsNullWhenEmpty()
     {
-        var client = new YouTubeChannelIdentityClient(_httpFactory, _options, NullLogger<YouTubeChannelIdentityClient>.Instance);
+        using var store = new YouTubeQuotaStore(NullLogger<YouTubeQuotaStore>.Instance, Path.Combine(_tempDir, "quota.json"));
+        var quota = new YouTubeQuotaGovernor(store, _settingsStore, _clock, NullLogger<YouTubeQuotaGovernor>.Instance);
+        var client = new YouTubeChannelIdentityClient(_httpFactory, _options, NullLogger<YouTubeChannelIdentityClient>.Instance, quota);
         _handler.Responder = (request, _) => request.RequestUri!.Query.Contains("forHandle=%40found", StringComparison.Ordinal)
             ? MakeJson(HttpStatusCode.OK, """{"items":[{"id":"UC1234567890123456789012","snippet":{"title":"Found Channel"}}]}""")
             : MakeJson(HttpStatusCode.OK, """{"items":[]}""");
@@ -839,6 +850,7 @@ public sealed class YouTubeOAuthServiceTests
         {
             Assert.That(found, Is.EqualTo(new YouTubeChannelIdentity("UC1234567890123456789012", "Found Channel")));
             Assert.That(missing, Is.Null);
+            Assert.That(quota.CaptureDiagnostics().CommittedUnits, Is.EqualTo(2));
         }
     }
 

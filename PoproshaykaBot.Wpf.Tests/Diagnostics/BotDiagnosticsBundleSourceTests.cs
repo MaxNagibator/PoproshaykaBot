@@ -137,7 +137,7 @@ public class BotDiagnosticsBundleSourceTests
                 new DebugChannelStore(filePath: InProfile("debug.json")), catalog,
                 new YouTubeSettingsStore(filePath: InProfile("youtube.json")), [], users);
 
-            await using var provider = BuildProvider(withYouTubeSources: false,
+            await using var provider = BuildProvider(withYouTubeSources: true,
                 memoryHistoryPath: InProfile("memory-history.json"));
             await provider.GetRequiredService<IEventBus>().PublishAsync(
                 new PlatformAuthorizationRefreshed(StreamingPlatform.Twitch, PlatformAuthRole.Bot));
@@ -186,6 +186,9 @@ public class BotDiagnosticsBundleSourceTests
                         Does.Contain("PlatformAuthorizationRefreshed: 1 · 0"), "ZIP event counters in summary");
                     Assert.That(entries["bot-snapshot.txt"],
                         Does.Contain("PlatformAuthorizationRefreshed: публикаций 1, сбоев 0"));
+                    Assert.That(entries["bot-snapshot.txt"], Does.Contain("2026-11-15 PT")
+                        .And.Contain("ChatRead=5, ChatSend=20").And.Contain("2026-11-14 PT")
+                        .And.Contain("StreamMonitoring=9"));
                     Assert.That(entries.ContainsKey(DiagnosticsBundle.IncidentEntry), Is.EqualTo(crashed), "ZIP incident membership");
                     if (crashed && entries.TryGetValue(DiagnosticsBundle.IncidentEntry, out var incident))
                     {
@@ -476,6 +479,10 @@ public class BotDiagnosticsBundleSourceTests
                     $"Квота YouTube (proj-1): {DiagnosticsFormat.Number(125)} из {DiagnosticsFormat.Number(10_000)} "
                     + $"(в резерве {DiagnosticsFormat.Number(10)}, бот {DiagnosticsFormat.Number(25)}, ведущий {DiagnosticsFormat.Number(100)}"));
             Assert.That(snapshotEntry.Text, Does.Contain("запись заморожена до перезапуска"));
+            Assert.That(snapshotEntry.Text, Does.Contain("локальная оценка за 2026-11-15 PT"));
+            Assert.That(snapshotEntry.Text, Does.Contain("ChatRead=5, ChatSend=20, без категории=100"));
+            Assert.That(snapshotEntry.Text, Does.Contain("Предыдущие сутки: локальная оценка за 2026-11-14 PT"));
+            Assert.That(snapshotEntry.Text, Does.Contain("2026-11-15T07:59:00.0000000+00:00, категории: StreamMonitoring=9, всего 9 из 10000"));
         }
     }
 
@@ -771,6 +778,14 @@ public class BotDiagnosticsBundleSourceTests
                 7_500,
                 ExhaustedByServer: false,
                 YouTubeQuotaReliability.Reliable,
-                CanWriteFile: false);
+                CanWriteFile: false,
+                CategoryUnits: new Dictionary<YouTubeQuotaCategory, int>
+                {
+                    [YouTubeQuotaCategory.ChatSend] = 20,
+                    [YouTubeQuotaCategory.ChatRead] = 5,
+                },
+                PreviousDay: new(new(2026, 11, 14), 10_000, 9, 0, 9, true,
+                    new DateTimeOffset(2026, 11, 15, 10, 59, 0, TimeSpan.FromHours(3)),
+                    new Dictionary<YouTubeQuotaCategory, int> { [YouTubeQuotaCategory.StreamMonitoring] = 9 }));
     }
 }

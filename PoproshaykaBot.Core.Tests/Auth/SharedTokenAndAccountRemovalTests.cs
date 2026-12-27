@@ -377,7 +377,7 @@ public sealed class SharedTokenAndAccountRemovalTests
         var reporter = new YouTubeOAuthStatusReporter(NullLogger<YouTubeOAuthStatusReporter>.Instance);
         var tokenClient = new YouTubeOAuthTokenClient(httpFactory, options, NullLogger<YouTubeOAuthTokenClient>.Instance);
         var identityClient = Substitute.For<IYouTubeChannelIdentityClient>();
-        identityClient.GetOwnChannelAsync("good-token", Arg.Any<CancellationToken>())
+        identityClient.GetOwnChannelAsync("good-token", ct: Arg.Any<CancellationToken>())
             .Returns(new YouTubeChannelIdentity("UC_OWN", "Own Channel"));
         var writer = new YouTubeOAuthAccountWriter(ytAccounts, eventBus, reporter, clock, NullLogger<YouTubeOAuthAccountWriter>.Instance);
         using var flow = new YouTubeOAuthFlowCoordinator(tokenClient, identityClient, writer, reporter, ytAccounts, ytSettings, options, NullLogger<YouTubeOAuthFlowCoordinator>.Instance);
@@ -398,11 +398,11 @@ public sealed class SharedTokenAndAccountRemovalTests
 
         if (resolveChannelIdentity)
         {
-            await identityClient.Received(1).GetOwnChannelAsync("good-token", Arg.Any<CancellationToken>());
+            await identityClient.Received(1).GetOwnChannelAsync("good-token", ct: Arg.Any<CancellationToken>());
         }
         else
         {
-            await identityClient.DidNotReceive().GetOwnChannelAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+            await identityClient.DidNotReceive().GetOwnChannelAsync(Arg.Any<string>(), Arg.Any<PlatformAuthRole>(), Arg.Any<CancellationToken>());
         }
     }
 

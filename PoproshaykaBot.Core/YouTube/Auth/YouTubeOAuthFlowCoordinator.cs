@@ -133,7 +133,7 @@ public sealed class YouTubeOAuthFlowCoordinator(
                 listener.RedirectUri,
                 ct);
 
-            var channel = await channelIdentityClient.GetOwnChannelAsync(tokenResponse.AccessToken, ct);
+            var channel = await channelIdentityClient.GetOwnChannelAsync(tokenResponse.AccessToken, role, ct);
             IReadOnlyList<string> grantedScopes = tokenResponse.Scopes.Count > 0 ? tokenResponse.Scopes : effectiveScopes;
 
             if (tokenResponse.Scopes.Count > 0 && !YouTubeScopes.ContainsRequiredScopes(role, grantedScopes))

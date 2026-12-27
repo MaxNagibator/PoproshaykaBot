@@ -560,9 +560,19 @@ public sealed class BotDiagnosticsBundleSource(
 
             var markerSuffix = markers.Count > 0 ? $", {string.Join(", ", markers)}" : string.Empty;
 
-            var categorySummary = ytQuota.CategoryUnits is { Count: > 0 }
-                ? ", категории: " + string.Join(", ", ytQuota.CategoryUnits.OrderBy(static kv => (int)kv.Key).Select(static kv => $"{kv.Key}={kv.Value}"))
-                : string.Empty;
+            static string Usage(DateOnly day, DateTimeOffset? changed, int total, IReadOnlyDictionary<YouTubeQuotaCategory, int>? categories)
+            {
+                var details = categories?.OrderBy(static kv => kv.Key).Select(static kv => $"{kv.Key}={kv.Value}").ToList() ?? [];
+                var remaining = total - (categories?.Values.Sum() ?? 0);
+                if (remaining > 0)
+                {
+                    details.Add($"без категории={remaining}");
+                }
+
+                var timestamp = changed?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) ?? DiagnosticsFormat.Unset;
+                var summary = details.Count > 0 ? ", категории: " + string.Join(", ", details) : string.Empty;
+                return $"локальная оценка за {day:yyyy-MM-dd} PT, последнее изменение UTC: {timestamp}{summary}";
+            }
 
             builder.AppendLine(
                 $"Квота YouTube ({ytQuota.ProjectKey ?? DiagnosticsFormat.Unset}): "
@@ -570,7 +580,18 @@ public sealed class BotDiagnosticsBundleSource(
                 + $"(в резерве {DiagnosticsFormat.Number(ytQuota.ReservedUnits)}, "
                 + $"бот {DiagnosticsFormat.Number(ytQuota.BotCommittedUnits)}, "
                 + $"ведущий {DiagnosticsFormat.Number(ytQuota.BroadcasterCommittedUnits)}, "
-                + $"сброс {Moment(ytQuota.NextResetAt)}{categorySummary}{markerSuffix})");
+                + $"сброс {Moment(ytQuota.NextResetAt)}{markerSuffix})");
+            builder.AppendLine("  " + Usage(ytQuota.PacificDate, ytQuota.LastChangeUtc, ytQuota.CommittedUnits, ytQuota.CategoryUnits));
+            if (ytQuota.PreviousDay is { } previous)
+            {
+                builder.AppendLine("  Предыдущие сутки: " + Usage(previous.PacificDate, previous.LastChangeUtc, previous.CommittedUnits, previous.CategoryUnits)
+                    + $", всего {previous.CommittedUnits} из {previous.DailyBudget}, бот {previous.BotCommittedUnits}, ведущий {previous.BroadcasterCommittedUnits}, "
+                    + $"исчерпание по ответу сервера: {YesNo(previous.ExhaustedByServer)}");
+            }
+            else
+            {
+                builder.AppendLine("  Предыдущие сутки: данных нет");
+            }
         }
         else
         {
