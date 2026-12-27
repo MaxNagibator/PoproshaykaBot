@@ -10,6 +10,7 @@ using PoproshaykaBot.Core.Twitch;
 using PoproshaykaBot.Core.Twitch.Helix;
 using PoproshaykaBot.Core.YouTube;
 using PoproshaykaBot.Core.YouTube.Auth;
+using PoproshaykaBot.Core.YouTube.Chat;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
 using PoproshaykaBot.Core.YouTube.Streaming;
@@ -21,6 +22,39 @@ namespace PoproshaykaBot.Core.Tests.Chat;
 [TestFixture]
 public sealed class ChatPlatformActionsTests
 {
+    [TestCase(true, ChatModerationOutcome.Confirmed, 1)]
+    [TestCase(true, ChatModerationOutcome.Denied, 2)]
+    [TestCase(false, ChatModerationOutcome.Confirmed, 2)]
+    public async Task Overlapping_actions_join_but_only_terminal_success_is_remembered(
+        bool terminal, ChatModerationOutcome outcome, int expectedCalls)
+    {
+        var quota = Substitute.For<IYouTubeQuotaGovernor>();
+        var guard = new YouTubeWriteGuard(quota);
+        var key = new YouTubeWriteGuard.Key(new("owner", PlatformAuthRole.Broadcaster, "context"),
+            "chat", terminal ? "Delete" : "Ban", "id");
+        var pending = new TaskCompletionSource<ChatModerationOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        Task<ChatModerationOutcome> SendAsync()
+        {
+            calls++;
+            return pending.Task;
+        }
+
+        var first = guard.RunAsync(key, terminal, SendAsync, CancellationToken.None);
+        var second = guard.RunAsync(key, terminal, SendAsync, CancellationToken.None);
+        using var cancel = new CancellationTokenSource();
+        var cancelled = guard.RunAsync(key, terminal, SendAsync, cancel.Token);
+        await cancel.CancelAsync();
+        Assert.CatchAsync<OperationCanceledException>(async () => await cancelled);
+        Assert.That(calls, Is.EqualTo(1));
+        pending.SetResult(outcome);
+        Assert.That(await Task.WhenAll(first, second), Is.All.EqualTo(outcome));
+        Assert.That(await guard.RunAsync(key, terminal, SendAsync, CancellationToken.None), Is.EqualTo(outcome));
+        Assert.That(calls, Is.EqualTo(expectedCalls));
+        await guard.RunAsync(key with { ChatId = "other" }, terminal, SendAsync, CancellationToken.None);
+        Assert.That(calls, Is.EqualTo(expectedCalls + 1));
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public async Task YouTubePollRequestsUseExactActiveChatAndVerifiedOwner(bool start)
@@ -76,6 +110,13 @@ public sealed class ChatPlatformActionsTests
             Assert.That(pollTarget?.LiveChatId, Is.EqualTo("live-chat"));
             var confirmed = await SubmitAsync(pollTarget!);
             Assert.That(confirmed, Is.EqualTo(ChatModerationOutcome.Confirmed));
+            if (!start)
+            {
+                Assert.That(await SubmitAsync(pollTarget!), Is.EqualTo(ChatModerationOutcome.Confirmed));
+                Assert.That(governor.CaptureDiagnostics().DuplicateWrites, Is.EqualTo(1));
+            }
+            var method = start ? "liveChatMessages.insert (poll)" : "liveChatMessages.transition";
+            Assert.That(governor.CaptureDiagnostics().Methods![method].Calls, Is.EqualTo(1));
             Assert.That(governor.CaptureDiagnostics().BroadcasterCommittedUnits, Is.EqualTo(20));
             Assert.That(published.Single().Message.ActivePollId, Is.EqualTo(start ? "poll/id" : null));
             Assert.That(published.Single().Message.ChatSessionId, Is.EqualTo("live-chat"));

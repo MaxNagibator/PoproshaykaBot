@@ -60,6 +60,7 @@ public sealed class ChatModerationRequests(
     ILogger<ChatModerationRequests> logger)
 {
     public const int TimeoutSeconds = 600;
+    private readonly YouTubeWriteGuard _youtubeWrites = new(quota);
 
     public bool CanApply(ChatModerationTarget target, ChatModerationRequestKind kind) => FindActor(target, kind) is not null;
 
@@ -71,6 +72,20 @@ public sealed class ChatModerationRequests(
             return ChatModerationOutcome.Unavailable;
         }
 
+        if (target.Channel.Platform == StreamingPlatform.YouTube)
+        {
+            var delete = kind == ChatModerationRequestKind.Delete;
+            return await _youtubeWrites.RunAsync(
+                new(actor, target.ChatSessionId!, kind.ToString(), delete ? target.MessageId : target.UserId), delete,
+                () => ApplyVerifiedAsync(target, kind, actor, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ApplyVerifiedAsync(target, kind, actor, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ChatModerationOutcome> ApplyVerifiedAsync(ChatModerationTarget target, ChatModerationRequestKind kind,
+        ChatSenderAccount actor, CancellationToken cancellationToken)
+    {
         ChatModerationOutcome outcome;
         using (PlatformAuthRequestOptions.UseContext(actor.ContextId, actor.AccountId))
         {
@@ -228,7 +243,9 @@ public sealed class ChatModerationRequests(
             return Task.FromResult(ChatModerationOutcome.Unavailable);
         }
 
-        return ApplyYouTubePollAsync(target, () => new(HttpMethod.Post, "youtube/v3/liveChat/messages?part=snippet")
+        var choices = options.ToArray();
+        var identity = JsonSerializer.Serialize(choices.Prepend(question).ToArray());
+        return ApplyYouTubePollAsync(target, identity, () => new(HttpMethod.Post, "youtube/v3/liveChat/messages?part=snippet")
         {
             Content = JsonContent.Create(new
             {
@@ -236,7 +253,7 @@ public sealed class ChatModerationRequests(
                 {
                     liveChatId = target.LiveChatId,
                     type = "pollEvent",
-                    pollDetails = new { metadata = new { questionText = question, options = options.Select(option => new { optionText = option }) } },
+                    pollDetails = new { metadata = new { questionText = question, options = choices.Select(option => new { optionText = option }) } },
                 },
             }),
         }, "создать опрос", closed: false, ct);
@@ -244,10 +261,10 @@ public sealed class ChatModerationRequests(
 
     public Task<ChatModerationOutcome> CloseYouTubePollAsync(YouTubePollTarget target, string pollId, CancellationToken ct) =>
         string.IsNullOrWhiteSpace(pollId) ? Task.FromResult(ChatModerationOutcome.Unavailable)
-            : ApplyYouTubePollAsync(target, () => new(HttpMethod.Post,
+            : ApplyYouTubePollAsync(target, pollId, () => new(HttpMethod.Post,
                 $"youtube/v3/liveChat/messages/transition?id={Uri.EscapeDataString(pollId)}&status=closed&part=snippet"), "завершить опрос", closed: true, ct);
 
-    private async Task<ChatModerationOutcome> ApplyYouTubePollAsync(YouTubePollTarget target, Func<HttpRequestMessage> createRequest,
+    private async Task<ChatModerationOutcome> ApplyYouTubePollAsync(YouTubePollTarget target, string identity, Func<HttpRequestMessage> createRequest,
         string action, bool closed, CancellationToken ct)
     {
         if (target.Channel.Platform != StreamingPlatform.YouTube
@@ -257,9 +274,10 @@ public sealed class ChatModerationRequests(
         }
 
         using var _ = PlatformAuthRequestOptions.UseContext(owner.ContextId, owner.AccountId);
-        return await SendYouTubeChatRequestAsync(owner, YouTubeQuotaCosts.ChatPollWriteUnits,
-            closed ? "liveChatMessages.transition" : "liveChatMessages.insert (poll)", createRequest, action, ct,
-            response => PublishYouTubePollResponseAsync(target, response, closed)).ConfigureAwait(false);
+        var method = closed ? "liveChatMessages.transition" : "liveChatMessages.insert (poll)";
+        return await _youtubeWrites.RunAsync(new(owner, target.LiveChatId, method, identity), closed,
+            () => SendYouTubeChatRequestAsync(owner, YouTubeQuotaCosts.ChatPollWriteUnits, method, createRequest, action, ct,
+                response => PublishYouTubePollResponseAsync(target, response, closed)), ct).ConfigureAwait(false);
     }
 
     private async Task PublishYouTubePollResponseAsync(YouTubePollTarget target, HttpResponseMessage response, bool closed)

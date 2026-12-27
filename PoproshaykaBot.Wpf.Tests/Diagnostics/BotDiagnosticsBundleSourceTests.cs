@@ -484,6 +484,8 @@ public class BotDiagnosticsBundleSourceTests
             Assert.That(snapshotEntry.Text, Does.Contain("liveChatMessages.streamList – вызовов 1, единиц 5"));
             Assert.That(snapshotEntry.Text, Does.Contain("InnerTube – 00:03:00"));
             Assert.That(snapshotEntry.Text, Does.Contain("InnerTube.RateLimited – 2"));
+            Assert.That(snapshotEntry.Text, Does.Contain("Предотвращено повторных действий в чате с запуска приложения: 3"));
+            Assert.That(snapshotEntry.Text, Does.Contain("сигналы запуска OBS для поиска эфира 0"));
             Assert.That(snapshotEntry.Text, Does.Contain("Без разбивки по методам – единиц 120"));
             Assert.That(snapshotEntry.Text, Does.Contain("videos.list – вызовов 9, единиц 9"));
             Assert.That(snapshotEntry.Text, Does.Contain("Предыдущие сутки: локальная оценка за 2026-11-14 PT"));
@@ -795,6 +797,7 @@ public class BotDiagnosticsBundleSourceTests
                     new DateTimeOffset(2026, 11, 15, 10, 59, 0, TimeSpan.FromHours(3)),
                     new Dictionary<YouTubeQuotaCategory, int> { [YouTubeQuotaCategory.StreamMonitoring] = 9 },
                     new Dictionary<string, YouTubeMethodUsage> { ["videos.list"] = new(9, 9) }),
-                Methods: new Dictionary<string, YouTubeMethodUsage> { ["liveChatMessages.streamList"] = new(1, 5) });
+                Methods: new Dictionary<string, YouTubeMethodUsage> { ["liveChatMessages.streamList"] = new(1, 5) },
+                DuplicateWrites: 3);
     }
 }

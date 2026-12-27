@@ -16,5 +16,7 @@ public interface IYouTubeQuotaGovernor
 
     void MarkExhaustedFromServer(PlatformAuthRole role);
 
+    void RecordDuplicateWrite() { }
+
     YouTubeQuotaStatus CaptureDiagnostics();
 }

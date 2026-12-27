@@ -43,6 +43,7 @@ internal sealed class YouTubeMessenger(
     ];
 
     private readonly Lock _sync = new();
+    private readonly Dictionary<ReplyKey, DateTimeOffset> _replies = [];
     private readonly HashSet<(DateOnly PacificDate, YouTubeQuotaPriority Priority)> _loggedQuotaSuppressions = [];
 
     private Channel<YouTubeSendItem> _channel = CreateClosedChannel();
@@ -269,7 +270,7 @@ internal sealed class YouTubeMessenger(
     private ChatEnqueueResult Enqueue(
         string text, CommandResponseMark? commandResponse, ChatSendCategory category, ChatOrigin? origin,
         ChatSenderAccount? sender, string? expectedStreamId, TaskCompletionSource<ChatAccountSendResult>? completion = null,
-        bool useChannelAddress = false)
+        bool useChannelAddress = false, string? replyId = null)
     {
         var chunks = YouTubeMessageSplitter.Split(text);
 
@@ -320,11 +321,37 @@ internal sealed class YouTubeMessenger(
         var ttl = priority == YouTubeQuotaPriority.ScheduledBroadcast
             ? ScheduledBroadcastTtl
             : CommandAndGreetingTtl;
+        ReplyKey? reply = string.IsNullOrWhiteSpace(replyId) ? null : new(liveChatId, replyId, text, category, commandResponse);
         var item = new YouTubeSendItem(chunks, priority, commandResponse, liveChatId, pacificDate, nowUtc + ttl, channelKey,
-            origin, sender, completion, useChannelAddress);
+            origin, sender, completion, useChannelAddress, reply);
 
-        var accepted = deliveryMetrics?.TryAccept(StreamingPlatform.YouTube, channel.Writer, item)
-            ?? channel.Writer.TryWrite(item);
+        bool accepted;
+        lock (_sync)
+        {
+            if (reply is not null)
+            {
+                foreach (var (key, expiry) in _replies)
+                {
+                    if (expiry <= nowUtc)
+                    {
+                        _replies.Remove(key);
+                    }
+                }
+
+                if (_replies.ContainsKey(reply))
+                {
+                    quotaGovernor.RecordDuplicateWrite();
+                    return ChatEnqueueResult.Queued;
+                }
+            }
+
+            accepted = deliveryMetrics?.TryAccept(StreamingPlatform.YouTube, channel.Writer, item)
+                ?? channel.Writer.TryWrite(item);
+            if (accepted && reply is not null)
+            {
+                _replies.Add(reply, item.ExpiresAtUtc);
+            }
+        }
         if (!accepted)
         {
             lock (_sync)
@@ -367,7 +394,7 @@ internal sealed class YouTubeMessenger(
             ? ChatSendCategory.Greeting
             : category;
 
-        _ = Send(outgoingText, commandResponse, effectiveCategory, origin);
+        _ = Enqueue(outgoingText, commandResponse, effectiveCategory, origin, null, null, replyId: replyToMessageId);
     }
 
     public void Whisper(
@@ -597,6 +624,16 @@ internal sealed class YouTubeMessenger(
 
     private void CompleteDelivery(YouTubeSendItem item, ChatDeliveryStatus status, int sentParts)
     {
+        if (item.Reply is { } reply && sentParts == 0 && status != ChatDeliveryStatus.Unconfirmed)
+        {
+            lock (_sync)
+            {
+                if (_replies.GetValueOrDefault(reply) == item.ExpiresAtUtc)
+                {
+                    _replies.Remove(reply);
+                }
+            }
+        }
         deliveryMetrics?.RecordDelivery(StreamingPlatform.YouTube, status);
         item.Completion?.TrySetResult(new(ChatEnqueueResult.Queued, status, sentParts));
     }
@@ -806,6 +843,8 @@ internal sealed class YouTubeMessenger(
         }
     }
 
+    private sealed record ReplyKey(string ChatId, string MessageId, string Text, ChatSendCategory Category, CommandResponseMark? Mark);
+
     private sealed record YouTubeSendItem(
         IReadOnlyList<string> Chunks,
         YouTubeQuotaPriority Priority,
@@ -817,5 +856,6 @@ internal sealed class YouTubeMessenger(
         ChatOrigin? Origin,
         ChatSenderAccount? Sender,
         TaskCompletionSource<ChatAccountSendResult>? Completion,
-        bool UseChannelAddress);
+        bool UseChannelAddress,
+        ReplyKey? Reply);
 }

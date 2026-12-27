@@ -288,6 +288,26 @@ public class YouTubeMessengerTests
     }
 
     [Test]
+    public async Task Replayed_reply_is_sent_once_but_another_message_or_another_answer_is_not_suppressed()
+    {
+        var sent = new ConcurrentQueue<string>();
+        using var messenger = CreateMessenger(new StubSendClient((_, text, _, _) =>
+        {
+            sent.Enqueue(text);
+            return Task.FromResult(new YouTubeInsertMessageResult($"id-{sent.Count}", _clock.GetUtcNow()));
+        }));
+        await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
+        messenger.Reply("m-1", "Alice", "A");
+        messenger.Reply("m-1", "Alice", "A");
+        messenger.Reply("m-1", "Alice", "B");
+        messenger.Reply("m-2", "Alice", "A");
+        await WaitAndAdvanceUntilAsync(() => sent.Count >= 3);
+        await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
+        Assert.That(sent.ToArray(), Is.EqualTo(new[] { "@Alice A", "@Alice B", "@Alice A" }));
+        Assert.That(_quotaGovernor.CaptureDiagnostics().DuplicateWrites, Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task Reply_Avoids_Duplicate_Mention_And_Whisper_Falls_Back_To_Mention()
     {
         var texts = new ConcurrentQueue<string>();
