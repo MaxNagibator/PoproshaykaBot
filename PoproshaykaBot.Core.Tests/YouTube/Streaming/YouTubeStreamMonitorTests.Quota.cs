@@ -138,7 +138,7 @@ public partial class YouTubeStreamMonitorTests
         }
         await monitor.RefreshLiveSnapshotAsync();
         Assert.That(handler.Requests, Has.Count.EqualTo(3));
-        Assert.That(HttpUtility.ParseQueryString(handler.Requests.Last().RequestUri!.Query)["id"], Is.EqualTo("video-1"));
+        Assert.That(HttpUtility.ParseQueryString(handler.Requests[^1].RequestUri!.Query)["id"], Is.EqualTo("video-1"));
     }
 
     private YouTubeStreamMonitor CreatePublicMonitor(StubHttpMessageHandler handler, int liveChannels, bool secondBot,

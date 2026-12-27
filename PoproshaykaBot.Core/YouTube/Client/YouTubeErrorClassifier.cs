@@ -56,6 +56,9 @@ internal static class YouTubeErrorClassifier
                 StatusCode.Unauthenticated => YouTubeApiErrorKind.Unauthorized,
                 StatusCode.Unimplemented => YouTubeApiErrorKind.TransportUnsupported,
                 StatusCode.PermissionDenied => YouTubeApiErrorKind.Forbidden,
+                // У StreamList эти статусы описывают сам чат и курсор даже без текстовой причины.
+                StatusCode.FailedPrecondition or StatusCode.NotFound when operation == "StreamList" => YouTubeApiErrorKind.LiveChatEnded,
+                StatusCode.InvalidArgument when operation == "StreamList" => YouTubeApiErrorKind.InvalidPageToken,
                 StatusCode.NotFound => YouTubeApiErrorKind.NotFound,
                 StatusCode.InvalidArgument or StatusCode.FailedPrecondition => YouTubeApiErrorKind.BadRequest,
                 StatusCode.ResourceExhausted => YouTubeApiErrorKind.RateLimitExceeded,

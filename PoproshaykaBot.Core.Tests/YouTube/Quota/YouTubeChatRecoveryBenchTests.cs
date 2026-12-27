@@ -1,4 +1,5 @@
 ﻿using NSubstitute;
+using Grpc.Core;
 using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure.Events.Chat;
 using PoproshaykaBot.Core.Tests.YouTube.Chat;
@@ -35,7 +36,8 @@ public sealed class YouTubeChatRecoveryBenchTests : YouTubeChatIngestionTestFixt
                 return [new([TextItem("recovered", _clock.UtcNow, "live")], "fresh", TimeSpan.FromSeconds(5), null)];
             }
             failedTokens.Add(token);
-            throw new YouTubeApiException(YouTubeApiErrorKind.InvalidPageToken, "expired", "pageTokenInvalid");
+            throw YouTubeErrorClassifier.FromRpcException(
+                new RpcException(new(StatusCode.InvalidArgument, "")), "StreamList");
         });
         using var ingestion = CreateIngestion(stream, new FakePollingClient((_, _) => throw new AssertionException("REST")));
         if (hadCursor)
@@ -52,7 +54,7 @@ public sealed class YouTubeChatRecoveryBenchTests : YouTubeChatIngestionTestFixt
         await YouTubeQuotaBenchTests.ReportAsync(hadCursor ? "Повторная ошибка после сброса курсора" : "Ошибка без курсора",
             "Текущий", failedTokens.Count, failedTokens.Count * YouTubeQuotaCosts.ChatReadUnits);
         Assert.That(failedTokens.Count, Is.EqualTo(expectedCalls));
-        Assert.That(failedTokens.First(), Is.EqualTo(hadCursor ? "expired" : null));
+        Assert.That(failedTokens[0], Is.EqualTo(hadCursor ? "expired" : null));
         Assert.That(failedTokens.Skip(1), Is.All.Null);
         Assert.That(gaps, Has.Count.EqualTo(hadCursor ? 1 : 0));
         Assert.That(ingestion.CaptureDiagnostics().State, Is.EqualTo(ConnectionState.Reconnecting));
@@ -65,6 +67,8 @@ public sealed class YouTubeChatRecoveryBenchTests : YouTubeChatIngestionTestFixt
     [TestCase("liveChatEnded")]
     [TestCase("liveChatDisabled")]
     [TestCase("liveChatNotFound")]
+    [TestCase(nameof(StatusCode.NotFound))]
+    [TestCase(nameof(StatusCode.FailedPrecondition))]
     [TestCase("chatEndedEvent")]
     [TestCase("offlineAt")]
     public async Task Stale_broadcast_after_end_does_not_trigger_a_refresh_loop(string reason)
@@ -89,6 +93,10 @@ public sealed class YouTubeChatRecoveryBenchTests : YouTubeChatIngestionTestFixt
             if (reason == "offlineAt")
             {
                 return [new([], null, TimeSpan.FromSeconds(5), _clock.UtcNow.AddSeconds(-1))];
+            }
+            if (Enum.TryParse<StatusCode>(reason, out var status))
+            {
+                throw YouTubeErrorClassifier.FromRpcException(new RpcException(new(status, "")), "StreamList");
             }
             throw new YouTubeApiException(YouTubeApiErrorKind.LiveChatEnded, "ended", reason);
         });
