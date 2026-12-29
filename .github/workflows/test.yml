@@ -66,14 +66,7 @@ jobs:
           cache: true
           cache-dependency-path: "**/packages.lock.json"
 
-      - name: Build app (Release, x64)
-        run: >
-          dotnet build PoproshaykaBot.${{ matrix.host }}/PoproshaykaBot.${{ matrix.host }}.csproj
-          --configuration Release
-          -p:PublishSingleFile=false
-          -p:PublishReadyToRun=false
-
-      - name: Build UI tests
+      - name: Build app and UI tests
         run: >
           dotnet build PoproshaykaBot.${{ matrix.host }}.Tests/PoproshaykaBot.${{ matrix.host }}.Tests.csproj
           --configuration Release
