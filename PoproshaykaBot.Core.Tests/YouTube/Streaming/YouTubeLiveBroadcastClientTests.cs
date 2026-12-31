@@ -458,6 +458,21 @@ public class YouTubeLiveBroadcastClientTests
         Assert.That(quota.ReservedUnits, Is.Zero);
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Update_without_response_counts_uncertain_write_but_not_local_auth_failure(bool attempted)
+    {
+        var client = CreateClient(_ => throw (attempted
+            ? new HttpRequestException("Connection interrupted")
+            : new YouTubeApiException(YouTubeApiErrorKind.Unauthorized, "No token")));
+        var result = await client.UpdateBroadcastMetadataAsync(new("vid-1", "Заголовок", null, null, null), null, CancellationToken.None);
+        var quota = _governor.CaptureDiagnostics();
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(quota.ReservedUnits, Is.Zero);
+        Assert.That(quota.CommittedUnits, Is.EqualTo(attempted ? 1 : 0));
+        Assert.That(quota.Methods?.GetValueOrDefault("liveBroadcasts.update")?.Calls ?? 0, Is.EqualTo(attempted ? 1 : 0));
+    }
+
     [Test]
     public async Task UpdateBroadcastMetadata_Unauthorized_Counts_One_Attempt()
     {

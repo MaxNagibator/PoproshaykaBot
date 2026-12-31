@@ -265,6 +265,13 @@ internal sealed class YouTubeLiveBroadcastClient(
             }
             catch (YouTubeApiException ex)
             {
+                if (!lease.IsCommitted && ex.Kind is YouTubeApiErrorKind.Transient or YouTubeApiErrorKind.TransportUnsupported)
+                {
+                    // Как и при отправке в чат, запись могла дойти до YouTube до обрыва связи.
+                    lease.Commit(UpdateOperationName);
+                    logger.LogWarning(ex, "Нет ответа на liveBroadcasts.update. Попытка учтена в локальной оценке квоты YouTube");
+                }
+
                 if (ex.Kind == YouTubeApiErrorKind.QuotaExceeded && lease.IsCommitted)
                 {
                     lease.MarkExhaustedFromServer();
