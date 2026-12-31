@@ -318,7 +318,7 @@
         "dependencies": {
           "Google.Protobuf": "[3.36.2, )",
           "Grpc.Net.Client": "[2.85.0, )",
-          "KeepShell.Updates": "[0.1.637, )",
+          "KeepShell.Updates": "[0.1.664, )",
           "Serilog": "[4.4.0, )",
           "Serilog.Extensions.Logging": "[10.0.0, )",
           "System.Drawing.Common": "[8.0.10, )"
@@ -342,17 +342,17 @@
       },
       "KeepShell.Localization": {
         "type": "CentralTransitive",
-        "requested": "[0.1.637, )",
-        "resolved": "0.1.637",
-        "contentHash": "wkh/PFxnFEMVopEZ+Kjr7bSojyQj+mWmKzLzgo5giH4lpMomfqWRNLlt0eXIicA83P89Br74ivb59BdspyXpsQ=="
+        "requested": "[0.1.664, )",
+        "resolved": "0.1.664",
+        "contentHash": "TRIJMuBLVb4aQi/WNw6uqJwvlnWC74gQVzQSGkXxSL5BkGVOc8TLackkc5wyFAQF0lCUAEYzUW7Bi4xnmk8TGw=="
       },
       "KeepShell.Updates": {
         "type": "CentralTransitive",
-        "requested": "[0.1.637, )",
-        "resolved": "0.1.637",
-        "contentHash": "DmgbYwOfAWK0k0pfwWn5XHnw0jTgnY/C+Efk2snrYefVZ8cur2uUoOGpcrbHOOVvBNWmoDaPd1m0iqrrdi1yKg==",
+        "requested": "[0.1.664, )",
+        "resolved": "0.1.664",
+        "contentHash": "+BhWFB54WasjW6T3Dk6ZjwRp8WB9gkrAFr/vwmKOCP/ebHldntfFxYlMXq7F3pi/a+iCcjJxj5b5mtw2yUwKgw==",
         "dependencies": {
-          "KeepShell.Localization": "0.1.637",
+          "KeepShell.Localization": "0.1.664",
           "Microsoft.Extensions.Http": "10.0.15",
           "Microsoft.Extensions.Logging.Abstractions": "10.0.15"
         }
