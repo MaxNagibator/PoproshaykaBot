@@ -4,7 +4,6 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
 using System.Globalization;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -75,7 +74,7 @@ internal sealed class YouTubeLiveBroadcastClient(
 
         for (var page = 0; page < MaxBroadcastPages; page++)
         {
-            var uri = "youtube/v3/liveBroadcasts?part=id,snippet,contentDetails,status&broadcastStatus=active&broadcastType=all&maxResults=50";
+            var uri = "youtube/v3/liveBroadcasts?part=id,snippet,contentDetails,status,statistics&broadcastStatus=active&broadcastType=all&maxResults=50";
 
             if (!string.IsNullOrEmpty(pageToken))
             {
@@ -137,9 +136,22 @@ internal sealed class YouTubeLiveBroadcastClient(
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(videoId);
+        var samples = await GetVideoLiveSamplesAsync([videoId], role, contextId, cancellationToken).ConfigureAwait(false);
+        return samples.GetValueOrDefault(videoId);
+    }
+
+    public async Task<IReadOnlyDictionary<string, YouTubeVideoLiveSample>> GetVideoLiveSamplesAsync(
+        IReadOnlyCollection<string> videoIds, PlatformAuthRole role, string? contextId, CancellationToken cancellationToken)
+    {
+        var ids = videoIds.ToHashSet(StringComparer.Ordinal);
+        if (ids.Count is 0 or > IYouTubeLiveBroadcastClient.MaxVideosPerRequest
+            || ids.Any(static id => string.IsNullOrWhiteSpace(id) || id.Contains(',')))
+        {
+            throw new YouTubeApiException(YouTubeApiErrorKind.BadRequest, "Некорректный список видео для videos.list.");
+        }
         using var _ = PlatformAuthRequestOptions.UseContext(contextId);
 
-        var uri = $"youtube/v3/videos?part=snippet,liveStreamingDetails&id={Uri.EscapeDataString(videoId)}";
+        var uri = $"youtube/v3/videos?part=snippet,liveStreamingDetails&id={Uri.EscapeDataString(string.Join(',', ids))}";
         var json = await SendAuthorizedGetAsync(
                 role,
                 uri,
@@ -148,13 +160,19 @@ internal sealed class YouTubeLiveBroadcastClient(
                 cancellationToken)
             .ConfigureAwait(false);
         var dto = DeserializeResponse<VideosListResponseDto>(json, "videos.list");
-        var item = dto?.Items?.FirstOrDefault();
-
-        if (item is null || string.IsNullOrWhiteSpace(item.Id))
+        var samples = new Dictionary<string, YouTubeVideoLiveSample>(StringComparer.Ordinal);
+        foreach (var item in dto?.Items ?? [])
         {
-            return null;
+            if (item?.Id is { } id && ids.Contains(id))
+            {
+                samples.TryAdd(id, MapVideo(id, item));
+            }
         }
+        return samples;
+    }
 
+    private static YouTubeVideoLiveSample MapVideo(string videoId, VideoItemDto item)
+    {
         var channelId = string.IsNullOrWhiteSpace(item.Snippet?.ChannelId) ? null : item.Snippet.ChannelId.Trim();
         var channelTitle = string.IsNullOrWhiteSpace(item.Snippet?.ChannelTitle) ? null : item.Snippet.ChannelTitle.Trim();
         var activeLiveChatId = string.IsNullOrWhiteSpace(item.LiveStreamingDetails?.ActiveLiveChatId)
@@ -162,7 +180,7 @@ internal sealed class YouTubeLiveBroadcastClient(
             : item.LiveStreamingDetails.ActiveLiveChatId.Trim();
 
         return new(
-            item.Id,
+            videoId,
             item.Snippet?.Title ?? string.Empty,
             item.LiveStreamingDetails?.ActualStartTime,
             item.LiveStreamingDetails?.ActualEndTime,
@@ -238,63 +256,28 @@ internal sealed class YouTubeLiveBroadcastClient(
             };
             httpRequest.Options.Set(PlatformAuthRequestOptions.ContextIdKey, AuthContextIds.Normalize(contextId));
 
-            HttpResponseMessage response;
-
             try
             {
-                response = await client.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+                // Для изменения эфира достаточно статуса. Обрыв тела после 2xx не отменяет запись.
+                await YouTubeApiRead.SendForStringAsync(client, httpRequest, UpdateOperationName, lease, cancellationToken,
+                    readSuccessBody: false).ConfigureAwait(false);
+                return YouTubeBroadcastUpdateResult.Success();
             }
             catch (YouTubeApiException ex)
             {
-                return YouTubeBroadcastUpdateResult.Failure(ex.Kind, FormatUpdateErrorMessage(ex));
-            }
-            catch (HttpRequestException ex)
-            {
-                var apiEx = YouTubeErrorClassifier.FromTransportException(ex, UpdateOperationName);
-                return YouTubeBroadcastUpdateResult.Failure(apiEx.Kind, FormatUpdateErrorMessage(apiEx));
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                var apiEx = YouTubeErrorClassifier.FromTransportException(ex, UpdateOperationName);
-                return YouTubeBroadcastUpdateResult.Failure(apiEx.Kind, FormatUpdateErrorMessage(apiEx));
-            }
-
-            using (response)
-            {
-                string body;
-
-                try
+                if (!lease.IsCommitted && ex.Kind is YouTubeApiErrorKind.Transient or YouTubeApiErrorKind.TransportUnsupported)
                 {
-                    body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (HttpRequestException ex)
-                {
-                    var transportEx = YouTubeErrorClassifier.FromTransportException(ex, UpdateOperationName);
-                    return YouTubeBroadcastUpdateResult.Failure(transportEx.Kind, FormatUpdateErrorMessage(transportEx));
-                }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    var transportEx = YouTubeErrorClassifier.FromTransportException(ex, UpdateOperationName);
-                    return YouTubeBroadcastUpdateResult.Failure(transportEx.Kind, FormatUpdateErrorMessage(transportEx));
+                    // Как и при отправке в чат, запись могла дойти до YouTube до обрыва связи.
+                    lease.Commit(UpdateOperationName);
+                    logger.LogWarning(ex, "Нет ответа на liveBroadcasts.update. Попытка учтена в локальной оценке квоты YouTube");
                 }
 
-                if (response.IsSuccessStatusCode)
-                {
-                    lease.Commit();
-                    return YouTubeBroadcastUpdateResult.Success();
-                }
-
-                var apiEx = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, UpdateOperationName);
-                if (apiEx.Kind == YouTubeApiErrorKind.QuotaExceeded)
+                if (ex.Kind == YouTubeApiErrorKind.QuotaExceeded && lease.IsCommitted)
                 {
                     lease.MarkExhaustedFromServer();
                 }
-                else if (response.StatusCode != HttpStatusCode.Unauthorized)
-                {
-                    lease.Commit();
-                }
 
-                return YouTubeBroadcastUpdateResult.Failure(apiEx.Kind, FormatUpdateErrorMessage(apiEx));
+                return YouTubeBroadcastUpdateResult.Failure(ex.Kind, FormatUpdateErrorMessage(ex));
             }
         }
     }
@@ -337,65 +320,18 @@ internal sealed class YouTubeLiveBroadcastClient(
         using (lease)
         using (var client = httpClientFactory.CreateClient(clientName))
         {
-            HttpResponseMessage response;
-
             try
             {
-                response = await client.GetAsync(relativeUri, cancellationToken).ConfigureAwait(false);
+                return await YouTubeApiRead.GetStringAsync(client, relativeUri, operation, lease, cancellationToken)
+                    .ConfigureAwait(false);
             }
-            catch (HttpRequestException ex)
+            catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.QuotaExceeded && lease.IsCommitted)
             {
-                throw YouTubeErrorClassifier.FromTransportException(ex, operation);
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw YouTubeErrorClassifier.FromTransportException(ex, operation);
-            }
-
-            using (response)
-            {
-                string body;
-
-                try
+                lease.MarkExhaustedFromServer();
+                throw new YouTubeApiException(ex.Kind, ex.Message, ex.Reason, ex.StatusCode, ex.InnerException)
                 {
-                    body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (HttpRequestException ex)
-                {
-                    throw YouTubeErrorClassifier.FromTransportException(ex, operation);
-                }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    throw YouTubeErrorClassifier.FromTransportException(ex, operation);
-                }
-
-                if (response.IsSuccessStatusCode)
-                {
-                    lease.Commit();
-                    return body;
-                }
-
-                if (response.StatusCode != HttpStatusCode.Unauthorized)
-                {
-                    lease.Commit();
-                }
-
-                var apiEx = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, operation);
-                if (apiEx.Kind == YouTubeApiErrorKind.QuotaExceeded)
-                {
-                    lease.MarkExhaustedFromServer();
-                    throw new YouTubeApiException(
-                        apiEx.Kind,
-                        apiEx.Message,
-                        apiEx.Reason,
-                        apiEx.StatusCode,
-                        apiEx.InnerException)
-                    {
-                        QuotaExhaustionRecorded = true,
-                    };
-                }
-
-                throw apiEx;
+                    QuotaExhaustionRecorded = true,
+                };
             }
         }
     }
@@ -441,6 +377,9 @@ internal sealed class YouTubeLiveBroadcastClient(
             item.Snippet.ScheduledStartTime?.ToUniversalTime())
         {
             IsChatDisabled = liveChatId.Length == 0,
+            DiscoveredViewers = item.Snippet.ActualStartTime.HasValue && liveChatId.Length > 0
+                ? ParseNullableInt(item.Statistics?.ConcurrentViewers)
+                : null,
         };
 
         return true;
@@ -500,6 +439,15 @@ internal sealed class YouTubeLiveBroadcastClient(
 
         [JsonPropertyName("status")]
         public LiveBroadcastStatusDto? Status { get; set; }
+
+        [JsonPropertyName("statistics")]
+        public LiveBroadcastStatisticsDto? Statistics { get; set; }
+    }
+
+    private sealed class LiveBroadcastStatisticsDto
+    {
+        [JsonPropertyName("concurrentViewers")]
+        public JsonElement? ConcurrentViewers { get; set; }
     }
 
     private sealed class LiveBroadcastSnippetDto

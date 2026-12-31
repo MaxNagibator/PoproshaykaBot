@@ -413,6 +413,10 @@ public sealed class McpSmokeTests
         var tokenEdit = WaitForDescendant(cf => cf.ByControlType(ControlType.Edit).And(cf.ByAutomationId("McpAccessToken")));
         Assert.That(tokenEdit, Is.Not.Null, "Поле «Токен доступа MCP» должно отображаться в разделе настроек «Агентная отладка».");
 
+        Assert.That(tokenEdit!.AsTextBox().Text, Is.EqualTo("Токен скрыт"));
+        var reveal = WaitForDescendant(cf => cf.ByAutomationId("RevealMcpToken"));
+        Assert.That(reveal, Is.Not.Null);
+        reveal!.AsCheckBox().IsChecked = true;
         var token = tokenEdit!.AsTextBox().Text.Trim();
 
         InvokeButtonByAutomationId("NavItem_overview");

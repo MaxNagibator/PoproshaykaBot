@@ -10,6 +10,7 @@ using PoproshaykaBot.Core.Twitch.Auth;
 using PoproshaykaBot.Core.Twitch.Chat;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
+using System.Collections.Specialized;
 using System.IO;
 using System.Net.Http;
 using System.Windows.Controls;
@@ -578,6 +579,37 @@ public class CommandRowTests
             Assert.That(dirtyPage.HasUnsavedChanges, Is.False);
             Assert.That(savedFromGate, Is.True, "Сохранять нечего – гейт не держит закрытие");
         });
+    }
+
+    [Test]
+    public void Поиск_и_перечитывание_оставляют_подходящие_команды_на_месте()
+    {
+        var settings = CreateSettingsManager();
+        var page = CreatePage("!", Path.Combine(_root, "commands.json"), settings,
+            new DonateCommand(settings), new FakeCommand(), new TrumpCommand(settings, new NoNetwork()));
+        var original = page.Rows.ToArray();
+        var help = original.Single(row => row.Canonical == "помощь");
+        page.SelectedRow = help;
+        var changes = new List<NotifyCollectionChangedEventArgs>();
+        page.Rows.CollectionChanged += (_, args) => changes.Add(args);
+
+        page.FilterText = "!";
+        page.OnEnter();
+        Assert.That(changes, Is.Empty, "Повторный вход и тот же набор строк не требуют перестройки списка");
+
+        page.FilterText = "!пом";
+        Assert.That(page.Rows, Is.EqualTo(new[] { help }));
+        page.FilterText = "HELP";
+        page.FilterText = string.Empty;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Rows, Is.EqualTo(original));
+            Assert.That(page.SelectedRow, Is.SameAs(help));
+            Assert.That(changes, Has.Count.EqualTo(2 * (original.Length - 1)));
+            Assert.That(changes.Any(change => change.Action == NotifyCollectionChangedAction.Reset), Is.False);
+            Assert.That(changes.Any(change => change.OldItems?.Contains(help) == true), Is.False);
+        }
     }
 
     [Test]

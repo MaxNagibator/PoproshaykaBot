@@ -50,7 +50,8 @@ public sealed class ChannelCatalogAddChannelTests : ChannelCatalogProfileTests
         var catalog = new ChannelCatalogStore(filePath: Path.Combine(Root, "channels.json"));
         catalog.Save(new() { Channels = [new() { Platform = StreamingPlatform.Twitch, ChannelId = "10", IsConfigured = true }] });
         var adapter = new NullResolveAdapter(StreamingPlatform.Twitch, (_, _, _) => new(true, "90"));
-        var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts,
+            uiDispatcher: new ManualUiDispatcher());
         editor.Load();
         editor.NewChannelInput = "https://twitch.tv/unresolved";
 
@@ -106,7 +107,8 @@ public sealed class ChannelCatalogAddChannelTests : ChannelCatalogProfileTests
             ]);
 
         var coordinator = new StubSwitchCoordinator(catalog);
-        var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], switchCoordinator: coordinator) { SelectedPlatform = platform };
+        using var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], switchCoordinator: coordinator,
+            uiDispatcher: new ManualUiDispatcher()) { SelectedPlatform = platform };
         var contributor = new ChannelsSettingsSectionContributor(
             catalogVm, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog, coordinator);
         var session = new SettingsSessionState { Settings = new() };
@@ -184,7 +186,7 @@ public sealed class ChannelCatalogAddChannelTests : ChannelCatalogProfileTests
         });
 
         var adapter = new NullResolveAdapter(StreamingPlatform.Twitch);
-        var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter]);
+        using var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter]);
         catalogVm.Load();
         catalogVm.NewChannelInput = "nonexistent_user";
         await catalogVm.AddChannelCommand.ExecuteAsync(null);
@@ -209,7 +211,7 @@ public sealed class ChannelCatalogAddChannelTests : ChannelCatalogProfileTests
             resolve: (_, _, _) => Task.FromException<ResolvedChannelIdentity?>(
                 new YouTubeApiException(YouTubeApiErrorKind.Unauthorized, "Токен отсутствует.")));
         var logger = new CapturingLogger<ChannelCatalogSettingsSectionViewModel>();
-        var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], logger: logger);
+        using var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], logger: logger);
         catalogVm.Load();
         catalogVm.SelectedPlatform = StreamingPlatform.YouTube;
         catalogVm.NewChannelInput = "https://www.youtube.com/@bob217games";
@@ -258,7 +260,7 @@ public sealed class ChannelCatalogAddChannelTests : ChannelCatalogProfileTests
                     "https://youtube.com/@foreign"));
             });
 
-        var catalogVm = new ChannelCatalogSettingsSectionViewModel(
+        using var catalogVm = new ChannelCatalogSettingsSectionViewModel(
             catalog,
             [adapter],
             youtubeAccountsStore: ytAccounts);

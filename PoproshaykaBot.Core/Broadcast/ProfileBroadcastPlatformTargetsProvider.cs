@@ -24,6 +24,9 @@ public sealed class ProfileBroadcastPlatformTargetsProvider(
             return DefaultTargets;
         }
 
-        return profilePlatformsStore.GetPlatformsOrDefault(appliedId);
+        return GetTargetPlatforms(appliedId);
     }
+
+    public IReadOnlySet<StreamingPlatform> GetTargetPlatforms(Guid? profileId) =>
+        profileId is { } id ? profilePlatformsStore.GetPlatformsOrDefault(id) : DefaultTargets;
 }

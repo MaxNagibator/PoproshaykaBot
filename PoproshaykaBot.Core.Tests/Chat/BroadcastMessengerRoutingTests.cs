@@ -2,6 +2,7 @@
 using NSubstitute;
 using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Chat.Handlers;
 using PoproshaykaBot.Core.Infrastructure.Events;
@@ -13,6 +14,7 @@ using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Polls;
 using PoproshaykaBot.Core.Polls.Handlers;
+using PoproshaykaBot.Core.Server;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Statistics;
@@ -20,6 +22,7 @@ using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Core.Tests.Debugging;
 using PoproshaykaBot.Core.Tests.Fakes;
 using PoproshaykaBot.Core.Twitch.Chat;
+using PoproshaykaBot.Core.YouTube.Streaming;
 
 namespace PoproshaykaBot.Core.Tests.Chat;
 
@@ -426,7 +429,20 @@ public sealed class BroadcastMessengerRoutingTests
         settingsManager.Current.Returns(settings);
 
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
-        using var greeting = new ConnectionGreetingHandler(messenger, settingsManager, bus);
+        var channel = new ChannelKey(StreamingPlatform.YouTube, "yt-chan");
+        var channels = new ChannelCatalogStore(filePath: Path.Combine(_root, "channels.json"));
+        channels.Mutate(data => data.Channels.Add(new() { Platform = channel.Platform, ChannelId = channel.ChannelId, IsConfigured = true }));
+        var activeBroadcast = Substitute.For<IYouTubeActiveBroadcastSource>();
+        activeBroadcast.GetActiveBroadcast(channel).Returns(
+            new YouTubeBroadcastSummary("video", channel.ChannelId, "YouTube", "chat", "Live", DateTimeOffset.UnixEpoch));
+        var rules = new AutomaticMessageStore(settingsManager, new PollsStore(filePath: Path.Combine(_root, "polls.json")),
+            filePath: Path.Combine(_root, "automatic-messages.json"));
+        await using var overlay = new SseService(settingsManager, new ObsChatStore(bus, filePath: Path.Combine(_root, "overlay.json")),
+            NullLogger<SseService>.Instance, new(), new(), new());
+        var dispatcher = new AutomaticMessageDispatcher(rules, new ChatPlatformRegistry([twitch, youtube]), new PlatformChannelRegistry(),
+            channels, new DefaultBroadcastPlatformTargetsProvider(), new BroadcastProfilesStore(filePath: Path.Combine(_root, "profiles.json")),
+            bus, overlay, TimeProvider.System, NullLogger<AutomaticMessageDispatcher>.Instance, activeBroadcast);
+        using var greeting = new AutomaticMessageLifecycle(dispatcher, bus);
         using var moderation = new ModerationChatNotificationHandler(messenger, settingsManager, bus);
 
         await greeting.HandleAsync(new BotJoinedChannel(StreamingPlatform.YouTube, "yt-chan"), CancellationToken.None);

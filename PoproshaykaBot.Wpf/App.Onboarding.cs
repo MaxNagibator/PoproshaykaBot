@@ -128,7 +128,8 @@ public partial class App
             }
 
             _runStateStore?.ClearCleanExit();
-            _previousRunState = BeginRunStateSession(AppInfo.Version, AppBuildBadge.StartupLine);
+            LogRun.BeginNextRun();
+            _previousRunState = BeginRunStateSession(_isFinalizeUpdate);
 
             currentUiSettingsPath = AppPaths.SettingsFile(SettingsFileNames.UiPreferencesFileName);
             currentUiSettings = ReopenUiSettings(currentUiSettings, currentUiSettingsPath, themePackLoader, applyThemeAndFont);

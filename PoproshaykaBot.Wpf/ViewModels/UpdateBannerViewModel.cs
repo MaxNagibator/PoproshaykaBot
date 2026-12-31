@@ -4,6 +4,7 @@ using KeepShell.Updates.Wpf;
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
+using PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
 
 namespace PoproshaykaBot.Wpf.ViewModels;
 
@@ -14,6 +15,7 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
     private readonly ILogger<UpdateBannerViewModel> _logger;
     private readonly IShellLauncher _launcher;
     private readonly IMainWindowController _mainWindow;
+    private readonly UpdateAttemptJournal? _attempts;
 
     private bool _skipNextConfirm;
 
@@ -24,7 +26,8 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
         ILogger<UpdateBannerViewModel> logger,
         IUiDispatcher uiDispatcher,
         IShellLauncher launcher,
-        IMainWindowController mainWindow)
+        IMainWindowController mainWindow,
+        UpdateAttemptJournal? attempts = null)
         : base(coordinator, uiDispatcher, launcher)
     {
         _environment = environment;
@@ -32,6 +35,7 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
         _logger = logger;
         _launcher = launcher;
         _mainWindow = mainWindow;
+        _attempts = attempts;
     }
 
     protected override bool SupportsApplyNow => true;
@@ -49,14 +53,14 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
 
     protected override async Task ShowNotesAsync(UpdateCandidate candidate, CancellationToken cancellationToken)
     {
-        var isReady = Stage == UpdateStage.ReadyToApply && Coordinator.Pending is not null;
+        var isReady = Coordinator.PreparedUpdate is not null;
         var dialog = UpdateDetailsDialogViewModel.ForCandidate(
             candidate,
             _environment.CurrentVersion,
             UpdateDeliveryMode.SingleFileSwap,
             isReady);
 
-        if (!await _dialogService.ShowAsync(dialog).ConfigureAwait(true))
+        if (!await ShowUpdateDialogAsync(dialog, candidate).ConfigureAwait(true))
         {
             return;
         }
@@ -103,7 +107,7 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
             _environment.CurrentVersion,
             UpdateDeliveryMode.SingleFileSwap);
 
-        if (!await _dialogService.ShowAsync(dialog).ConfigureAwait(true))
+        if (!await ShowUpdateDialogAsync(dialog, candidate).ConfigureAwait(true))
         {
             return false;
         }
@@ -117,6 +121,15 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
         return dialog.ChosenAction == UpdateDetailsAction.Install;
     }
 
+    private async Task<bool> ShowUpdateDialogAsync(UpdateDetailsDialogViewModel dialog, UpdateCandidate candidate)
+    {
+        var pending = Coordinator.PreparedUpdate;
+        _attempts?.OpenDialog(candidate, pending);
+        var shown = await _dialogService.ShowAsync(dialog).ConfigureAwait(true);
+        _attempts?.CloseDialog(candidate, pending, shown ? dialog.ChosenAction : UpdateDetailsAction.None);
+        return shown;
+    }
+
     protected override Task<bool> ConfirmApplyAsync(PendingUpdate pending, CancellationToken cancellationToken)
     {
         if (_skipNextConfirm)
@@ -124,9 +137,11 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
             return Task.FromResult(true);
         }
 
+        _attempts?.OpenDialog(null, pending);
         var confirmed = _dialogService.Confirm(
             "Установка обновления",
-            $"Установить загруженную версию {pending.Version} сейчас?\n\nПриложение перезапустится автоматически.");
+            $"Установить загруженную версию {UpdateVersioning.FormatForDisplay(pending.Version)} сейчас?\n\nПриложение перезапустится автоматически.");
+        _attempts?.CloseDialog(null, pending, confirmed ? UpdateDetailsAction.Install : UpdateDetailsAction.None);
         return Task.FromResult(confirmed);
     }
 
@@ -143,14 +158,14 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
     protected override string DescribeAvailable(UpdateCandidate candidate)
     {
         return _environment is { } environment
-            ? $"Доступна новая версия {candidate.Version} (установлена {environment.CurrentVersion})."
-            : $"Доступна новая версия {candidate.Version}.";
+            ? $"Доступна новая версия {UpdateVersioning.FormatForDisplay(candidate.Version)} (установлена {UpdateVersioning.FormatForDisplay(environment.CurrentVersion)})."
+            : base.DescribeAvailable(candidate);
     }
 
     protected override string DescribeReady(PendingUpdate pending)
     {
         return _environment is { } environment
-            ? $"Версия {pending.Version} загружена и установится при выходе из приложения (установлена {environment.CurrentVersion})."
-            : $"Версия {pending.Version} загружена и установится при выходе из приложения.";
+            ? $"Версия {UpdateVersioning.FormatForDisplay(pending.Version)} загружена и установится при выходе из приложения (установлена {UpdateVersioning.FormatForDisplay(environment.CurrentVersion)})."
+            : base.DescribeReady(pending);
     }
 }

@@ -7,8 +7,36 @@ using PoproshaykaBot.Core.YouTube.Chat.Transport;
 
 namespace PoproshaykaBot.Core.YouTube.Chat;
 
-internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus, Func<bool> isDisposed)
+internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus, Func<bool> isDisposed, TimeProvider? clock = null)
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly Dictionary<YouTubeChatTransport, TimeSpan> _elapsed = [];
+    private readonly Dictionary<string, int> _reasons = new(StringComparer.Ordinal);
+    private DateTimeOffset? _startedAt;
+    private DateTimeOffset? _changedAt;
+    private YouTubeChatTransport _lastSelected;
+
+    private void Pause()
+    {
+        if (_startedAt is { } start)
+        {
+            var now = _clock.GetUtcNow();
+            if (now > start)
+            {
+                _elapsed[_transport] = _elapsed.GetValueOrDefault(_transport) + (now - start);
+            }
+            _startedAt = null;
+        }
+    }
+
+    internal void RecordFallback(string reason)
+    {
+        lock (sync)
+        {
+            Pause();
+            _reasons[reason] = _reasons.GetValueOrDefault(reason) + 1;
+        }
+    }
     private ConnectionState _state = ConnectionState.Disconnected;
     private ConnectionState _publishedState = ConnectionState.Disconnected;
     private YouTubeChatTransport _transport;
@@ -17,6 +45,8 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     private string? _channel;
     private string? _liveChatId;
     private DateTimeOffset? _connectedSince;
+    private DateTimeOffset? _lastGapStartedAt;
+    private DateTimeOffset? _lastSubscriptionRestoredAt;
     private DateTimeOffset? _lastBatchAt;
     private DateTimeOffset? _lastMessageAt;
     private long _receivedMessages;
@@ -24,14 +54,33 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     private int _reconnectAttempt;
     private TimeSpan? _pollingInterval;
     private int _consecutiveRapidCloses;
+    private int _idleGrpcDelays;
+    private int _idleHttpStreamDelays;
+    private int _idleRestDelays;
+    private int _endedChatSignals;
+    private int _endedChatRefreshes;
     private string? _loggedChatDisabledVideoId;
 
     internal bool IsConnected => _state == ConnectionState.Connected;
+
+    internal void RecordChatEnd(bool refresh)
+    {
+        lock (sync)
+        {
+            _endedChatSignals++;
+            if (refresh)
+            {
+                _endedChatRefreshes++;
+            }
+        }
+    }
 
     internal void Stopped()
     {
         lock (sync)
         {
+            Pause();
+            _lastSelected = YouTubeChatTransport.None;
             _state = ConnectionState.Disconnected;
             _transport = YouTubeChatTransport.None;
             _issue = ChatReadIssue.None;
@@ -45,6 +94,8 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     {
         lock (sync)
         {
+            Pause();
+            _lastSelected = YouTubeChatTransport.None;
             _liveChatId = null;
             _connectedSince = null;
             _transport = YouTubeChatTransport.None;
@@ -72,7 +123,11 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         {
             if (newCursor)
             {
+                Pause();
+                _lastSelected = YouTubeChatTransport.None;
                 _connectedSince = null;
+                _lastGapStartedAt = null;
+                _lastSubscriptionRestoredAt = null;
                 _consecutiveRapidCloses = 0;
             }
 
@@ -81,10 +136,16 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         }
     }
 
-    internal void WaitForTransport(ConnectionState state, ChatReadIssue issue)
+    internal void WaitForTransport(ConnectionState state, ChatReadIssue issue, DateTimeOffset now)
     {
         lock (sync)
         {
+            Pause();
+            if (issue != ChatReadIssue.WaitingForActiveBroadcast)
+            {
+                RecordGapStart(now);
+            }
+
             _connectedSince = null;
             _transport = YouTubeChatTransport.None;
             _state = state;
@@ -92,12 +153,28 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         }
     }
 
-    internal void OpenTransport(YouTubeChatTransportKind transport, bool ingestionStarted)
+    internal void OpenTransport(YouTubeChatTransportKind transport, bool ingestionStarted, bool sharedAccount = false)
     {
         var mappedTransport = MapTransport(transport);
 
         lock (sync)
         {
+            if (_lastSelected != mappedTransport)
+            {
+                Pause();
+                _consecutiveRapidCloses = 0;
+                _changedAt = _clock.GetUtcNow();
+                if (_lastSelected != YouTubeChatTransport.None)
+                {
+                    var transition = $"{_lastSelected} -> {mappedTransport}";
+                    _reasons[transition] = _reasons.GetValueOrDefault(transition) + 1;
+                }
+                if (sharedAccount && _lastSelected == YouTubeChatTransport.None)
+                {
+                    _reasons["SharedAccount"] = _reasons.GetValueOrDefault("SharedAccount") + 1;
+                }
+                _lastSelected = mappedTransport;
+            }
             var needsConfirmation = !ingestionStarted || _transport != mappedTransport;
             if (_state == ConnectionState.Disconnected || (_state == ConnectionState.Connected && needsConfirmation))
             {
@@ -121,27 +198,55 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         {
             if (origin.IsCurrent)
             {
+                _startedAt ??= receivedAt;
                 _state = ConnectionState.Connected;
                 _issue = ChatReadIssue.None;
                 _connectedSince ??= receivedAt;
+                if (_lastGapStartedAt.HasValue)
+                {
+                    _lastSubscriptionRestoredAt ??= receivedAt;
+                }
             }
         }
     }
 
-    internal void RecordTransportBatch(TimeSpan pollingInterval)
+    internal void RecordTransportBatch(TimeSpan pollingInterval, bool extendedForIdle = false)
     {
         lock (sync)
         {
             _reconnectAttempt = 0;
             _pollingInterval = pollingInterval > TimeSpan.Zero ? pollingInterval : null;
+            if (extendedForIdle && _transport == YouTubeChatTransport.GrpcStream)
+            {
+                _idleGrpcDelays++;
+            }
+            else if (extendedForIdle && _transport == YouTubeChatTransport.HttpStream)
+            {
+                _idleHttpStreamDelays++;
+            }
+            else if (extendedForIdle && _transport == YouTubeChatTransport.RestPolling)
+            {
+                _idleRestDelays++;
+            }
         }
     }
 
-    internal int RecordGrpcClose(bool rapid)
+    internal void RecordRetryAfter(YouTubeChatTransportKind transport, TimeSpan delay)
+    {
+        lock (sync)
+        {
+            var reason = transport == YouTubeChatTransportKind.OfficialHttpStream ? "HttpStream.RetryAfter" : "REST.RetryAfter";
+            _reasons[reason] = _reasons.GetValueOrDefault(reason) + 1;
+            _pollingInterval = delay;
+        }
+    }
+
+    internal int RecordStreamClose(bool rapid, DateTimeOffset now)
     {
         lock (sync)
         {
             _reconnectAttempt = 0;
+            RecordGapStart(now);
             _consecutiveRapidCloses = rapid ? _consecutiveRapidCloses + 1 : 0;
             return _consecutiveRapidCloses;
         }
@@ -163,14 +268,25 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         }
     }
 
-    internal int Reconnect(ChatReadIssue issue)
+    internal int Reconnect(ChatReadIssue issue, DateTimeOffset now)
     {
         lock (sync)
         {
+            Pause();
             _reconnectAttempt++;
+            RecordGapStart(now);
             _state = ConnectionState.Reconnecting;
             _issue = issue;
             return _reconnectAttempt;
+        }
+    }
+
+    private void RecordGapStart(DateTimeOffset now)
+    {
+        if (_connectedSince.HasValue && (!_lastGapStartedAt.HasValue || _lastSubscriptionRestoredAt.HasValue))
+        {
+            _lastGapStartedAt = now;
+            _lastSubscriptionRestoredAt = null;
         }
     }
 
@@ -178,6 +294,8 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     {
         lock (sync)
         {
+            Pause();
+            _lastSelected = YouTubeChatTransport.None;
             _state = ConnectionState.Disconnected;
             _transport = YouTubeChatTransport.None;
             _connectedSince = null;
@@ -206,6 +324,13 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
     {
         lock (sync)
         {
+            var durations = new Dictionary<YouTubeChatTransport, TimeSpan>(_elapsed);
+            var now = _clock.GetUtcNow();
+            if (_startedAt is { } start && now >= start)
+            {
+                durations[_transport] = durations.GetValueOrDefault(_transport) + (now - start);
+            }
+
             return new(
                 _state,
                 _transport,
@@ -218,7 +343,17 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
                 _receivedMessages,
                 _gapCount,
                 _reconnectAttempt,
-                _transport == YouTubeChatTransport.None ? null : _pollingInterval);
+                _transport == YouTubeChatTransport.None ? null : _pollingInterval,
+                _lastGapStartedAt,
+                _lastSubscriptionRestoredAt,
+                durations,
+                new Dictionary<string, int>(_reasons, StringComparer.Ordinal),
+                _changedAt,
+                _idleGrpcDelays,
+                _idleRestDelays,
+                _endedChatSignals,
+                _endedChatRefreshes,
+                _idleHttpStreamDelays);
         }
     }
 
@@ -270,6 +405,7 @@ internal sealed class YouTubeChatConnectionStatus(Lock sync, IEventBus eventBus,
         {
             YouTubeChatTransportKind.InnerTube => YouTubeChatTransport.InnerTube,
             YouTubeChatTransportKind.OfficialGrpc => YouTubeChatTransport.GrpcStream,
+            YouTubeChatTransportKind.OfficialHttpStream => YouTubeChatTransport.HttpStream,
             YouTubeChatTransportKind.OfficialRest => YouTubeChatTransport.RestPolling,
             _ => YouTubeChatTransport.None,
         };

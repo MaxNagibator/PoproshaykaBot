@@ -1,6 +1,8 @@
 ﻿using KeepShell.Services.Modal;
 using KeepShell.Updates.Wpf;
+using Microsoft.Extensions.DependencyInjection;
 using PoproshaykaBot.Wpf.Bootstrap;
+using PoproshaykaBot.Wpf.Tests.Settings;
 using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.ViewModels.Migration;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
@@ -10,6 +12,66 @@ namespace PoproshaykaBot.Wpf.Tests.Shell;
 [TestFixture]
 public class GalleryPageCaseTests
 {
+    [OneTimeSetUp]
+    public void RegisterPackUris() => KeepShell.Testing.PackScheme.Ensure();
+
+    [Test]
+    public async Task При_возврате_каталога_карточки_сразу_читают_исходные_каналы_и_аккаунты()
+    {
+        await using var harness = new MultistreamSettingsTestSupport.TestHarness();
+        using var services = CreateServices(harness);
+        harness.Page.OnEnter();
+        harness.Status.SetPageOnScreen(true);
+
+        (string?, string?, string?, string?) ReadChannels() => (
+            harness.Manager.Current.Twitch.ClientId,
+            harness.AccountsStore.LoadBot().UserId,
+            harness.YouTubeSettingsStore.Load().Channel,
+            harness.YouTubeAccountsStore.LoadBroadcaster().ChannelId);
+
+        var original = ReadChannels();
+        var atCatalogChange = original;
+        harness.CatalogStore.Changed += (_, _) => atCatalogChange = ReadChannels();
+        var restore = GalleryFixtures.ApplyMultistreamCase(services, harness.Page, SectionKeys.MultistreamYouTubeError);
+        Assert.That(atCatalogChange, Is.Not.EqualTo(original));
+
+        restore();
+
+        Assert.That(atCatalogChange, Is.EqualTo(original), "Следующий кадр снимается до тика таймера карточек");
+    }
+
+    [TestCase(SectionKeys.MultistreamYouTubeError)]
+    [TestCase(SectionKeys.MultistreamYouTubeStep3Multi)]
+    public async Task Статусы_каналов_сохраняются_при_обновлении_только_в_своём_кадре(string key)
+    {
+        await using var harness = new MultistreamSettingsTestSupport.TestHarness();
+        using var services = CreateServices(harness);
+        harness.Page.OnEnter();
+        harness.Status.SetPageOnScreen(true);
+        var timer = harness.Dispatcher.Timers.Single(t => t.IsRunning);
+        var restore = GalleryFixtures.ApplyMultistreamCase(services, harness.Page, key);
+        var expected = harness.Catalog.VisibleChannels.Select(c => c.RuntimeStatus).ToArray();
+        Assert.That(expected.Select(s => s.BroadcastText), Does.Contain("В эфире · 3 зр."));
+
+        timer.Tick();
+
+        Assert.That(harness.Catalog.VisibleChannels.Select(c => c.RuntimeStatus), Is.EqualTo(expected));
+        restore();
+        var restoreNext = GalleryFixtures.ApplyMultistreamCase(services, harness.Page, SectionKeys.MultistreamYouTubeStep2);
+        timer.Tick();
+        Assert.That(harness.Catalog.VisibleChannels.Single().RuntimeStatus, Is.Not.EqualTo(expected[0]));
+        restoreNext();
+    }
+
+    private static ServiceProvider CreateServices(MultistreamSettingsTestSupport.TestHarness harness) =>
+        new ServiceCollection()
+            .AddSingleton(harness.Manager)
+            .AddSingleton(harness.CatalogStore)
+            .AddSingleton(harness.AccountsStore)
+            .AddSingleton(harness.YouTubeSettingsStore)
+            .AddSingleton(harness.YouTubeAccountsStore)
+            .BuildServiceProvider();
+
     [Test]
     public void Кейс_с_выбранной_строкой_распознаётся_только_у_своих_страниц()
     {
@@ -121,7 +183,7 @@ public class GalleryPageCaseTests
         {
             Assert.That(arguments.Unknown, Is.Empty);
             Assert.That(arguments.Pages, Is.EqualTo(SectionKeys.Full));
-            Assert.That(SectionKeys.All, Has.Count.EqualTo(8),
+            Assert.That(SectionKeys.All, Has.Count.EqualTo(9),
                 "Набор по умолчанию SectionKeys.All должен оставаться компактным");
         }
     }

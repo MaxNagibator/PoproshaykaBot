@@ -19,6 +19,28 @@ public sealed class InMemoryEventBusTests
     private InMemoryEventBus _bus = null!;
 
     [Test]
+    public void Subscriptions_LogDetailsAtTraceAndOneSessionSummary()
+    {
+        var logger = new RecordingLogger<InMemoryEventBus>();
+        var bus = new InMemoryEventBus(logger);
+        var disposed = bus.Subscribe<TestEvent>(_ => { });
+        using var active = bus.Subscribe<TestEvent>(_ => { });
+        disposed.Dispose();
+        disposed.Dispose();
+
+        bus.LogSubscriptionSummary();
+        bus.LogSubscriptionSummary();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(logger.Entries.Select(entry => entry.Level),
+                Is.EqualTo(new[] { LogLevel.Trace, LogLevel.Trace, LogLevel.Trace, LogLevel.Information }));
+            Assert.That(logger.Entries.Last().Message,
+                Is.EqualTo("Подписки шины за сеанс: зарегистрировано 2, снято 1, осталось 1"));
+        }
+    }
+
+    [Test]
     public void PublishAsync_NoSubscribers_CompletesWithoutError()
     {
         Assert.DoesNotThrowAsync(() => _bus.PublishAsync(new TestEvent("hello")));

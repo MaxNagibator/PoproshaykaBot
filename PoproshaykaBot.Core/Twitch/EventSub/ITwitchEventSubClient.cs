@@ -16,6 +16,7 @@ public interface ITwitchEventSubClient
 
     event EventSubAsyncHandler<EventSubDisconnectedArgs> OnDisconnected;
     string? SessionId { get; }
+    DateTimeOffset? LastKeepaliveAt => null;
 
     Task StartAsync(CancellationToken cancellationToken = default);
 

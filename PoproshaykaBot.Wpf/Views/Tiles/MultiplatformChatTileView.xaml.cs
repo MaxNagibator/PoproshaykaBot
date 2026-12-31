@@ -142,7 +142,11 @@ public partial class MultiplatformChatTileView : UserControl, IView<Multiplatfor
             return;
         }
 
-        if (e.ExtentHeightChange > 0 && _viewModel.IsPinnedToBottom)
+        // После переноса текста или первого замера длинных строк влезает меньше сообщений.
+        // При прокрутке читателем вверх уменьшается и само смещение.
+        var atBottom = _scrollViewer.ScrollableHeight - _scrollViewer.VerticalOffset < 1;
+        var fewerRowsFit = e.ViewportHeightChange < 0 && e.VerticalChange >= 0;
+        if (_viewModel.IsPinnedToBottom && !atBottom && (e.ExtentHeightChange > 0 || fewerRowsFit))
         {
             ScrollToBottom();
             return;
@@ -153,7 +157,6 @@ public partial class MultiplatformChatTileView : UserControl, IView<Multiplatfor
             return;
         }
 
-        var atBottom = _scrollViewer.ScrollableHeight - _scrollViewer.VerticalOffset < 1;
         _viewModel.UpdateScrollPosition(atBottom);
         var firstVisible = (int)_scrollViewer.VerticalOffset;
         _scrollAnchor = !atBottom && firstVisible < FeedListBox.Items.Count

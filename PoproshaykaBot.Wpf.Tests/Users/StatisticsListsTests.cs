@@ -1,4 +1,6 @@
 ﻿using KeepShell.Testing;
+using KeepShell.Services;
+using KeepShell.Services.Modal;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Platforms;
@@ -14,6 +16,7 @@ using PoproshaykaBot.Wpf.Views;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace PoproshaykaBot.Wpf.Tests.Users;
@@ -61,6 +64,301 @@ public class StatisticsListsTests
         if (Directory.Exists(_directory))
         {
             Directory.Delete(_directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public void Возврат_к_тому_же_зрителю_снова_показывает_его_строку()
+    {
+        using var page = CreateUsersPage(80);
+        var view = new UserStatisticsPageView { DataContext = page };
+        var parent = new Border { Child = view };
+        using var host = VisualTestHost.Show(new Window { Content = parent }, 1024, 640);
+        host.Settle();
+        var list = (ListBox)view.FindName("RatingList")!;
+        Assert.That(page.TrySelect("79"), Is.True);
+        host.Settle();
+        list.ScrollIntoView(list.Items[0]);
+        host.Settle();
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Null);
+
+        parent.Visibility = Visibility.Collapsed;
+        Assert.That(page.TrySelect("79"), Is.True);
+        parent.Visibility = Visibility.Visible;
+        host.Settle();
+
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Обновление_зрителя_сохраняет_неизменные_ступени_ранга(bool expanded)
+    {
+        var statistics = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        using var page = CreateUsersPage(80, statistics);
+        var view = new UserStatisticsPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 1024, 640);
+        Assert.That(page.TrySelect("12"), Is.True);
+        page.IsRankLadderExpanded = expanded;
+        host.Settle();
+        var ladder = (ItemsControl)view.FindName("RankLadder")!;
+        var container = ladder.ItemContainerGenerator.ContainerFromIndex(0);
+        Assert.That(container, Is.Not.Null);
+        var selected = page.SelectedRow!;
+
+        statistics.TrackMessage(new(StreamingPlatform.Twitch, "1001"), selected.Key, selected.Name);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+
+        Assert.That(page.SelectedRow!.MessageCount, Is.EqualTo(selected.MessageCount + 1));
+        Assert.That(ladder.Items.Cast<UserRankLadderStep>(), Is.EqualTo(page.SelectedRow.RankLadder!.Arrange(expanded)));
+        Assert.That(ladder.ItemContainerGenerator.ContainerFromIndex(0), Is.SameAs(container));
+        page.FilterText = "несуществующий";
+        Assert.That(ladder.Items, Is.Empty);
+    }
+
+    [TestCase(15)]
+    [TestCase(-15)]
+    public async Task Обновление_зрителя_сохраняет_позицию_списка_и_канал_начисления(int delta)
+    {
+        var statistics = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        await using var saver = new StatisticsAutoSaver([], [], NullLogger<StatisticsAutoSaver>.Instance);
+        using var page = CreateUsersPage(80, statistics, saver);
+        var user = page.Users[0];
+        var first = new ChannelKey(StreamingPlatform.Twitch, "1001");
+        var second = new ChannelKey(StreamingPlatform.Twitch, "1002");
+        statistics.TrackMessage(first, user.Key, user.Name);
+        statistics.TrackMessage(second, user.Key, user.Name);
+        page.RefreshCommand.Execute(null);
+
+        var view = new UserStatisticsPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 1024, 640);
+        host.Settle();
+        var list = (ListBox)view.FindName("RatingList")!;
+        Assert.That(page.TrySelect(user.Key), Is.True);
+        host.Settle();
+        var chosen = page.SelectedAdjustmentTarget!.Target.AsChannelKey == first ? second : first;
+        var other = chosen == first ? second : first;
+        var channels = Descendants<ComboBox>(view).Single(box => box.ItemsSource == page.AdjustmentTargetOptions);
+        channels.SetCurrentValue(ComboBox.SelectedItemProperty, page.AdjustmentTargetOptions.Single(t => t.Target.AsChannelKey == chosen));
+        var messages = page.SelectedRow!.MessageCount;
+        page.AdjustmentText = delta.ToString(UiCulture.Russian);
+        var reading = list.Items[40];
+        list.ScrollIntoView(reading);
+        host.Settle();
+        var scroll = Descendants<ScrollViewer>(list).First();
+        var offset = scroll.VerticalOffset;
+        var top = VisibleItemTop(list, reading);
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow), Is.Null);
+        Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(chosen));
+
+        statistics.TrackMessage(other, user.Key, user.Name);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SelectedRow?.Key, Is.EqualTo(user.Key));
+            Assert.That(page.SelectedRow?.MessageCount, Is.EqualTo(messages + 1));
+            Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(chosen));
+            Assert.That(channels.SelectedItem, Is.EqualTo(page.SelectedAdjustmentTarget));
+            Assert.That(list.SelectedItem, Is.SameAs(page.SelectedRow));
+            Assert.That(scroll.VerticalOffset, Is.EqualTo(offset).Within(Tolerance));
+            Assert.That(VisibleItemTop(list, reading), Is.EqualTo(top).Within(Tolerance));
+
+            var updates = new List<string?>();
+            page.PropertyChanged += (_, e) => updates.Add(e.PropertyName);
+            await page.ApplyAdjustmentCommand.ExecuteAsync(null);
+            Assert.That(updates.Count(name => name == nameof(page.VisibleCountText)), Is.EqualTo(1));
+            var applied = statistics.FindViewerById(StatisticsSlice.ForChannel(chosen), user.Key)!;
+            var untouched = statistics.FindViewerById(StatisticsSlice.ForChannel(other), user.Key)!;
+            Assert.That(applied.Points, Is.EqualTo(1 + delta));
+            Assert.That(untouched.Points, Is.EqualTo(2));
+            Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(chosen));
+            page.SortByCommand.Execute(UserStatisticsSortKey.Points);
+            host.Settle();
+            Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(chosen));
+
+            var next = page.Users[40];
+            Assert.That(page.TrySelect(next.Key), Is.True);
+            statistics.TrackMessage(first, next.Key, next.Name);
+            page.RefreshCommand.Execute(null);
+            host.Settle();
+            Assert.That(page.SelectedRow?.Key, Is.EqualTo(next.Key));
+            Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
+            page.FilterText = "несуществующий";
+            Assert.That(page.SelectedAdjustmentTarget, Is.Null);
+        }
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Обновление_выбранного_эфира_не_прокручивает_список_обратно(bool cards)
+    {
+        using var page = CreateStreamsPage(out var store, Enumerable.Range(0, 60).Select(index => Session(index, segments: 1)).ToArray());
+        page.ShowHidden = true;
+        page.IsCardsView = cards;
+        var view = new StreamHistoryPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 970, 920);
+        host.Settle();
+        var list = (ListBox)view.FindName(cards ? "SessionCards" : "SessionsList")!;
+        page.TrySelectAt(0);
+        host.Settle();
+        var id = page.SelectedRow!.Source.Id;
+        var reading = list.Items[35];
+        list.ScrollIntoView(reading);
+        host.Settle();
+        var scroll = Descendants<ScrollViewer>(list).First();
+        var offset = scroll.VerticalOffset;
+        var top = VisibleItemTop(list, reading);
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow), Is.Null);
+
+        Assert.That(store.TrySetHidden(id, true), Is.True);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SelectedRow?.Source.Id, Is.EqualTo(id));
+            Assert.That(page.SelectedRow?.IsHidden, Is.True);
+            Assert.That(list.SelectedItem, Is.SameAs(page.SelectedRow));
+            Assert.That(scroll.VerticalOffset, Is.EqualTo(offset).Within(Tolerance));
+            Assert.That(VisibleItemTop(list, reading), Is.EqualTo(top).Within(Tolerance));
+        }
+
+        page.TrySelectAt(1);
+        var next = page.SelectedRow!.Source.Id;
+        Assert.That(store.TrySetHidden(next, true), Is.True);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+        Assert.That(page.SelectedRow?.Source.Id, Is.EqualTo(next));
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Новый_эфир_сохраняет_положение_читаемой_строки(bool cards)
+    {
+        using var page = CreateStreamsPage(out var store, Enumerable.Range(0, 60).Select(index => Session(index, segments: 1)).ToArray());
+        page.IsCardsView = cards;
+        var view = new StreamHistoryPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 970, 920);
+        host.Settle();
+
+        var list = (ListBox)view.FindName(cards ? "SessionCards" : "SessionsList")!;
+        var scroll = Descendants<ScrollViewer>(list).First();
+        scroll.ScrollToVerticalOffset(800);
+        host.Settle();
+        var viewport = Descendants<ScrollContentPresenter>(list).First();
+        var visible = list.Items.Cast<StreamSessionRowViewModel>()
+            .Select(item => (Item: item, Row: list.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem))
+            .Where(item => item.Row is not null)
+            .Select(item => (item.Item, Top: item.Row!.TranslatePoint(default, viewport).Y, item.Row!.ActualHeight))
+            .First(item => item.Top >= -Tolerance && item.Top + item.ActualHeight <= viewport.ActualHeight + Tolerance);
+
+        Assert.That(store.TryAppend(Session(60, segments: 1)), Is.True);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+        Assert.That(VisibleItemTop(list, visible.Item), Is.EqualTo(visible.Top).Within(Tolerance));
+
+        scroll.ScrollToTop();
+        host.Settle();
+        Assert.That(store.TryAppend(Session(61, segments: 1)), Is.True);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+        Assert.That(scroll.VerticalOffset, Is.Zero);
+        Assert.That(list.SelectedItem, Is.Null);
+        Assert.That(((StreamSessionRowViewModel)list.Items[0]).Source.StartedAt,
+            Is.EqualTo(page.SortedSessions.Max(row => row.Source.StartedAt)));
+    }
+
+    [TestCase("SessionsList", false)]
+    [TestCase("SessionCards", true)]
+    public void Home_и_End_выбирают_первый_и_последний_эфир(string listName, bool cards)
+    {
+        using var page = CreateStreamsPage(Enumerable.Range(0, 60).Select(index => Session(index, segments: 1)).ToArray());
+        page.IsCardsView = cards;
+        var view = new StreamHistoryPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 970, 920);
+        host.Settle();
+        var list = (ListBox)view.FindName(listName)!;
+
+        foreach (var (key, index) in new[] { (Key.End, list.Items.Count - 1), (Key.Home, 0) })
+        {
+            var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(list)!, Environment.TickCount, key)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent,
+            };
+            list.RaiseEvent(args);
+            host.Settle();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(args.Handled, Is.True);
+                Assert.That(page.SelectedRow, Is.SameAs(list.Items[index]));
+                Assert.That(list.SelectedItem, Is.SameAs(page.SelectedRow));
+                Assert.That(list.ItemContainerGenerator.ContainerFromIndex(index), Is.Not.Null);
+            }
+        }
+    }
+
+    [Test]
+    public void Отложенный_поиск_завершается_до_перехода_из_истории_к_зрителю()
+    {
+        using var page = CreateUsersPage(80);
+        var view = new UserStatisticsPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 1024, 640);
+        host.Settle();
+        var search = (TextBox)view.FindName("SearchBox")!;
+        search.SetCurrentValue(TextBox.TextProperty, "несуществующий");
+        Assert.That(page.FilterText, Is.Empty);
+
+        view.Visibility = Visibility.Collapsed;
+        Assert.That(page.FilterText, Is.EqualTo(search.Text));
+        Assert.That(page.TrySelect("79"), Is.True);
+        view.Visibility = Visibility.Visible;
+        host.Settle();
+
+        Assert.That(search.Text, Is.Empty);
+        Assert.That(page.SelectedRow?.UserId, Is.EqualTo("79"));
+    }
+
+    [TestCase(1660, 940)]
+    [TestCase(970, 920)]
+    public void При_возврате_в_историю_видны_выбранный_эфир_и_исходное_деление_панелей(int width, int height)
+    {
+        using var page = CreateStreamsPage(Enumerable.Range(0, 80).Select(index => Session(index, segments: 1)).ToArray());
+        var view = new StreamHistoryPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, width, height);
+        host.Settle();
+        var list = (ListBox)view.FindName("SessionsList")!;
+        var grid = (Grid)view.FindName("PageGrid")!;
+        var wide = grid.ColumnDefinitions.Count == 3;
+        var original = wide ? grid.ColumnDefinitions[2].Width : grid.RowDefinitions[3].Height;
+        if (wide)
+        {
+            grid.ColumnDefinitions[2].Width = new GridLength(original.Value + 48);
+        }
+        else
+        {
+            grid.RowDefinitions[3].Height = new GridLength(original.Value + 1, GridUnitType.Star);
+        }
+
+        list.SelectedIndex = list.Items.Count - 1;
+        host.Settle();
+        list.ScrollIntoView(list.Items[0]);
+        host.Settle();
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Null);
+
+        view.Visibility = Visibility.Collapsed;
+        page.OnEnter();
+        view.Visibility = Visibility.Visible;
+        host.Settle();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(wide ? grid.ColumnDefinitions[2].Width : grid.RowDefinitions[3].Height, Is.EqualTo(original));
+            Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
         }
     }
 
@@ -113,6 +411,29 @@ public class StatisticsListsTests
     }
 
     [Test]
+    public void Пустой_список_и_возврат_всех_строк_публикуются_за_один_проход()
+    {
+        using var users = CreateUsersPage(80);
+        using var streams = CreateStreamsPage(Session(1, 1), Session(2, 1), Session(3, 1));
+        var usersCounts = new List<int>();
+        var streamCounts = new List<int>();
+        users.Users.CollectionChanged += (_, _) => usersCounts.Add(users.Users.Count);
+        streams.SortedSessions.CollectionChanged += (_, _) => streamCounts.Add(streams.SortedSessions.Count);
+
+        users.FilterText = "missing";
+        users.FilterText = "still missing";
+        users.FilterText = string.Empty;
+        streams.SelectedPlatformFilter = PlatformFilterOption.AllOptions.First(static o => o.Platform == StreamingPlatform.YouTube);
+        streams.SelectedPlatformFilter = PlatformFilterOption.All;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(usersCounts, Is.EqualTo(new[] { 0, 80 }));
+            Assert.That(streamCounts, Is.EqualTo(new[] { 0, 3 }));
+        }
+    }
+
+    [Test]
     public void Выбор_скрытого_двойным_фильтром_пользователя_пересобирает_список_за_один_проход()
     {
         var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_directory, "settings-dual.json"));
@@ -143,14 +464,8 @@ public class StatisticsListsTests
         page.SelectedPlatformFilter = PlatformFilterOption.AllOptions.First(static o => o.Platform == StreamingPlatform.YouTube);
         page.FilterText = "missing";
 
-        var addedEvents = 0;
-        page.Users.CollectionChanged += (_, args) =>
-        {
-            if (args.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Add)
-            {
-                addedEvents++;
-            }
-        };
+        var snapshots = new List<string[]>();
+        page.Users.CollectionChanged += (_, _) => snapshots.Add(page.Users.Select(row => row.UserId).ToArray());
 
         var targetKey = new PlatformUserKey(StreamingPlatform.Twitch, "1");
         var selected = page.TrySelect(targetKey);
@@ -161,7 +476,8 @@ public class StatisticsListsTests
             Assert.That(page.SelectedPlatformFilter, Is.EqualTo(PlatformFilterOption.All));
             Assert.That(page.FilterText, Is.Empty);
             Assert.That(page.SelectedRow?.Key, Is.EqualTo(targetKey));
-            Assert.That(addedEvents, Is.EqualTo(2), "Сброс обоих фильтров должен пересобрать видимый список за один проход, без промежуточного YouTube-прохода");
+            Assert.That(snapshots, Is.EqualTo(new[] { new[] { "1", "2" } }),
+                "Оба фильтра сбрасываются без промежуточного списка");
         }
     }
 
@@ -254,6 +570,45 @@ public class StatisticsListsTests
         }
     }
 
+    [TestCase("RatingList", "RatingHeader")]
+    [TestCase("SessionsList", "SessionsHeader")]
+    public void Таблица_сохраняет_ширины_шапки_без_фоновой_раскладки_соседних_строк(string listName, string headerName)
+    {
+        var rating = listName == "RatingList";
+        using IDisposable page = rating
+            ? CreateUsersPage(80)
+            : CreateStreamsPage(Enumerable.Range(0, 60).Select(index => Session(index, segments: 1)).ToArray());
+        FrameworkElement view = rating ? new UserStatisticsPageView() : new StreamHistoryPageView();
+        view.DataContext = page;
+        using var host = VisualTestHost.Show(new Window { Content = view }, 970, 920);
+        host.Settle();
+
+        var list = (ListBox)view.FindName(listName)!;
+        var header = (Grid)view.FindName(headerName)!;
+        var target = list.Items.Count / 2;
+        list.ScrollIntoView(list.Items[target]);
+        host.Settle();
+
+        var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(target)!;
+        var grid = Descendants<Grid>(row).Single(grid => grid.ColumnDefinitions.Count == header.ColumnDefinitions.Count);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(row.DataContext, Is.SameAs(list.Items[target]));
+            Assert.That(VirtualizingPanel.GetCacheLength(list), Is.EqualTo(new VirtualizationCacheLength(0)));
+            Assert.That(header.ColumnDefinitions.Any(column => column.SharedSizeGroup != null), Is.True);
+            for (var index = 0; index < header.ColumnDefinitions.Count; index++)
+            {
+                var column = header.ColumnDefinitions[index];
+                if (column.SharedSizeGroup != null)
+                {
+                    Assert.That(grid.ColumnDefinitions[index].SharedSizeGroup, Is.EqualTo(column.SharedSizeGroup));
+                    Assert.That(grid.ColumnDefinitions[index].ActualWidth, Is.EqualTo(column.ActualWidth).Within(Tolerance),
+                        column.SharedSizeGroup);
+                }
+            }
+        }
+    }
+
     [TestCase(nameof(UserStatisticsPageView))]
     [TestCase(nameof(StreamHistoryPageView))]
     public void Каждый_список_страницы_прокручивается_пикселями(string viewName)
@@ -321,6 +676,17 @@ public class StatisticsListsTests
         return containers;
     }
 
+    private static double VisibleItemTop(ListBox list, object item)
+    {
+        var viewport = Descendants<ScrollContentPresenter>(list).First();
+        var row = list.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem
+            ?? throw new AssertionException("Читаемая строка исчезла после обновления");
+        var top = row.TranslatePoint(new Point(), viewport).Y;
+        Assert.That(row.DataContext, Is.SameAs(item));
+        Assert.That(top, Is.LessThan(viewport.ActualHeight).And.GreaterThan(-row.ActualHeight));
+        return top;
+    }
+
     private static IEnumerable<T> Descendants<T>(DependencyObject parent)
         where T : DependencyObject
     {
@@ -352,10 +718,11 @@ public class StatisticsListsTests
         view.UpdateLayout();
     }
 
-    private UserStatisticsPageViewModel CreateUsersPage(int count)
+    private UserStatisticsPageViewModel CreateUsersPage(
+        int count, UserStatisticsRepository? statistics = null, StatisticsAutoSaver? saver = null)
     {
         var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_directory, "settings.json"));
-        var statistics = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        statistics ??= new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
         var eventBus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
 
         statistics.SeedPlatform(StreamingPlatform.Twitch, Enumerable.Range(0, count)
@@ -368,20 +735,36 @@ public class StatisticsListsTests
 
         return new(
             statistics,
-            null!,
+            saver!,
             new UserRankService(settingsManager),
             new UserPointsManagementService(statistics, settingsManager, eventBus, NullLogger<UserPointsManagementService>.Instance),
             new FakeChannelProvider(),
             settingsManager,
-            null!,
+            new AdjustmentDialogs(),
             eventBus,
             new MemorySettings(),
             FakeAvatarCache.CreateProvider());
     }
 
+    private sealed class AdjustmentDialogs : IDialogService
+    {
+        public void Info(string title, string message) { }
+        public void Warning(string title, string message) => Assert.Fail(message);
+        public void Error(string title, string message) => Assert.Fail(message);
+        public Task<bool> ShowAsync(IDialogViewModel viewModel) => throw new NotSupportedException();
+        public Task<bool> ReplaceAsync(IDialogViewModel viewModel) => throw new NotSupportedException();
+        public bool Confirm(string title, string message, bool defaultYes = false) => throw new NotSupportedException();
+        public bool ConfirmWarning(string title, string message, bool defaultYes = false) => throw new NotSupportedException();
+    }
+
     private StreamHistoryPageViewModel CreateStreamsPage(params BroadcastRecord[] sessions)
     {
-        var store = new BroadcastHistoryStore(
+        return CreateStreamsPage(out _, sessions);
+    }
+
+    private StreamHistoryPageViewModel CreateStreamsPage(out BroadcastHistoryStore store, params BroadcastRecord[] sessions)
+    {
+        store = new BroadcastHistoryStore(
             null,
             Path.Combine(_directory, "broadcasts.json"),
             Path.Combine(_directory, "sessions.json"));

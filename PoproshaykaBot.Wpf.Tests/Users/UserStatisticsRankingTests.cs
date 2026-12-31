@@ -378,6 +378,52 @@ public class UserStatisticsRankingTests
     }
 
     [Test]
+    public void Equal_totals_do_not_hide_changes_inside_the_account_or_channel_list()
+    {
+        var row = Row("Alex", 6);
+        var data = row.Aggregate;
+        var account = data.Accounts.Single();
+        var counter = data.ChannelBreakdowns.Single();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(row.TryRefreshChannels(data with { Accounts = [account with { }], ChannelBreakdowns = [counter with { }] }), Is.True);
+            Assert.That(row.Aggregate, Is.SameAs(data));
+            Assert.That(row.TryRefreshChannels(data with { Accounts = [account with { Name = "Bob" }] }), Is.False);
+            Assert.That(row.Aggregate, Is.SameAs(data));
+
+            var next = data with { ChannelBreakdowns = [counter with { BonusPoints = 2, PenaltyPoints = 2 }] };
+            Assert.That(row.TryRefreshChannels(next), Is.True);
+            Assert.That(row.Aggregate, Is.SameAs(next));
+        }
+    }
+
+    [Test]
+    public void Reused_row_keeps_activity_current_after_midnight()
+    {
+        var seen = DateTime.Today.AddHours(12);
+        var source = new UserStatistics { UserId = "id", Name = "Alex", FirstSeen = seen, LastSeen = seen, MessageCount = 6 };
+        var row = new UserStatisticsRowViewModel(source, Row("Alex", 6).Standing, Term);
+        var now = new DateTimeOffset(seen);
+        row.RefreshActivity(now, isSelected: false);
+        var initial = row.LastSeenDisplay;
+        Assert.That(row.DaysInChatDisplay, Is.EqualTo("1"));
+        Assert.That(row.DailyRateDisplay, Is.EqualTo("6,0"));
+
+        var changes = new List<string?>();
+        row.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+        row.RefreshActivity(now.AddDays(1), isSelected: true);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(row.LastSeenDisplay, Is.Not.EqualTo(initial));
+            Assert.That(row.DaysInChatDisplay, Is.EqualTo("2"));
+            Assert.That(row.DailyRateDisplay, Is.EqualTo("3,0"));
+            Assert.That(changes, Is.EquivalentTo(new[] { nameof(row.LastSeenDisplay), nameof(row.DaysInChatDisplay), nameof(row.DailyRateDisplay) }));
+        }
+    }
+
+    [Test]
     public void Counts_what_the_filter_left_on_screen()
     {
         Assert.That(UserStatisticsRanking.DescribeVisibleCount(12, 421), Is.EqualTo("Показано 12 из 421"));

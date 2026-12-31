@@ -9,9 +9,11 @@ using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.Views;
+using System.Collections.Specialized;
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 
@@ -37,6 +39,7 @@ public class StreamHistoryPageTests
 
     private string _directory = null!;
     private BroadcastHistoryStore _store = null!;
+    private UserStatisticsRepository _users = null!;
 
     [OneTimeSetUp]
     public void EnsureApplication()
@@ -84,13 +87,22 @@ public class StreamHistoryPageTests
         var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
 
         page.TrySelectAt(0);
+        var selected = page.SelectedRow;
+        var segment = page.Segments[0];
+        var chatter = page.Chatters[0];
+        Assert.That(page.ShowDetailDeltas, Is.True);
         page.FilterByGameCommand.Execute(page.Segments[0]);
+        Assert.That(page.ShowDetailDeltas, Is.False, "Для одного эфира сравнение со средним теряет смысл");
         page.ClearGameFilterCommand.Execute(null);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(page.Sessions, Has.Count.EqualTo(2));
             Assert.That(page.HasGameFilter, Is.False);
+            Assert.That(page.ShowDetailDeltas, Is.True);
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
+            Assert.That(page.Segments[0], Is.SameAs(segment));
+            Assert.That(page.Chatters[0], Is.SameAs(chatter));
         }
     }
 
@@ -408,6 +420,192 @@ public class StreamHistoryPageTests
             Assert.That(page.Chatters[0].Hint, Does.Contain("нет"));
             Assert.That(requested, Is.Empty);
         }
+
+        var chatter = page.Chatters[0];
+        _users.TrackMessage(chatter.Key, "Новый участник");
+        page.OpenChatterCommand.Execute(chatter);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Chatters[0], Is.SameAs(chatter));
+            Assert.That(chatter.CanOpen, Is.True);
+            Assert.That(chatter.Hint, Does.Contain("Открыть в разделе"));
+            Assert.That(requested, Is.EqualTo(new[] { chatter.Key }));
+        }
+    }
+
+    [Test]
+    public void Доступность_чаттера_обновляется_в_существующей_строке_а_старый_выбор_не_открывается()
+    {
+        using var page = Create(new MemorySettings(),
+            Session(0, "Music", chatterId: "777"),
+            Session(1, "Minecraft", chatterId: "888"));
+        page.TrySelectAt(0);
+        var view = CreateView(page, new FakeClipboard());
+        using var host = VisualTestHost.Show(new Window { Content = view }, 1000, 1000);
+        var list = (ListBox)view.FindName("ChatterList");
+        var old = page.Chatters.Single();
+        var item = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(old);
+        Assert.That(item, Is.Not.Null);
+        Assert.That(AutomationProperties.GetName(item), Does.Contain("этой записи нет"));
+
+        _users.TrackMessage(old.Key, "Новый участник");
+        view.UpdateVisibleChatterAvailability();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(list.ItemContainerGenerator.ContainerFromItem(old), Is.SameAs(item));
+            Assert.That(item.ToolTip, Does.Contain("Открыть в разделе"));
+            Assert.That(AutomationProperties.GetName(item), Is.EqualTo(item.ToolTip));
+        }
+
+        var opened = new List<PlatformUserKey>();
+        page.UserRequested += (_, key) => opened.Add(key);
+        page.TrySelectAt(1);
+        page.TrySelectAt(0);
+        page.OpenChatterCommand.Execute(old);
+        Assert.That(opened, Is.Empty);
+        page.OpenChatterCommand.Execute(page.Chatters.Single());
+        Assert.That(opened, Is.EqualTo(new[] { old.Key }));
+    }
+
+    [Test]
+    public void Перечитать_сохраняет_строки_и_подхватывает_скрытие_и_новые_эфиры()
+    {
+        using var page = Create(new MemorySettings(), Session(0, "One"), Session(1, "Two"));
+        page.TrySelectAt(0);
+        page.ShowHidden = true;
+        var selected = page.Sessions[0];
+        var other = page.Sessions[1];
+        var changes = 0;
+        page.SortedSessions.CollectionChanged += (_, _) => changes++;
+        page.Trend.CollectionChanged += (_, _) => changes++;
+
+        page.RefreshCommand.Execute(null);
+        Assert.That(changes, Is.Zero);
+
+        Assert.That(_store.TrySetHidden(other.Source.Id, true), Is.True);
+        page.RefreshCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
+            Assert.That(page.Sessions[1].IsHidden, Is.True);
+            Assert.That(other.IsHidden, Is.False);
+            Assert.That(page.ShowDetailDeltas, Is.False);
+            Assert.That(page.Trend.Single().Row, Is.SameAs(selected));
+        }
+
+        Assert.That(_store.TryAppend(Session(2, "Three")), Is.True);
+        page.RefreshCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Sessions, Has.Count.EqualTo(3));
+            Assert.That(page.Sessions[0].Source.Game, Is.EqualTo("Three"));
+            Assert.That(page.SelectedRow!.Source.Id, Is.EqualTo(selected.Source.Id));
+            Assert.That(page.HiddenCount, Is.EqualTo(1));
+            Assert.That(page.ShowDetailDeltas, Is.True);
+        }
+    }
+
+    [TestCase(null)]
+    [TestCase("Music")]
+    public void Изменение_за_границами_полосы_сохраняет_неизменные_части_сводки(string? oldestGame)
+    {
+        var sessions = Enumerable.Range(0, 21).Select(index => Session(index, index == 0 ? oldestGame : "Music")).ToArray();
+        using var page = Create(new MemorySettings(), sessions);
+        page.LengthOptions[Array.IndexOf(StreamHistoryPageViewModel.TrendLengths, 20)].Command.Execute(null);
+        page.TrySelectAt(0);
+
+        var changes = new List<NotifyCollectionChangedAction>();
+        var graphChanges = 0;
+        var recordChanges = 0;
+        page.TopCategories.CollectionChanged += (_, e) => changes.Add(e.Action);
+        page.Trend.CollectionChanged += (_, _) => graphChanges++;
+        page.Records.CollectionChanged += (_, _) => recordChanges++;
+
+        Assert.That(_store.TrySetHidden(sessions[0].Id, true), Is.True);
+        page.RefreshCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Sessions, Has.Count.EqualTo(20));
+            Assert.That(page.Trend, Has.Count.EqualTo(20));
+            Assert.That(page.Trend[^1].IsSelected, Is.True);
+            Assert.That(graphChanges, Is.Zero);
+            Assert.That(recordChanges, Is.Zero);
+            Assert.That(page.TopCategories.Single().SessionsText, Is.EqualTo("20 стримов"));
+            Assert.That(changes, oldestGame is null ? Is.Empty : Is.EqualTo(new[] { NotifyCollectionChangedAction.Replace }));
+        }
+    }
+
+    [Test]
+    public void Новый_рекорд_с_тем_же_значением_выбирает_свежий_эфир_и_обновляет_масштаб()
+    {
+        using var page = Create(new MemorySettings(), Session(0, "One", messages: 10), Session(1, "Two", messages: 5));
+        page.TrySelectAt(1);
+        var selected = page.SelectedRow;
+        var previous = page.Trend[0];
+        var added = Session(2, "Two", messages: 10);
+        Assert.That(_store.TryAppend(added), Is.True);
+        page.RefreshCommand.Execute(null);
+
+        var record = page.Records.Single(card => card.Kind == StreamRecordKind.Messages);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Trend[0].Row, Is.SameAs(selected));
+            Assert.That(page.Trend[0].IsSelected, Is.True);
+            Assert.That(page.Trend[0].Share, Is.EqualTo(10d / 12));
+            Assert.That(page.Trend[0].Share, Is.LessThan(previous.Share));
+            Assert.That(page.Trend[^1].IsPeak, Is.True);
+            Assert.That(record.Row?.Source.Id, Is.EqualTo(added.Id));
+            Assert.That(page.TopCategories[0].Game, Is.EqualTo("Two"));
+            Assert.That(page.TopCategories[1].Share, Is.EqualTo(0.5));
+        }
+
+        page.MetricOptions[Array.IndexOf(StreamHistoryPageViewModel.TrendMetrics, StreamTrendMetric.Messages)].Command.Execute(null);
+        Assert.That(page.Trend[0].Label, Does.Contain("сообщений 10"));
+        Assert.That(page.Trend[0].IsPeak, Is.True);
+        page.SelectSessionCommand.Execute(record.Row);
+        Assert.That(page.SelectedRow?.Source.Id, Is.EqualTo(added.Id));
+    }
+
+    [TestCase(StreamSortKey.StartedAt, 3, 0)]
+    [TestCase(StreamSortKey.StartedAt, 1, 1)]
+    [TestCase(StreamSortKey.Messages, 3, 1)]
+    public void Изменение_состава_истории_не_заменяет_сдвинутые_строки(StreamSortKey sort, int day, int position)
+    {
+        using var page = Create(new MemorySettings(), Session(0, "One", messages: 400), Session(2, "Two", messages: 100));
+        if (sort == StreamSortKey.Messages)
+        {
+            page.SortOptions[Array.IndexOf(StreamHistoryPageViewModel.SortKeys, sort)].Command.Execute(null);
+        }
+
+        page.TrySelectAt(1);
+        var selected = page.SelectedRow;
+        var rows = page.SortedSessions.ToList();
+        var changes = new List<NotifyCollectionChangedAction>();
+        page.SortedSessions.CollectionChanged += (_, e) => changes.Add(e.Action);
+        var added = Session(day, "Three", messages: 300);
+        Assert.That(_store.TryAppend(added), Is.True);
+        page.RefreshCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(changes, Is.EqualTo(new[] { NotifyCollectionChangedAction.Add }));
+            Assert.That(page.SortedSessions[position].Source.Id, Is.EqualTo(added.Id));
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
+            Assert.That(page.SortedSessions.Where(row => row.Source.Id != added.Id), Is.EqualTo(rows));
+        }
+
+        changes.Clear();
+        Assert.That(_store.TrySetHidden(added.Id, true), Is.True);
+        page.RefreshCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(changes, Is.EqualTo(new[] { NotifyCollectionChangedAction.Remove }));
+            Assert.That(page.SortedSessions, Is.EqualTo(rows));
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
+        }
     }
 
     [Test]
@@ -572,6 +770,51 @@ public class StreamHistoryPageTests
         }
     }
 
+    [TestCase(StreamSortKey.StartedAt)]
+    [TestCase(StreamSortKey.Messages)]
+    public void Переключатель_убранных_меняет_только_строки_под_фильтром(StreamSortKey sort)
+    {
+        using var page = Create(new MemorySettings(),
+            Session(0, "One", messages: 400),
+            Session(1, "One", messages: 100, hidden: true),
+            Session(2, "Two", hidden: true),
+            Session(3, "One", messages: 200));
+        page.SortOptions[Array.IndexOf(StreamHistoryPageViewModel.SortKeys, sort)].Command.Execute(null);
+        page.TrySelectAt(0);
+        page.FilterByGameCommand.Execute(page.Segments[0]);
+        var selected = page.SelectedRow;
+        var rows = page.SortedSessions.ToList();
+        var changes = 0;
+        var summaries = 0;
+        page.SortedSessions.CollectionChanged += (_, _) => changes++;
+        page.Trend.CollectionChanged += (_, _) => summaries++;
+        page.TopCategories.CollectionChanged += (_, _) => summaries++;
+        page.Records.CollectionChanged += (_, _) => summaries++;
+
+        page.ShowHidden = true;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
+            Assert.That(page.SortedSessions.Select(row => row.MessageCount), Is.EqualTo(sort == StreamSortKey.Messages
+                ? new long[] { 400, 200, 100 } : new long[] { 200, 100, 400 }));
+            Assert.That(page.SortedSessions.Single(row => row.IsHidden).MessagesDelta, Is.EqualTo("−67 % к обычному"));
+            Assert.That(changes, Is.EqualTo(1));
+            Assert.That(summaries, Is.Zero);
+        }
+
+        page.TrySelectAt(1);
+        Assert.That(page.SelectedRow!.IsHidden, Is.True);
+        page.ShowHidden = false;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SortedSessions, Is.EqualTo(rows));
+            Assert.That(page.SelectedRow, Is.Null);
+            Assert.That(page.Trend.Any(bar => bar.IsSelected), Is.False);
+            Assert.That(changes, Is.EqualTo(2));
+            Assert.That(summaries, Is.Zero);
+        }
+    }
+
     [TestCase(false, 2)]
     [TestCase(true, 3)]
     public void Убранный_стрим_не_идёт_в_агрегаты_ни_в_одном_режиме(bool showHidden, int expectedRows)
@@ -599,13 +842,41 @@ public class StreamHistoryPageTests
     }
 
     [Test]
-    public void Стрим_убирается_из_статистики_и_возвращается_обратно()
+    public async Task Отказ_записи_оставляет_строку_и_разрешает_повтор()
     {
-        var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
+        using var page = Create(new MemorySettings(), Session(0, "Music"));
+        await page.BoxArtLoading;
+        var row = page.Sessions.Single();
+        var blocked = Directory.GetFiles(_directory, "*.broadcasts.json").Single() + ".tmp";
+        Directory.CreateDirectory(blocked);
+
+        await page.SetSessionHiddenCommand.ExecuteAsync(row);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Notice, Does.Contain("не удалось убрать"));
+            Assert.That(page.Sessions.Single(), Is.SameAs(row));
+            Assert.That(_store.Load().Broadcasts.Single().IsHidden, Is.False);
+            Assert.That(page.SetSessionHiddenCommand.CanExecute(row), Is.True);
+        }
+
+        Directory.Delete(blocked);
+        await page.SetSessionHiddenCommand.ExecuteAsync(row);
+        await page.BoxArtLoading;
+        Assert.That(page.IsEverythingHidden, Is.True);
+        Assert.That(page.Notice, Is.Null);
+    }
+
+    [Test]
+    public async Task Стрим_убирается_из_статистики_и_возвращается_обратно()
+    {
+        using var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
+        await page.BoxArtLoading;
 
         var target = page.Sessions.First(row => row.Source.Game == "Minecraft");
 
-        page.SetSessionHiddenCommand.Execute(target);
+        await page.SetSessionHiddenCommand.ExecuteAsync(target);
+        await page.BoxArtLoading;
 
         var afterHide = _store.Load().Broadcasts.Single(session => session.Id == target.Source.Id);
 
@@ -618,10 +889,12 @@ public class StreamHistoryPageTests
         }
 
         page.ShowHidden = true;
+        await page.BoxArtLoading;
 
         var hiddenRow = page.Sessions.Single(row => row.IsHidden);
 
-        page.SetSessionHiddenCommand.Execute(hiddenRow);
+        await page.SetSessionHiddenCommand.ExecuteAsync(hiddenRow);
+        await page.BoxArtLoading;
 
         var afterRestore = _store.Load().Broadcasts.Single(session => session.Id == target.Source.Id);
 
@@ -694,14 +967,22 @@ public class StreamHistoryPageTests
         }
     }
 
-    [Test]
-    public void Фильтр_без_единой_строки_пустое_состояние_не_подменяет()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Фильтр_без_единой_строки_сбрасывается_за_один_пересчёт(bool selectPlatform)
     {
-        var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
+        using var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
+        await page.BoxArtLoading;
+        if (selectPlatform)
+        {
+            page.SelectedPlatformFilter = page.PlatformOptions.Single(option => option.Platform == StreamingPlatform.Twitch);
+            await page.BoxArtLoading;
+        }
 
         page.TrySelectAt(0);
         page.FilterByGameCommand.Execute(page.Segments[0]);
-        page.SetSessionHiddenCommand.Execute(page.Sessions.Single());
+        await page.BoxArtLoading;
+        await page.SetSessionHiddenCommand.ExecuteAsync(page.Sessions.Single());
 
         using (Assert.EnterMultipleScope())
         {
@@ -710,6 +991,20 @@ public class StreamHistoryPageTests
             Assert.That(page.IsEverythingHidden, Is.False, "Убран не весь список – это случай фильтра, а не пустой истории");
             Assert.That(page.HasSessions, Is.True, "Страница остаётся такой же, какой была до правки");
             Assert.That(page.EmptyHeading, Is.EqualTo("Стримов пока нет"));
+        }
+
+        var updates = 0;
+        page.Sessions.CollectionChanged += (_, _) => updates++;
+        page.ClearAllFiltersCommand.Execute(null);
+        await page.BoxArtLoading;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(updates, Is.EqualTo(1));
+            Assert.That(page.IsFilteredEmpty || page.HasGameFilter, Is.False);
+            Assert.That(page.SelectedPlatformFilter.Platform, Is.Null);
+            Assert.That(page.SortedSessions.Single().Source.Game, Is.EqualTo("Just Chatting"));
+            Assert.That(page.HiddenCount, Is.EqualTo(1));
         }
     }
 
@@ -819,6 +1114,7 @@ public class StreamHistoryPageTests
         _store = store;
 
         var users = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        _users = users;
         users.SeedPlatform(StreamingPlatform.Twitch, [new() { UserId = "42", Name = "qp_illson" }]);
         users.SeedPlatform(StreamingPlatform.YouTube, [new() { UserId = "42", Name = "YouTube Viewer" }]);
 

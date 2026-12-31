@@ -75,14 +75,17 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     private readonly ChannelCatalogStore? _channelCatalog;
     private readonly IChatPlatformRegistry? _platformRegistry;
     private readonly List<IDisposable> _subs = [];
-    private readonly List<StreamSessionRowViewModel> _allSessions = [];
+    private List<StreamSessionRowViewModel> _allSessions = [];
     private readonly List<StreamSessionRowViewModel> _visibleSessions = [];
     private readonly RangeObservableCollection<StreamSessionRowViewModel> _sessions = [];
-    private readonly ObservableCollection<StreamSessionRowViewModel> _sortedSessions = [];
+    private readonly RangeObservableCollection<StreamSessionRowViewModel> _sortedSessions = [];
 
     private CancellationTokenSource? _boxArtCancellation;
     private Task _boxArtLoading = Task.CompletedTask;
-    private bool _isHydrated;
+    private Task _visibilityChange = Task.CompletedTask;
+    private bool _refreshAfterSave;
+    private bool _closing;
+    private long? _historyVersion;
     private bool _isDisposed;
 
     private double _averageMessages;
@@ -365,6 +368,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
                                         || DetailAverageViewersDelta.Length > 0);
 
     public bool HasSelection => SelectedRow is not null;
+    internal bool IsRefreshingRows { get; private set; }
 
     public bool HasSessions => _allSessions.Count > 0 && !IsEverythingHidden;
     public bool IsEverythingHidden => _allSessions.Count > 0 && !ShowHidden && HiddenCount == _allSessions.Count;
@@ -731,7 +735,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
     partial void OnShowHiddenChanged(bool value)
     {
-        RebuildView();
+        RebuildView(onlyHiddenRowsChanged: true);
     }
 
     partial void OnIsTrendVisibleChanged(bool value)
@@ -819,28 +823,51 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         RebuildView();
     }
 
-    [RelayCommand]
-    private void SetSessionHidden(StreamSessionRowViewModel? row)
+    internal Task FinishHistoryWritesAsync()
     {
-        if (row is null)
+        _closing = true;
+        SetSessionHiddenCommand.NotifyCanExecuteChanged();
+        return _visibilityChange;
+    }
+
+    private bool CanSetSessionHidden() => !_closing && !_isDisposed;
+
+    [RelayCommand(CanExecute = nameof(CanSetSessionHidden))]
+    private Task SetSessionHiddenAsync(StreamSessionRowViewModel? row)
+    {
+        if (row is null || !CanSetSessionHidden() || !_visibilityChange.IsCompleted)
+        {
+            return _visibilityChange;
+        }
+
+        _visibilityChange = SaveVisibilityAsync(row.Source.Id, !row.IsHidden);
+        return _visibilityChange;
+    }
+
+    private async Task SaveVisibilityAsync(Guid id, bool hide)
+    {
+        var result = await Task.Run(() => _historyStore.SetHidden(id, hide), CancellationToken.None);
+        if (_isDisposed)
         {
             return;
         }
 
-        var hide = !row.IsHidden;
-
-        if (!_historyStore.TrySetHidden(row.Source.Id, hide))
+        Notice = result switch
         {
-            Notice = hide
+            BroadcastVisibilityWriteResult.Saved => null,
+            BroadcastVisibilityWriteResult.InMemoryOnly => hide
+                ? "Стрим скрыт только до перезапуска. Файл истории не удалось обновить."
+                : "Стрим возвращён в статистику только до перезапуска. Файл истории не удалось обновить.",
+            _ => hide
                 ? "Стрим не удалось убрать из статистики. История осталась прежней, подробности в журнале."
-                : "Стрим не удалось вернуть в статистику. История осталась прежней, подробности в журнале.";
+                : "Стрим не удалось вернуть в статистику. История осталась прежней, подробности в журнале.",
+        };
 
-            return;
+        if (result != BroadcastVisibilityWriteResult.Failed || _refreshAfterSave)
+        {
+            _refreshAfterSave = false;
+            ReloadHistory();
         }
-
-        Notice = null;
-
-        Refresh();
     }
 
     [RelayCommand]
@@ -858,6 +885,12 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     [RelayCommand]
     private void ClearAllFilters()
     {
+        if (SelectedPlatformFilter == PlatformFilterOption.All)
+        {
+            ClearGameFilter();
+            return;
+        }
+
         GameFilter = null;
         SelectedPlatformFilter = PlatformFilterOption.All;
     }
@@ -870,17 +903,55 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     [RelayCommand]
     private void OpenChatter(StreamSessionChatterRowViewModel? chatter)
     {
-        if (chatter is { CanOpen: true })
+        if (chatter is not null)
         {
-            UserRequested?.Invoke(this, chatter.Key);
+            TryOpenChatter(chatter);
         }
     }
+
+    internal bool TryOpenChatter(StreamSessionChatterRowViewModel chatter)
+    {
+        if (!IsCurrentChatter(chatter))
+        {
+            return false;
+        }
+
+        var version = _userStatistics.DataVersion;
+        chatter.UpdateAvailability(_userStatistics.GetKeysWithStatistics([chatter.Key]).Contains(chatter.Key), version);
+        if (!chatter.CanOpen)
+        {
+            return false;
+        }
+
+        UserRequested?.Invoke(this, chatter.Key);
+        return true;
+    }
+
+    internal void UpdateChatterAvailability(IEnumerable<StreamSessionChatterRowViewModel> rows)
+    {
+        var version = _userStatistics.DataVersion;
+        var stale = rows.Where(row => row.StatisticsVersion != version && IsCurrentChatter(row)).ToArray();
+        if (stale.Length == 0)
+        {
+            return;
+        }
+
+        var known = _userStatistics.GetKeysWithStatistics(stale.Select(static row => row.Key));
+        foreach (var row in stale)
+        {
+            row.UpdateAvailability(known.Contains(row.Key), version);
+        }
+    }
+
+    private bool IsCurrentChatter(StreamSessionChatterRowViewModel chatter) =>
+        !_isDisposed && SelectedRow is not null && chatter.Position > 0 && chatter.Position <= Chatters.Count
+        && ReferenceEquals(Chatters[chatter.Position - 1], chatter);
 
     ICommand IPageRefresh.RefreshCommand => RefreshCommand;
 
     private void EnsureHydrated()
     {
-        if (_isHydrated || _isDisposed)
+        if (_historyVersion.HasValue || _isDisposed)
         {
             return;
         }
@@ -895,34 +966,92 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
             return;
         }
 
-        if (!_isHydrated)
+        if (!_historyVersion.HasValue)
         {
             EnsureHydrated();
             return;
         }
 
-        if (SelectedRow is { } selected)
-        {
-            Chatters.SyncTo(BuildChatters(selected.Source));
-            OnPropertyChanged(nameof(HasChatters));
-            OnPropertyChanged(nameof(ChattersHeading));
-        }
+        RefreshSelectedChatters();
+    }
+
+    private void RefreshSelectedChatters()
+    {
+        UpdateChatterAvailability(Chatters);
     }
 
     [RelayCommand]
     private void Refresh()
     {
-        _isHydrated = true;
-        var history = _historyStore.Load();
-
-        _allSessions.Clear();
-
-        foreach (var record in history.Broadcasts.OrderByDescending(record => record.StartedAt))
+        // Чтение истории ждёт ту же блокировку, что и запись обоих файлов.
+        if (!_visibilityChange.IsCompleted)
         {
-            _allSessions.Add(new(record) { BoxArt = _boxArt.For(record.Game) });
+            _refreshAfterSave = true;
+            return;
         }
 
-        RebuildView();
+        ReloadHistory();
+    }
+
+    private void ReloadHistory()
+    {
+        var selected = SelectedRow;
+        var version = _historyStore.RecordsVersion;
+
+        if (_historyVersion == version)
+        {
+            UpdateSummary();
+            RefreshBoxArt();
+        }
+        else
+        {
+            _allSessions = LoadRows();
+            _historyVersion = version;
+            IsRefreshingRows = true;
+            try
+            {
+                RebuildView();
+            }
+            finally
+            {
+                IsRefreshingRows = false;
+            }
+        }
+
+        // Имена каналов и карточки зрителей обновляются независимо от истории.
+        if (selected is not null && ReferenceEquals(selected, SelectedRow))
+        {
+            RefreshSelectedChatters();
+            UpdateDetails(selected);
+        }
+    }
+
+    private List<StreamSessionRowViewModel> LoadRows()
+    {
+        var records = _historyStore.Load().Broadcasts;
+        var rows = new List<StreamSessionRowViewModel>(records.Count);
+        var previousIndex = 0;
+        foreach (var record in records.OrderByDescending(record => record.StartedAt))
+        {
+            // Новые эфиры сдвигают старые, но не меняют их взаимный порядок.
+            if (previousIndex < _allSessions.Count && _allSessions[previousIndex].Source.Id == record.Id)
+            {
+                var previous = _allSessions[previousIndex++];
+                if (previous.IsHidden == record.IsHidden)
+                {
+                    rows.Add(previous);
+                    continue;
+                }
+            }
+
+            rows.Add(new(record)
+            {
+                BoxArt = _boxArt.For(record.Game),
+                SetHiddenCommand = SetSessionHiddenCommand,
+            });
+        }
+
+        return rows;
     }
 
     private static StreamTrendMetric NormalizeMetric(StreamTrendMetric metric)
@@ -1057,7 +1186,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         BuildTrend();
     }
 
-    private void RebuildView()
+    private void RebuildView(bool onlyHiddenRowsChanged = false)
     {
         var selectedId = SelectedRow?.Source.Id;
         var sessions = new List<StreamSessionRowViewModel>(_allSessions.Count);
@@ -1101,13 +1230,18 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         OnPropertyChanged(nameof(HasHiddenSessions));
         OnPropertyChanged(nameof(HiddenToggleCaption));
 
-        UpdateAverages();
-        UpdateRowDeltas();
+        // Показ убранных меняет только таблицу. В статистику эти эфиры не входят.
+        if (!onlyHiddenRowsChanged)
+        {
+            UpdateAverages();
+            UpdateInsights();
+            BuildTrend();
+        }
+
+        UpdateRowDeltas(onlyHiddenRowsChanged);
         UpdateSummary();
-        UpdateInsights();
-        BuildTrend();
         RefreshBoxArt();
-        RebuildSortedSessions();
+        RebuildSortedSessions(onlyHiddenRowsChanged);
 
         OnPropertyChanged(nameof(HasSessions));
         OnPropertyChanged(nameof(IsEverythingHidden));
@@ -1115,14 +1249,23 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         OnPropertyChanged(nameof(EmptyHeading));
         OnPropertyChanged(nameof(EmptyDescription));
 
-        SelectedRow = selectedId.HasValue
+        var selected = selectedId.HasValue
             ? _sessions.FirstOrDefault(row => row.Source.Id == selectedId)
             : null;
 
-        RefreshSegmentFilterState();
+        if (selected is not null && ReferenceEquals(selected, SelectedRow))
+        {
+            // Выбран тот же эфир, но изменился набор для сравнения со средним.
+            UpdateDetailDeltas(selected);
+            RefreshSegmentFilterState();
+        }
+        else
+        {
+            SelectedRow = selected;
+        }
     }
 
-    private void RebuildSortedSessions()
+    private void RebuildSortedSessions(bool onlyHiddenRowsChanged = false)
     {
         var selected = SelectedRow;
 
@@ -1130,7 +1273,14 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
         try
         {
-            _sortedSessions.SyncTo(SortRows(_sessions).ToList());
+            if (onlyHiddenRowsChanged)
+            {
+                SyncHiddenRows();
+            }
+            else
+            {
+                _sortedSessions.SyncTo(SortRows(_sessions).ToList());
+            }
         }
         finally
         {
@@ -1144,6 +1294,33 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         else if (SelectedRow is null)
         {
             OnSelectedRowChanged(null);
+        }
+    }
+
+    private void SyncHiddenRows()
+    {
+        if (ShowHidden)
+        {
+            var index = 0;
+            foreach (var row in SortRows(_sessions))
+            {
+                if (row.IsHidden)
+                {
+                    _sortedSessions.Insert(index, row);
+                }
+
+                index++;
+            }
+
+            return;
+        }
+
+        for (var index = _sortedSessions.Count - 1; index >= 0; index--)
+        {
+            if (_sortedSessions[index].IsHidden)
+            {
+                _sortedSessions.RemoveAt(index);
+            }
         }
     }
 
@@ -1172,10 +1349,15 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
             : rows.OrderBy(selector, comparer);
     }
 
-    private void UpdateRowDeltas()
+    private void UpdateRowDeltas(bool onlyHiddenRowsChanged)
     {
         foreach (var row in _sessions)
         {
+            if (onlyHiddenRowsChanged && !row.IsHidden)
+            {
+                continue;
+            }
+
             row.ApplyDeltas(
                 DescribeDelta(row.MessageCount, _averageMessages, _visibleSessions.Count),
                 DescribeDelta(row.ChatterCount, _averageChatters, _visibleSessions.Count),
@@ -1270,6 +1452,8 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     private List<StreamSessionChatterRowViewModel> BuildChatters(BroadcastRecord session)
     {
         var ordered = session.EnumerateChatters().ToList();
+        var version = _userStatistics.DataVersion;
+        var known = _userStatistics.GetKeysWithStatistics(ordered.Select(static entry => entry.Key));
 
         var leader = ordered.Count > 0 ? ordered[0].MessageCount : 0;
         var chatters = new List<StreamSessionChatterRowViewModel>(ordered.Count);
@@ -1277,10 +1461,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         for (var index = 0; index < ordered.Count; index++)
         {
             var entry = ordered[index];
-            var known = entry.Key.UserId is { Length: > 0 } userId
-                        && _userStatistics.ForPlatform(entry.Key.Platform).GetById(userId) is not null;
-
-            chatters.Add(new(entry, index + 1, leader, known));
+            chatters.Add(new(entry, index + 1, leader, known.Contains(entry.Key), version));
         }
 
         return chatters;
@@ -1340,6 +1521,11 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
                 ? "Сумма уникальных авторов по каналам"
                 : string.Empty;
 
+        UpdateDetailDeltas(row);
+    }
+
+    private void UpdateDetailDeltas(StreamSessionRowViewModel row)
+    {
         (DetailMessagesDelta, DetailMessagesDeltaTone) = DescribeDelta(row.MessageCount, _averageMessages, _visibleSessions.Count, withValue: true);
         (DetailChattersDelta, DetailChattersDeltaTone) = DescribeDelta(row.ChatterCount, _averageChatters, _visibleSessions.Count, withValue: true);
         (DetailPeakViewersDelta, DetailPeakViewersDeltaTone) = DescribeDelta(row.PeakViewers, _averagePeakViewers, _visibleSessions.Count, withValue: true);
@@ -1377,17 +1563,34 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
     private void UpdateInsights()
     {
-        var summary = StreamHistorySummary.Build(_visibleSessions.Select(row => row.Source).ToList());
+        var summary = StreamHistorySummary.Build(_visibleSessions);
 
         var leaderAirTime = summary.Categories.Count > 0 ? summary.Categories[0].AirTime : TimeSpan.Zero;
 
-        TopCategories.ReplaceAll(summary.Categories
-            .Select((stat, index) => new StreamCategoryRowViewModel(stat, index + 1, leaderAirTime) { BoxArt = _boxArt.For(stat.Game) })
-            .ToList());
+        var categories = new List<StreamCategoryRowViewModel>(summary.Categories.Count);
+        for (var index = 0; index < summary.Categories.Count; index++)
+        {
+            var stat = summary.Categories[index];
+            var category = new StreamCategoryRowViewModel(stat, index + 1, leaderAirTime) { BoxArt = _boxArt.For(stat.Game) };
+            categories.Add(index < TopCategories.Count && TopCategories[index].HasSameContent(category)
+                ? TopCategories[index]
+                : category);
+        }
 
-        Records.ReplaceAll(summary.Records
-            .Select(stat => new StreamRecordCardViewModel(stat, _visibleSessions.FirstOrDefault(row => row.Source.Id == stat.Session.Id)))
-            .ToList());
+        TopCategories.SyncTo(categories);
+
+        var records = new List<StreamRecordCardViewModel>(summary.Records.Count);
+        for (var index = 0; index < summary.Records.Count; index++)
+        {
+            var stat = summary.Records[index];
+            var row = _visibleSessions.FirstOrDefault(row => row.Source.Id == stat.Session.Id);
+            // При равном рекорде кнопка должна выбрать более свежий эфир.
+            records.Add(index < Records.Count && Records[index].Kind == stat.Kind && ReferenceEquals(Records[index].Row, row)
+                ? Records[index]
+                : new StreamRecordCardViewModel(stat, row));
+        }
+
+        Records.SyncTo(records);
 
         OnPropertyChanged(nameof(HasTopCategories));
         OnPropertyChanged(nameof(HasRecords));
@@ -1405,16 +1608,16 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
         for (var index = 0; index < recent.Count; index++)
         {
-            var bar = new StreamTrendBarViewModel(recent[index], scale, _trendMetric)
-            {
-                IsPeak = leader > 0 && MetricValue(recent[index], _trendMetric) == leader,
-                IsSelected = SelectedRow is not null && ReferenceEquals(recent[index], SelectedRow),
-            };
-
+            var row = recent[index];
+            var bar = index < Trend.Count && Trend[index].Represents(row, scale, _trendMetric)
+                ? Trend[index]
+                : new StreamTrendBarViewModel(row, scale, _trendMetric);
+            bar.IsPeak = leader > 0 && bar.Value == leader;
+            bar.IsSelected = ReferenceEquals(row, SelectedRow);
             bars.Add(bar);
         }
 
-        Trend.ReplaceAll(bars);
+        Trend.SyncTo(bars);
 
         TrendFirstDate = recent.Count > 0 ? RelativeTime.FormatDate(recent[0].StartedAt) : string.Empty;
         TrendLastDate = recent.Count > 0 ? RelativeTime.FormatDate(recent[^1].StartedAt) : string.Empty;
@@ -1475,11 +1678,13 @@ public sealed partial class StreamSessionRowViewModel : ObservableObject
     public bool IsHidden => Source.IsHidden;
     public TimeSpan Duration => Source.Duration;
     public long MessageCount => Source.MessageCount;
-    public int ChatterCount => Source.ChatterCount;
+    public int ChatterCount { get; }
     public int PeakViewers => Source.PeakViewers;
     public int AverageViewers => Source.AverageViewers;
 
     public GameBoxArtViewModel BoxArt { get; init; } = GameBoxArtViewModel.None;
+
+    public ICommand? SetHiddenCommand { get; init; }
 
     public string HiddenMenuCaption => IsHidden ? "Вернуть в статистику" : "Убрать из статистики";
 
@@ -1512,7 +1717,8 @@ public sealed partial class StreamSessionRowViewModel : ObservableObject
         DurationFormatted = StreamHistoryPageViewModel.FormatDuration(source.Duration);
         GameFormatted = BuildGameDisplay(source);
         MessageCountFormatted = StreamHistoryPageViewModel.FormatNumber(source.MessageCount);
-        ChatterCountFormatted = StreamHistoryPageViewModel.FormatNumber(source.ChatterCount);
+        ChatterCount = source.ChatterCount;
+        ChatterCountFormatted = StreamHistoryPageViewModel.FormatNumber(ChatterCount);
         PeakViewersFormatted = StreamHistoryPageViewModel.FormatNumber(source.PeakViewers);
         AverageViewersFormatted = StreamHistoryPageViewModel.FormatNumber(source.AverageViewers);
         Platforms = [.. source.Platforms.Select(static p => p.Platform).Distinct()];
@@ -1524,7 +1730,7 @@ public sealed partial class StreamSessionRowViewModel : ObservableObject
             UiCulture.Russian,
             $"{TitleFormatted}, {GameFormatted}, {StartedAtFormatted}, эфир {DurationFormatted}, "
             + $"сообщений {MessageCountFormatted}, чаттеров {ChatterCountFormatted}, "
-            + $"пик {PeakViewersFormatted}, средние {AverageViewersFormatted}");
+            + $"пик {PeakViewersFormatted}, средние {AverageViewersFormatted}{(IsHidden ? ". Убран из статистики" : string.Empty)}");
     }
 
     public void ApplyDeltas(
@@ -1590,6 +1796,9 @@ public sealed partial class StreamTrendBarViewModel : ObservableObject
 
     private const int ScalePercentile = 90;
 
+    private readonly long _scale;
+    private readonly StreamTrendMetric _metric;
+
     [ObservableProperty]
     private bool _isSelected;
 
@@ -1599,6 +1808,8 @@ public sealed partial class StreamTrendBarViewModel : ObservableObject
     public StreamTrendBarViewModel(StreamSessionRowViewModel row, long scale, StreamTrendMetric metric)
     {
         Row = row;
+        _scale = scale;
+        _metric = metric;
         Value = StreamHistoryPageViewModel.MetricValue(row, metric);
         Share = scale > 0
             ? Math.Clamp((double)Value / scale, MinimumShare, 1)
@@ -1620,6 +1831,9 @@ public sealed partial class StreamTrendBarViewModel : ObservableObject
     public GridLength RestTrack { get; }
     public string ValueText { get; }
     public string Label { get; }
+
+    internal bool Represents(StreamSessionRowViewModel row, long scale, StreamTrendMetric metric) =>
+        ReferenceEquals(Row, row) && _scale == scale && _metric == metric;
 
     public static long ScaleOf(IEnumerable<long> values)
     {
@@ -1693,6 +1907,8 @@ public sealed partial class StreamSessionSegmentRowViewModel : ObservableObject
 
 public sealed class StreamCategoryRowViewModel
 {
+    private const double BarShareTolerance = 1e-9;
+
     public GameBoxArtViewModel BoxArt { get; init; } = GameBoxArtViewModel.None;
 
     public string Game { get; }
@@ -1719,6 +1935,11 @@ public sealed class StreamCategoryRowViewModel
             UiCulture.Russian,
             $"{position:N0}. {Game}, {AirTimeText} в эфире, {SessionsText}, {ShareText} эфира. Отфильтровать историю по этой игре");
     }
+
+    internal bool HasSameContent(StreamCategoryRowViewModel other) =>
+        Position == other.Position && Game == other.Game && ReferenceEquals(BoxArt, other.BoxArt)
+        && Math.Abs(Share - other.Share) <= BarShareTolerance && AirTimeText == other.AirTimeText
+        && SessionsText == other.SessionsText && ShareText == other.ShareText;
 }
 
 public sealed class StreamRecordCardViewModel
@@ -1752,7 +1973,7 @@ public sealed class StreamRecordCardViewModel
     }
 }
 
-public sealed class StreamSessionChatterRowViewModel
+public sealed class StreamSessionChatterRowViewModel : ObservableObject
 {
     public PlatformUserKey Key { get; }
     public string UserId { get; }
@@ -1762,15 +1983,19 @@ public sealed class StreamSessionChatterRowViewModel
     public int Position { get; }
     public double Share { get; }
     public bool IsTopThree { get; }
-    public bool CanOpen { get; }
+    public bool CanOpen { get; private set; }
     public string Summary { get; }
-    public string Hint { get; }
+    public string Hint => CanOpen
+        ? $"{Summary}. Открыть в разделе «Пользователи»"
+        : $"{Summary}. В статистике пользователей этой записи нет";
+    internal long StatisticsVersion { get; private set; }
 
     public StreamSessionChatterRowViewModel(
         BroadcastChatterEntry chatter,
         int position,
         long leaderMessageCount,
-        bool canOpen)
+        bool canOpen,
+        long statisticsVersion)
     {
         Key = chatter.Key;
         UserId = chatter.Key.UserId;
@@ -1780,15 +2005,26 @@ public sealed class StreamSessionChatterRowViewModel
         Position = position;
         IsTopThree = position is > 0 and <= 3;
         CanOpen = canOpen;
+        StatisticsVersion = statisticsVersion;
         Share = leaderMessageCount > 0
             ? Math.Clamp((double)chatter.MessageCount / leaderMessageCount, UserStatisticsRanking.MinimumShare, 1)
             : UserStatisticsRanking.MinimumShare;
         Summary = string.Create(
             UiCulture.Russian,
             $"{position:N0}. {DisplayName}, {MessageCountFormatted} {ChatMessageTerm.Instance.ForCount(chatter.MessageCount)}");
-        Hint = canOpen
-            ? string.Create(UiCulture.Russian, $"{Summary}. Открыть в разделе «Пользователи»")
-            : string.Create(UiCulture.Russian, $"{Summary}. В статистике пользователей этой записи нет");
+    }
+
+    internal void UpdateAvailability(bool canOpen, long statisticsVersion)
+    {
+        StatisticsVersion = statisticsVersion;
+        if (CanOpen == canOpen)
+        {
+            return;
+        }
+
+        CanOpen = canOpen;
+        OnPropertyChanged(nameof(CanOpen));
+        OnPropertyChanged(nameof(Hint));
     }
 }
 

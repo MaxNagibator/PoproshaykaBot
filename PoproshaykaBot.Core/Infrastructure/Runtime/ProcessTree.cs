@@ -1,5 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
+using Microsoft.Win32.SafeHandles;
 using PoproshaykaBot.Core.Diagnostics;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -12,13 +14,35 @@ internal static class ProcessTree
     public static long SelfMemoryBytes()
     {
         using var process = Process.GetCurrentProcess();
-        return process.PrivateMemorySize64;
+        return PrivateBytes(process);
     }
 
-    public static IReadOnlyList<ChildProcessUsage> ChildProcesses(ILogger logger)
+    private static long PrivateBytes(Process process)
     {
-        var parentByPid = SnapshotParentMap();
+        const uint ProcessQueryLimitedInformation = 0x1000;
 
+        if (!OperatingSystem.IsWindows())
+        {
+            return process.PrivateMemorySize64;
+        }
+
+        // В .NET 10 PrivateMemorySize64 запрашивает системную таблицу процессов для каждого нового Process.
+        using var handle = OpenProcess(ProcessQueryLimitedInformation, false, process.Id);
+        return TryReadPrivateBytes(handle) ?? process.PrivateMemorySize64;
+    }
+
+    internal static long? TryReadPrivateBytes(SafeProcessHandle handle)
+    {
+        if (handle.IsInvalid || !GetProcessMemoryInfo(handle, out var counters, (uint)Marshal.SizeOf<ProcessMemoryCountersEx>()))
+        {
+            return null;
+        }
+
+        return checked((long)counters.PrivateUsage);
+    }
+
+    public static IReadOnlyList<ChildProcessUsage> ChildProcesses(ILogger logger, Dictionary<int, int> parentByPid)
+    {
         if (parentByPid.Count == 0)
         {
             return [];
@@ -62,9 +86,9 @@ internal static class ProcessTree
                     using var child = Process.GetProcessById(childPid);
                     var name = string.IsNullOrWhiteSpace(child.ProcessName) ? UnknownProcessName : child.ProcessName;
                     var previous = byName.GetValueOrDefault(name);
-                    byName[name] = (previous.Count + 1, previous.Bytes + child.PrivateMemorySize64);
+                    byName[name] = (previous.Count + 1, previous.Bytes + PrivateBytes(child));
                 }
-                catch (Exception exception)
+                catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
                     logger.LogDebug(exception, "Watchdog: процесс {Pid} недоступен для замера памяти", childPid);
                 }
@@ -77,15 +101,19 @@ internal static class ProcessTree
             .ToArray();
     }
 
-    private static Dictionary<int, int> SnapshotParentMap()
+    public static Dictionary<int, int> SnapshotParentMap() =>
+        BasicProcessSnapshot.TryRead() ?? SnapshotParentMapWithToolHelp();
+
+    internal static Dictionary<int, int> SnapshotParentMapWithToolHelp()
     {
         const uint Th32csSnapprocess = 0x00000002;
+        const int ErrorNoMoreFiles = 18;
         var map = new Dictionary<int, int>();
         var snapshot = CreateToolhelp32Snapshot(Th32csSnapprocess, 0);
 
         if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1))
         {
-            return map;
+            throw new Win32Exception(Marshal.GetLastWin32Error());
         }
 
         try
@@ -94,13 +122,19 @@ internal static class ProcessTree
 
             if (!Process32First(snapshot, ref entry))
             {
-                return map;
+                throw new Win32Exception(Marshal.GetLastWin32Error());
             }
 
             do
             {
                 map[(int)entry.th32ProcessID] = (int)entry.th32ParentProcessID;
             } while (Process32Next(snapshot, ref entry));
+
+            var error = Marshal.GetLastWin32Error();
+            if (error != ErrorNoMoreFiles)
+            {
+                throw new Win32Exception(error);
+            }
         }
         finally
         {
@@ -108,6 +142,29 @@ internal static class ProcessTree
         }
 
         return map;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeProcessHandle OpenProcess(uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, int processId);
+
+    [DllImport("psapi.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessMemoryInfo(SafeProcessHandle process, out ProcessMemoryCountersEx counters, uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemoryCountersEx
+    {
+        public uint Size;
+        public uint PageFaultCount;
+        public nuint PeakWorkingSetSize;
+        public nuint WorkingSetSize;
+        public nuint QuotaPeakPagedPoolUsage;
+        public nuint QuotaPagedPoolUsage;
+        public nuint QuotaPeakNonPagedPoolUsage;
+        public nuint QuotaNonPagedPoolUsage;
+        public nuint PagefileUsage;
+        public nuint PeakPagefileUsage;
+        public nuint PrivateUsage;
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]

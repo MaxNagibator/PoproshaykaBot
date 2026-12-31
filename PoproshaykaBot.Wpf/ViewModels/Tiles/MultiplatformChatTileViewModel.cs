@@ -62,8 +62,6 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
     private readonly List<IDisposable> _subscriptions = [];
     private readonly List<ChatFeedItemViewModel> _allItems = [];
     private readonly ChatFeedHistoryBoundaryItemViewModel _historyBoundaryItem = new();
-    private readonly Dictionary<string, ChatFeedStreamDividerItemViewModel> _streamDividers = new(StringComparer.Ordinal);
-    private IReadOnlyList<BroadcastRecord> _knownBroadcasts = [];
     private ObsChatSettings? _obsChatSettings;
 
     private double _feedFontSize;
@@ -515,6 +513,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
 
     private void RefreshKnownStreamSessions()
     {
+        _partitions.Clear();
         if (_broadcastHistoryStore is null)
         {
             _knownBroadcasts = [];
@@ -523,10 +522,7 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
 
         try
         {
-            _knownBroadcasts = _broadcastHistoryStore.LoadVisible().Broadcasts
-                .Where(static broadcast => !broadcast.IsHidden)
-                .OrderBy(static broadcast => broadcast.StartedAt)
-                .ToArray();
+            _knownBroadcasts = _broadcastHistoryStore.GetVisibleTimeline();
         }
         catch
         {
@@ -1000,170 +996,6 @@ public sealed partial class MultiplatformChatTileViewModel : DashboardTileViewMo
         SyncVisibleItems(target);
         OnPropertyChanged(nameof(IsEmpty));
         FeedRefreshed?.Invoke(this, EventArgs.Empty);
-    }
-
-    private List<ChatFeedItemViewModel> BuildItemsWithStreamDividers(List<ChatFeedItemViewModel> filtered)
-    {
-        var messageCount = 0;
-        var distinctPartitions = new HashSet<string>(StringComparer.Ordinal);
-        var hasExplicitStreamOrPastDate = false;
-        var todayLocal = DateTime.Now.Date;
-        var partitions = new Dictionary<ChatFeedMessageItemViewModel, (string Key, string Label, bool IsStream)>(ReferenceEqualityComparer.Instance);
-
-        foreach (var item in filtered)
-        {
-            if (item is not ChatFeedMessageItemViewModel msg)
-            {
-                continue;
-            }
-
-            messageCount++;
-            var partition = ResolveMessagePartition(msg);
-            partitions[msg] = partition;
-            distinctPartitions.Add(partition.Key);
-
-            if (partition.IsStream || msg.TimestampUtc.ToLocalTime().Date != todayLocal)
-            {
-                hasExplicitStreamOrPastDate = true;
-            }
-        }
-
-        if (messageCount == 0 || (distinctPartitions.Count <= 1 && !hasExplicitStreamOrPastDate))
-        {
-            return filtered;
-        }
-
-        var target = new List<ChatFeedItemViewModel>(filtered.Count + distinctPartitions.Count);
-        var occurrenceByKey = new Dictionary<string, int>(StringComparer.Ordinal);
-        string? currentPartitionKey = null;
-
-        foreach (var item in filtered)
-        {
-            if (item is ChatFeedMessageItemViewModel msg
-                && partitions.TryGetValue(msg, out var partition)
-                && !string.Equals(currentPartitionKey, partition.Key, StringComparison.Ordinal))
-            {
-                currentPartitionKey = partition.Key;
-                var occurrence = occurrenceByKey.TryGetValue(partition.Key, out var count) ? count : 0;
-                occurrenceByKey[partition.Key] = occurrence + 1;
-                target.Add(GetOrCreateDivider($"{partition.Key}#{occurrence}", partition.Label, partition.IsStream));
-            }
-
-            target.Add(item);
-        }
-
-        return target;
-    }
-
-    private ChatFeedStreamDividerItemViewModel GetOrCreateDivider(string key, string label, bool isStream)
-    {
-        if (_streamDividers.TryGetValue(key, out var existing)
-            && string.Equals(existing.Label, label, StringComparison.Ordinal))
-        {
-            return existing;
-        }
-
-        var created = new ChatFeedStreamDividerItemViewModel(key, label, isStream);
-        _streamDividers[key] = created;
-        return created;
-    }
-
-    private (string Key, string Label, bool IsStream) ResolveMessagePartition(ChatFeedMessageItemViewModel msg)
-    {
-        if (msg.BroadcastId is { } broadcastId)
-        {
-            var startLocal = (msg.StreamStartedAtUtc ?? msg.TimestampUtc).ToLocalTime();
-            return ($"broadcast:{broadcastId:N}", FormatStreamLabel(startLocal, msg.StreamTitle), true);
-        }
-
-        if (!string.IsNullOrWhiteSpace(msg.StreamId))
-        {
-            var startLocal = (msg.StreamStartedAtUtc ?? msg.TimestampUtc).ToLocalTime();
-            return ($"stream:{msg.Platform}:{msg.StreamId}", FormatStreamLabel(startLocal, msg.StreamTitle), true);
-        }
-
-        if (TryMatchKnownBroadcast(msg, out var matchedBroadcast, out var matchedPlatform))
-        {
-            var startedAt = matchedPlatform.StartedAt != default ? matchedPlatform.StartedAt : matchedBroadcast.StartedAt;
-            var title = !string.IsNullOrWhiteSpace(matchedPlatform.Title) ? matchedPlatform.Title : matchedBroadcast.Title;
-            var label = FormatStreamLabel(startedAt.ToLocalTime().DateTime, title);
-            return ($"broadcast:{matchedBroadcast.Id:N}", label, true);
-        }
-
-        if (!string.IsNullOrWhiteSpace(msg.ChatSessionId))
-        {
-            var local = msg.TimestampUtc.ToLocalTime();
-            return ($"session:{msg.Platform}:{msg.ChatSessionId}", $"Эфир {local.ToString("dd.MM", UiCulture.Russian)}", true);
-        }
-
-        var localDate = msg.TimestampUtc.ToLocalTime().Date;
-        return ($"date:{localDate:yyyy-MM-dd}", localDate.ToString("d MMMM yyyy", UiCulture.Russian), false);
-    }
-
-    private bool TryMatchKnownBroadcast(
-        ChatFeedMessageItemViewModel msg,
-        out BroadcastRecord matchedBroadcast,
-        out BroadcastPlatformRecord matchedPlatform)
-    {
-        matchedBroadcast = null!;
-        matchedPlatform = null!;
-
-        if (_knownBroadcasts.Count == 0)
-        {
-            return false;
-        }
-
-        var msgOffset = new DateTimeOffset(DateTime.SpecifyKind(msg.TimestampUtc, DateTimeKind.Utc));
-        var grace = TimeSpan.FromMinutes(5);
-
-        foreach (var broadcast in _knownBroadcasts)
-        {
-            foreach (var platform in broadcast.Platforms)
-            {
-                if (platform.Platform != msg.Platform || !ChannelMatchesPlatformRecord(msg, platform))
-                {
-                    continue;
-                }
-
-                var start = (platform.StartedAt != default ? platform.StartedAt : broadcast.StartedAt) - grace;
-                var rawEnd = platform.EndedAt > platform.StartedAt
-                    ? platform.EndedAt
-                    : (broadcast.EndedAt > broadcast.StartedAt ? broadcast.EndedAt : platform.StartedAt);
-                var end = rawEnd + grace;
-                if (msgOffset >= start && msgOffset <= end)
-                {
-                    matchedBroadcast = broadcast;
-                    matchedPlatform = platform;
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool ChannelMatchesPlatformRecord(ChatFeedMessageItemViewModel msg, BroadcastPlatformRecord platform)
-    {
-        if (!string.IsNullOrWhiteSpace(platform.ChannelId) && !string.IsNullOrWhiteSpace(msg.Key.ChannelId))
-        {
-            return string.Equals(platform.ChannelId, msg.Key.ChannelId, StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (!string.IsNullOrWhiteSpace(platform.Channel) && !string.IsNullOrWhiteSpace(msg.Channel))
-        {
-            return string.Equals(platform.Channel, msg.Channel, StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
-    }
-
-    private static string FormatStreamLabel(DateTime startLocal, string? title)
-    {
-        var stamp = startLocal.ToString("dd.MM · HH:mm", UiCulture.Russian);
-        var trimmedTitle = title?.Trim();
-        return string.IsNullOrEmpty(trimmedTitle)
-            ? $"Стрим {stamp}"
-            : $"Стрим {stamp} – {trimmedTitle}";
     }
 
     private void SyncVisibleItems(List<ChatFeedItemViewModel> target)

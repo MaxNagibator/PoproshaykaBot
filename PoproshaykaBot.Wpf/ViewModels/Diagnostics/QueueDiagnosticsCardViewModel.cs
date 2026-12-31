@@ -1,5 +1,6 @@
 ﻿using KeepShell.Diagnostics;
 using PoproshaykaBot.Core.Diagnostics;
+using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
 
 namespace PoproshaykaBot.Wpf.ViewModels.Diagnostics;
@@ -25,14 +26,15 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
         new("Очередь чата", "нет данных"),
     ];
 
-    private readonly Dictionary<ScheduledJob, CachedJobRows> _cachedJobs = [];
-    private readonly List<ScheduledJob> _cachedJobOrder = [];
+    private readonly Dictionary<(ScheduledJob Job, Guid? RuleId), CachedJobRows> _cachedJobs = [];
+    private readonly List<(ScheduledJob Job, Guid? RuleId)> _cachedJobOrder = [];
     private bool _hasCachedQueue;
     private ChatQueueStatus? _cachedQueue;
     private (int Kind, long Value) _cachedQueueSentBucket;
     private DiagnosticsCardState _cachedQueueState;
     private DiagnosticsCardRow[]? _cachedQueueRows;
     private DiagnosticsCardContent? _cachedContent;
+    private IReadOnlyList<ChatDeliveryCounts>? _cachedDeliveries;
 
     public override string Title => "Очередь и таймеры";
 
@@ -40,7 +42,7 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        if (snapshot.ChatQueue is null && snapshot.Jobs.Count == 0)
+        if (snapshot.ChatQueue is null && snapshot.Jobs.Count == 0 && snapshot.ChatDeliveries is null)
         {
             _hasCachedQueue = false;
             _cachedQueue = null;
@@ -48,11 +50,20 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             _cachedJobs.Clear();
             _cachedJobOrder.Clear();
             _cachedContent = null;
+            _cachedDeliveries = null;
 
             return EmptyQueueContent;
         }
 
         var (state, queueRows, queueChanged) = ResolveQueue(snapshot.ChatQueue, snapshot.CapturedAt);
+        var deliveries = snapshot.ChatDeliveries ?? [];
+        var deliveryChanged = _cachedDeliveries is null || !deliveries.SequenceEqual(_cachedDeliveries);
+        _cachedDeliveries = deliveries;
+        if (deliveries.Any(static item => item.Failed > 0))
+        {
+            state = DiagnosticsFormat.Worst(state, DiagnosticsCardState.Warning);
+        }
+
         var jobsChanged = snapshot.Jobs.Count != _cachedJobOrder.Count;
         var hasError = false;
 
@@ -61,7 +72,7 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             var job = snapshot.Jobs[index];
             if (ResolveJob(job, snapshot.CapturedAt)
                 || index >= _cachedJobOrder.Count
-                || _cachedJobOrder[index] != job.Job)
+                || _cachedJobOrder[index] != (job.Job, job.RuleId))
             {
                 jobsChanged = true;
             }
@@ -77,19 +88,21 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             state = DiagnosticsCardState.Error;
         }
 
-        if (!queueChanged && !jobsChanged && _cachedContent is { } cached && cached.State == state)
+        if (!queueChanged && !jobsChanged && !deliveryChanged && _cachedContent is { } cached && cached.State == state)
         {
             return cached;
         }
 
         var rows = new List<DiagnosticsCardRow>(queueRows.Length + (snapshot.Jobs.Count * 2));
         rows.AddRange(queueRows);
+        AddDeliveryRows(rows, deliveries);
         _cachedJobOrder.Clear();
 
         foreach (var job in snapshot.Jobs)
         {
-            _cachedJobOrder.Add(job.Job);
-            var entry = _cachedJobs[job.Job];
+            var key = (job.Job, job.RuleId);
+            _cachedJobOrder.Add(key);
+            var entry = _cachedJobs[key];
             rows.Add(entry.MainRow);
             if (entry.ErrorRow is { } errorRow)
             {
@@ -137,25 +150,20 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             var share = DiagnosticsFormat.Share(queue.Length, queue.Capacity);
             rows =
             [
-                new("Очередь чата", $"{DiagnosticsFormat.Number(queue.Length)} из {DiagnosticsFormat.Number(queue.Capacity)}")
+                new("Очередь Twitch", $"{DiagnosticsFormat.Number(queue.Length)} из {DiagnosticsFormat.Number(queue.Capacity)}")
                 {
                     Hint = share is { } value
                         ? $"{DiagnosticsFormat.Percent(value)} ёмкости; на полной очереди отправка ждёт места"
                         : "Ёмкость очереди неизвестна",
                     Fill = share,
                 },
-                new("Отправлено", DiagnosticsFormat.Number(queue.SentCount)),
-                new("Сбоев отправки", DiagnosticsFormat.Number(queue.FailedCount))
-                {
-                    Hint = "Сообщения, которые Twitch не принял; подробности – в журнале",
-                },
-                new("Последняя отправка", DiagnosticsFormat.Ago(queue.LastSentAt, now))
+                new("Отправка Twitch", DiagnosticsFormat.Ago(queue.LastSentAt, now))
                 {
                     Hint = DiagnosticsFormat.Moment(queue.LastSentAt),
                 },
             ];
 
-            state = share >= WarningShare || queue.FailedCount > 0
+            state = share >= WarningShare
                 ? DiagnosticsCardState.Warning
                 : DiagnosticsCardState.Ok;
         }
@@ -169,17 +177,51 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
         return (state, rows, true);
     }
 
+    private static void AddDeliveryRows(List<DiagnosticsCardRow> rows, IReadOnlyList<ChatDeliveryCounts> deliveries)
+    {
+        if (deliveries.Count == 0)
+        {
+            rows.Add(new("Отправки по площадкам", "нет данных"));
+            return;
+        }
+
+        var platforms = deliveries.Select(static delivery => delivery.Platform.ToString()).ToArray();
+        rows.Add(new("Отправки", string.Empty)
+        {
+            IsHeader = true,
+            Columns = platforms,
+        });
+        AddRow("Пропущено до очереди", static delivery => delivery.SkippedBeforeQueue);
+        AddRow("Принято в очередь", static delivery => delivery.Accepted);
+        AddRow("Отправлено", static delivery => delivery.Sent);
+        AddRow("Ошибок после приёма", static delivery => delivery.Failed);
+
+        void AddRow(string label, Func<ChatDeliveryCounts, long> count)
+        {
+            var columns = deliveries.Select(delivery => DiagnosticsFormat.Number(count(delivery))).ToArray();
+            rows.Add(new(label, string.Empty)
+            {
+                Columns = columns,
+                Hint = string.Join(", ", platforms.Zip(columns, static (platform, value) => $"{platform}: {value}")),
+            });
+        }
+    }
+
     private bool ResolveJob(ScheduledJobStatus job, DateTimeOffset now)
     {
         var untilBucket = DiagnosticsFormat.GetUntilBucket(job.NextRunAt, now);
         var agoBucket = DiagnosticsFormat.GetAgoBucket(job.LastRunAt, now);
 
-        if (_cachedJobs.TryGetValue(job.Job, out var cached)
+        var key = (job.Job, job.RuleId);
+        var name = job.Title ?? Describe(job.Job);
+        if (_cachedJobs.TryGetValue(key, out var cached)
             && cached.NextRunAt == job.NextRunAt
             && cached.Interval == job.Interval
             && cached.LastRunAt == job.LastRunAt
             && cached.AgoBucket == agoBucket
             && cached.UntilBucket == untilBucket
+            && string.Equals(cached.Name, name, StringComparison.Ordinal)
+            && string.Equals(cached.Delivery, job.Delivery, StringComparison.Ordinal)
             && string.Equals(cached.LastError, job.LastError, StringComparison.Ordinal))
         {
             return false;
@@ -190,16 +232,17 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             && cached.Interval == job.Interval
             && cached.LastRunAt == job.LastRunAt
             && cached.AgoBucket == agoBucket
+            && string.Equals(cached.Delivery, job.Delivery, StringComparison.Ordinal)
             ? cached.ScheduleHint
             : Schedule(job, now);
 
-        var name = Describe(job.Job);
         var mainRow = cached is not null
             && cached.NextRunAt == job.NextRunAt
             && cached.UntilBucket == untilBucket
+            && string.Equals(cached.Name, name, StringComparison.Ordinal)
             && ReferenceEquals(cached.ScheduleHint, scheduleHint)
             ? cached.MainRow
-            : new DiagnosticsCardRow(name, DiagnosticsFormat.Until(job.NextRunAt, now))
+            : new DiagnosticsCardRow(name, ScheduleValue(job, now))
             {
                 Hint = scheduleHint,
             };
@@ -209,7 +252,8 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
         {
             errorRow = null;
         }
-        else if (cached?.ErrorRow is not null && string.Equals(cached.LastError, error, StringComparison.Ordinal))
+        else if (cached?.ErrorRow is not null && string.Equals(cached.Name, name, StringComparison.Ordinal)
+            && string.Equals(cached.LastError, error, StringComparison.Ordinal))
         {
             errorRow = cached.ErrorRow;
         }
@@ -221,11 +265,13 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             };
         }
 
-        _cachedJobs[job.Job] = new(
+        _cachedJobs[key] = new(
             job.NextRunAt,
             job.Interval,
             job.LastRunAt,
             job.LastError,
+            name,
+            job.Delivery,
             untilBucket,
             agoBucket,
             scheduleHint,
@@ -235,9 +281,22 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
         return true;
     }
 
+    private static string ScheduleValue(ScheduledJobStatus job, DateTimeOffset now)
+    {
+        var value = DiagnosticsFormat.Until(job.NextRunAt, now);
+        if (job.RuleId is null || job.Interval is not { } interval)
+        {
+            return value;
+        }
+
+        var state = job.NextRunAt is null ? "стоп" : value;
+        return $"{DiagnosticsFormat.Duration(interval)} · {state}";
+    }
+
     private static string Schedule(ScheduledJobStatus job, DateTimeOffset now)
     {
         var lastRun = $"последний запуск {DiagnosticsFormat.Ago(job.LastRunAt, now)}";
+        if (job.Delivery is { } delivery) lastRun = $"{lastRun}. {delivery}";
 
         return (job.NextRunAt, job.Interval) switch
         {
@@ -253,6 +312,8 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
         TimeSpan? Interval,
         DateTimeOffset? LastRunAt,
         string? LastError,
+        string Name,
+        string? Delivery,
         (int Kind, long Value) UntilBucket,
         (int Kind, long Value) AgoBucket,
         string ScheduleHint,

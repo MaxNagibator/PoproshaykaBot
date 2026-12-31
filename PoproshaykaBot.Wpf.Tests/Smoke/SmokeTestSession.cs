@@ -24,6 +24,7 @@ internal sealed class SmokeTestSession : IDisposable
     private const string LogFileSearchPattern = "bot_log_*.log";
     private const string BindingErrorLogMarker = "Ошибка привязки данных";
     private const string UnobservedTaskExceptionLogMarker = "Необработанное исключение фоновой задачи";
+    private const string ChatSuspendErrorLogMarker = "Не удалось приостановить WebView2 чата трансляции";
     private const string MainWindowCaptureFileName = "main-window.png";
     private const uint PrintWindowFullContent = 2;
     private const uint OwnerWindowRelation = 4;
@@ -290,7 +291,8 @@ internal sealed class SmokeTestSession : IDisposable
                 lineNumber++;
 
                 if (line.Contains(BindingErrorLogMarker, StringComparison.Ordinal)
-                    || line.Contains(UnobservedTaskExceptionLogMarker, StringComparison.Ordinal))
+                    || line.Contains(UnobservedTaskExceptionLogMarker, StringComparison.Ordinal)
+                    || line.Contains(ChatSuspendErrorLogMarker, StringComparison.Ordinal))
                 {
                     violations.Add($"{Path.GetFileName(file)}:{lineNumber}: {line}");
                 }
@@ -302,7 +304,7 @@ internal sealed class SmokeTestSession : IDisposable
 
     private static string FormatLogHygieneFailure(IReadOnlyList<string> violations)
     {
-        return $"В журнале smoke-сессии обнаружены ошибки привязок или необработанные исключения фоновых задач ({violations.Count}):{Environment.NewLine}{string.Join(Environment.NewLine, violations)}";
+        return $"В журнале smoke-сессии обнаружены ошибки привязок, приостановки чата или фоновых задач ({violations.Count}){Environment.NewLine}{string.Join(Environment.NewLine, violations)}";
     }
 
     private static Window? WaitForFirstTopLevelWindow(FlaUIApplication app, UIA3Automation automation, TimeSpan timeout)

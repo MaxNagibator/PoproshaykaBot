@@ -9,6 +9,7 @@ using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.Views;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -940,6 +941,20 @@ public class StreamHistoryTrendGeometryTests
             Assert.That(button.GetName(), Is.Not.Empty.And.Not.EqualTo(bar.Label),
                 "Кнопка внутри называет действие и не повторяет имя контейнера");
         }
+
+        page.MetricOptions[Array.IndexOf(StreamHistoryPageViewModel.TrendMetrics, StreamTrendMetric.Messages)].Command.Execute(null);
+        Arrange(view, Wide);
+        Pump(view);
+
+        var updated = page.Trend[index];
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(strip.ItemContainerGenerator.ContainerFromIndex(index), Is.SameAs(presenter));
+            Assert.That(updated.Label, Is.Not.EqualTo(bar.Label));
+            Assert.That(AutomationProperties.GetName(presenter), Is.EqualTo(updated.Label));
+            Assert.That(FindChild<Button>(presenter)!.CommandParameter, Is.SameAs(updated.Row));
+        }
     }
 
     [Test]
@@ -987,6 +1002,49 @@ public class StreamHistoryTrendGeometryTests
         var top = container.TransformToAncestor(viewer).Transform(default).Y;
 
         return (top, top + container.ActualHeight);
+    }
+
+    [TestCase(970, 17)]
+    [TestCase(986, 419)]
+    [TestCase(1002, 4530)]
+    public void Таблица_на_крупном_шрифте_показывает_целое_число_и_сохраняет_режим(int width, int peak)
+    {
+        if (ThemeManager.FindTokenDictionary() is null)
+        {
+            ThemeManager.Register(ThemeManager.DefaultLight);
+        }
+
+        FontScaleManager.Apply(1.6);
+        try
+        {
+            using var page = CreatePage(peak: peak);
+            var view = new StreamHistoryPageView { DataContext = page };
+            using var host = VisualTestHost.Show(new Window { Content = view }, width, 1050);
+            host.Settle();
+            page.TrySelectAt(0);
+            host.Settle();
+
+            var list = (ListBox)view.FindName("SessionsList")!;
+            var container = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow)!;
+            var text = StreamHistoryPageViewModel.FormatNumber(peak);
+            var cell = Descendants<TextBlock>(container).Single(block => Grid.GetColumn(block) == 6 && block.Text == text);
+            var viewer = FindChild<ScrollViewer>(list)!;
+            var right = cell.TranslatePoint(new Point(cell.ActualWidth, 0), viewer).X;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(page.IsTableView, Is.True);
+                Assert.That(cell.IsVisible, Is.True);
+                Assert.That(right, Is.LessThanOrEqualTo(viewer.ViewportWidth + Tolerance));
+                Assert.That(LayoutInformation.GetLayoutClip(cell), Is.Null);
+                Assert.That(view.TableDetailsCaption, Does.Contain("игра"));
+                Assert.That(((Button)view.FindName("SortMenuButton")!).IsVisible, Is.True);
+            }
+        }
+        finally
+        {
+            FontScaleManager.Apply(1);
+        }
     }
 
     private static int LastPartiallyVisible(ItemsControl list, ScrollViewer viewer)
@@ -1066,7 +1124,11 @@ public class StreamHistoryTrendGeometryTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(first.DataContext, Is.SameAs(firstRow.DataContext), "Обработчик берёт строку из DataContext пункта меню");
+            Assert.That(first.DataContext, Is.SameAs(firstRow.DataContext));
+            Assert.That(first.Command, Is.SameAs(page.SetSessionHiddenCommand));
+            Assert.That(first.Parameter, Is.SameAs(firstRow.DataContext));
+            Assert.That(second.Command, Is.SameAs(page.SetSessionHiddenCommand));
+            Assert.That(second.Parameter, Is.SameAs(secondRow.DataContext));
             Assert.That(first.Header, Is.EqualTo(((StreamSessionRowViewModel)firstRow.DataContext).HiddenMenuCaption));
             Assert.That(second.DataContext, Is.SameAs(secondRow.DataContext), "Меню общее на все строки – оно обязано смотреть на ту, над которой открыто");
             Assert.That(segment.DataContext, Is.SameAs(segmentRow.DataContext));
@@ -1154,7 +1216,7 @@ public class StreamHistoryTrendGeometryTests
             new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance));
     }
 
-    private static (object? DataContext, object? Header) MenuItemState(FrameworkElement owner, int index = 0)
+    private static (object? DataContext, object? Header, object? Command, object? Parameter) MenuItemState(FrameworkElement owner, int index = 0)
     {
         var menu = ContextMenuService.GetContextMenu(owner)
             ?? throw new InvalidOperationException("У строки нет контекстного меню");
@@ -1167,7 +1229,7 @@ public class StreamHistoryTrendGeometryTests
             var item = (MenuItem)menu.Items[index];
             item.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
 
-            return (item.DataContext, item.Header);
+            return (item.DataContext, item.Header, item.Command, item.CommandParameter);
         }
         finally
         {

@@ -35,10 +35,18 @@ public sealed class ObsDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher pub
                     _ => null,
                 },
             },
-            new("Последний обмен", DiagnosticsFormat.Ago(obs.LastEventAt, snapshot.CapturedAt))
+            new("Последнее подключение", DiagnosticsFormat.Ago(obs.Attempts?.LastConnectedAt, snapshot.CapturedAt))
             {
-                Hint = $"{DiagnosticsFormat.Moment(obs.LastEventAt)}; считается ответ OBS на запрос, а не его события",
+                Hint = DiagnosticsFormat.Moment(obs.Attempts?.LastConnectedAt),
             },
+            new("Последнее событие", DiagnosticsFormat.Ago(obs.LastEventAt, snapshot.CapturedAt))
+            {
+                Hint = DiagnosticsFormat.Moment(obs.LastEventAt),
+            },
+            new("Отказ подключения", DiagnosticsFormat.Describe(obs.Attempts?.Failure)),
+            new("Повторы после отказа", obs.Attempts is { } attempts
+                ? DiagnosticsFormat.Number(attempts.RetryCount)
+                : DiagnosticsFormat.Unset),
         ]);
     }
 }

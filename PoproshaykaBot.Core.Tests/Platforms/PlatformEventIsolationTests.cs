@@ -46,7 +46,7 @@ public sealed class PlatformEventIsolationTests
         (typeof(BotLifecycleAutomationHandler), typeof(PlatformConnectionChanged)),
         (typeof(ChatPipelineHandler), typeof(RawChatMessageReceived)),
         (typeof(ChatPipelineHandler), typeof(BotJoinedChannel)),
-        (typeof(ConnectionGreetingHandler), typeof(BotJoinedChannel)),
+        (typeof(AutomaticMessageLifecycle), typeof(BotJoinedChannel)),
         (typeof(FarewellMessageHandler), typeof(PlatformConnectionChanged)),
         (typeof(ModerationChatNotificationHandler), typeof(UserPunished)),
         (typeof(ModerationChatNotificationHandler), typeof(UserRewarded)),

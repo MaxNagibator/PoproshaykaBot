@@ -60,6 +60,7 @@ public sealed class ChatModerationRequests(
     ILogger<ChatModerationRequests> logger)
 {
     public const int TimeoutSeconds = 600;
+    private readonly YouTubeWriteGuard _youtubeWrites = new(quota);
 
     public bool CanApply(ChatModerationTarget target, ChatModerationRequestKind kind) => FindActor(target, kind) is not null;
 
@@ -71,6 +72,20 @@ public sealed class ChatModerationRequests(
             return ChatModerationOutcome.Unavailable;
         }
 
+        if (target.Channel.Platform == StreamingPlatform.YouTube)
+        {
+            var delete = kind == ChatModerationRequestKind.Delete;
+            return await _youtubeWrites.RunAsync(
+                new(actor, target.ChatSessionId!, kind.ToString(), delete ? target.MessageId : target.UserId), delete,
+                () => ApplyVerifiedAsync(target, kind, actor, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ApplyVerifiedAsync(target, kind, actor, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ChatModerationOutcome> ApplyVerifiedAsync(ChatModerationTarget target, ChatModerationRequestKind kind,
+        ChatSenderAccount actor, CancellationToken cancellationToken)
+    {
         ChatModerationOutcome outcome;
         using (PlatformAuthRequestOptions.UseContext(actor.ContextId, actor.AccountId))
         {
@@ -228,7 +243,9 @@ public sealed class ChatModerationRequests(
             return Task.FromResult(ChatModerationOutcome.Unavailable);
         }
 
-        return ApplyYouTubePollAsync(target, () => new(HttpMethod.Post, "youtube/v3/liveChat/messages?part=snippet")
+        var choices = options.ToArray();
+        var identity = JsonSerializer.Serialize(choices.Prepend(question).ToArray());
+        return ApplyYouTubePollAsync(target, identity, () => new(HttpMethod.Post, "youtube/v3/liveChat/messages?part=snippet")
         {
             Content = JsonContent.Create(new
             {
@@ -236,7 +253,7 @@ public sealed class ChatModerationRequests(
                 {
                     liveChatId = target.LiveChatId,
                     type = "pollEvent",
-                    pollDetails = new { metadata = new { questionText = question, options = options.Select(option => new { optionText = option }) } },
+                    pollDetails = new { metadata = new { questionText = question, options = choices.Select(option => new { optionText = option }) } },
                 },
             }),
         }, "создать опрос", closed: false, ct);
@@ -244,10 +261,10 @@ public sealed class ChatModerationRequests(
 
     public Task<ChatModerationOutcome> CloseYouTubePollAsync(YouTubePollTarget target, string pollId, CancellationToken ct) =>
         string.IsNullOrWhiteSpace(pollId) ? Task.FromResult(ChatModerationOutcome.Unavailable)
-            : ApplyYouTubePollAsync(target, () => new(HttpMethod.Post,
+            : ApplyYouTubePollAsync(target, pollId, () => new(HttpMethod.Post,
                 $"youtube/v3/liveChat/messages/transition?id={Uri.EscapeDataString(pollId)}&status=closed&part=snippet"), "завершить опрос", closed: true, ct);
 
-    private async Task<ChatModerationOutcome> ApplyYouTubePollAsync(YouTubePollTarget target, Func<HttpRequestMessage> createRequest,
+    private async Task<ChatModerationOutcome> ApplyYouTubePollAsync(YouTubePollTarget target, string identity, Func<HttpRequestMessage> createRequest,
         string action, bool closed, CancellationToken ct)
     {
         if (target.Channel.Platform != StreamingPlatform.YouTube
@@ -257,19 +274,20 @@ public sealed class ChatModerationRequests(
         }
 
         using var _ = PlatformAuthRequestOptions.UseContext(owner.ContextId, owner.AccountId);
-        return await SendYouTubeChatRequestAsync(owner, YouTubeQuotaCosts.ChatPollWriteUnits, createRequest, action, ct,
-            response => PublishYouTubePollResponseAsync(target, response, closed)).ConfigureAwait(false);
+        var method = closed ? "liveChatMessages.transition" : "liveChatMessages.insert (poll)";
+        return await _youtubeWrites.RunAsync(new(owner, target.LiveChatId, method, identity), closed,
+            () => SendYouTubeChatRequestAsync(owner, YouTubeQuotaCosts.ChatPollWriteUnits, method, createRequest, action, ct,
+                response => PublishYouTubePollResponseAsync(target, response, closed)), ct).ConfigureAwait(false);
     }
 
-    private async Task PublishYouTubePollResponseAsync(YouTubePollTarget target, HttpResponseMessage response, bool closed)
+    private async Task PublishYouTubePollResponseAsync(YouTubePollTarget target, string body, bool closed)
     {
         YouTubeLiveChatItem? item;
         try
         {
-            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             item = YouTubeRestLiveChatPollingClient.MapPollResponse(body);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        catch (JsonException ex)
         {
             logger.LogWarning(ex, "YouTube подтвердил действие, сведения об опросе не получены");
             return;
@@ -296,14 +314,14 @@ public sealed class ChatModerationRequests(
     {
         var delete = kind == ChatModerationRequestKind.Delete;
         var cost = delete ? YouTubeQuotaCosts.ChatDeleteUnits : YouTubeQuotaCosts.ChatBanUnits;
-        return SendYouTubeChatRequestAsync(actor, cost, () => delete
+        return SendYouTubeChatRequestAsync(actor, cost, delete ? "liveChatMessages.delete" : "liveChatBans.insert", () => delete
             ? new(HttpMethod.Delete, $"youtube/v3/liveChat/messages?id={Uri.EscapeDataString(target.MessageId)}")
             : CreateYouTubeBan(target, kind), kind.ToString(), ct);
     }
 
-    private async Task<ChatModerationOutcome> SendYouTubeChatRequestAsync(ChatSenderAccount actor, int cost,
+    private async Task<ChatModerationOutcome> SendYouTubeChatRequestAsync(ChatSenderAccount actor, int cost, string method,
         Func<HttpRequestMessage> createRequest, string action, CancellationToken ct,
-        Func<HttpResponseMessage, Task>? onSuccess = null)
+        Func<string, Task>? onSuccess = null)
     {
         if (!quota.TryReserve(actor.Role, YouTubeQuotaPriority.CommandReply, cost, out var lease, YouTubeQuotaCategory.ChatSend))
         {
@@ -315,33 +333,46 @@ public sealed class ChatModerationRequests(
                    ? YouTubeEndpoints.BroadcasterApiHttpClient : YouTubeEndpoints.BotApiHttpClient))
         using (var request = createRequest())
         {
+            string body;
             try
             {
-                using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
-                {
-                    if (onSuccess is not null)
-                    {
-                        await onSuccess(response).ConfigureAwait(false);
-                    }
-
-                    return ChatModerationOutcome.Confirmed;
-                }
-
-                var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                if (YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, action).Kind == YouTubeApiErrorKind.QuotaExceeded)
-                {
-                    quota.MarkExhaustedFromServer(actor.Role);
-                    return ChatModerationOutcome.QuotaExhausted;
-                }
-
-                logger.LogWarning("Операция чата YouTube {Action} отклонена, HTTP {Status}", action, (int)response.StatusCode);
+                body = await YouTubeApiRead.SendForStringAsync(client, request, method, lease, ct,
+                    readSuccessBody: onSuccess is not null).ConfigureAwait(false);
+            }
+            catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.Unauthorized && !lease.IsCommitted)
+            {
+                logger.LogWarning(ex, "Операция чата YouTube {Action} отменена до отправки из-за смены или отсутствия авторизации", action);
                 return ChatModerationOutcome.Denied;
             }
-            finally
+            catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.QuotaExceeded)
             {
-                lease.Commit();
+                lease.MarkExhaustedFromServer();
+                return ChatModerationOutcome.QuotaExhausted;
             }
+            catch (YouTubeApiException ex) when (ex.StatusCode is not null)
+            {
+                logger.LogWarning(ex, "Операция чата YouTube {Action} отклонена, HTTP {Status}", action, (int)ex.StatusCode);
+                return ChatModerationOutcome.Denied;
+            }
+            catch (YouTubeApiException ex) when (lease.IsCommitted && onSuccess is not null)
+            {
+                // Успех уже подтверждён заголовками. Повторно создавать или закрывать опрос нельзя.
+                logger.LogWarning(ex, "YouTube подтвердил действие, сведения об опросе не получены");
+                return ChatModerationOutcome.Confirmed;
+            }
+            catch (YouTubeApiException ex)
+            {
+                lease.Commit(method);
+                logger.LogWarning(ex, "Нет подтверждения операции чата YouTube {Action}", action);
+                return ChatModerationOutcome.Denied;
+            }
+
+            if (onSuccess is not null)
+            {
+                await onSuccess(body).ConfigureAwait(false);
+            }
+
+            return ChatModerationOutcome.Confirmed;
         }
     }
 

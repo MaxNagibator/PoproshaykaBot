@@ -25,6 +25,7 @@ public static class SettingsServiceCollectionExtensions
         services.AddSingleton<BroadcastProfilePlatformsStore>();
         services.AddSingleton<BroadcastProfileYouTubeStore>();
         services.AddSingleton<PollsStore>();
+        services.AddSingleton<AutomaticMessageStore>();
         services.AddSingleton<RecentCategoriesStore>();
         services.AddSingleton<DashboardLayoutStore>();
         services.AddSingleton<DashboardLayoutCoordinator>();

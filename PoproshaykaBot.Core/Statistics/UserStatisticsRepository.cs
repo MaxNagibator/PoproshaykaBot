@@ -16,12 +16,24 @@ public sealed class UserStatisticsRepository(
     private readonly Dictionary<PlatformUserKey, Guid> _keyToGroupId = [];
     private UserStatisticsMigrationState? _migration;
     private bool _hasChanges;
+    private long _dataVersion;
 
     public (int Accounts, int ChannelCounters, int UnattributedCounters, int LinkGroups) GetCatalogCounts()
     {
         lock (_lock)
         {
             return (_accounts.Count, _channelCounters.Count, _unattributedCounters.Count, _linkGroups.Count);
+        }
+    }
+
+    public long DataVersion
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _dataVersion;
+            }
         }
     }
 
@@ -90,7 +102,7 @@ public sealed class UserStatisticsRepository(
 
             counter.MessageCount++;
             counter.LastSeen = now;
-            _hasChanges = true;
+            RecordChangeLocked();
         }
     }
 
@@ -121,7 +133,7 @@ public sealed class UserStatisticsRepository(
 
             counter.MessageCount++;
             counter.LastSeen = now;
-            _hasChanges = true;
+            RecordChangeLocked();
         }
     }
 
@@ -160,6 +172,36 @@ public sealed class UserStatisticsRepository(
         lock (_lock)
         {
             return QuerySliceLocked(slice);
+        }
+    }
+
+    public IReadOnlyList<ViewerAggregateStatistics> QuerySlice(StatisticsSlice slice, out int allChannelsCount)
+    {
+        ArgumentNullException.ThrowIfNull(slice);
+
+        lock (_lock)
+        {
+            var rows = QuerySliceLocked(slice);
+            if (slice.Kind == StatisticsSliceKind.AllChannels)
+            {
+                allChannelsCount = rows.Count;
+                return rows;
+            }
+
+            // Для строки «Показано … из …» достаточно уникальных зрителей со счётчиками.
+            var viewers = new HashSet<ViewerIdentityKey>();
+            foreach (var key in _channelCounters.Keys)
+            {
+                viewers.Add(ResolveIdentityLocked(key.User));
+            }
+
+            foreach (var key in _unattributedCounters.Keys)
+            {
+                viewers.Add(ResolveIdentityLocked(key));
+            }
+
+            allChannelsCount = viewers.Count;
+            return rows;
         }
     }
 
@@ -261,6 +303,31 @@ public sealed class UserStatisticsRepository(
         lock (_lock)
         {
             return [.. _accounts.Values.Select(static a => a.Clone())];
+        }
+    }
+
+    public IReadOnlySet<PlatformUserKey> GetKeysWithStatistics(IEnumerable<PlatformUserKey> keys)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+
+        var requested = keys.ToHashSet();
+        lock (_lock)
+        {
+            var found = requested.Where(_unattributedCounters.ContainsKey).ToHashSet();
+            foreach (var key in _channelCounters.Keys)
+            {
+                if (found.Count == requested.Count)
+                {
+                    break;
+                }
+
+                if (requested.Contains(key.User))
+                {
+                    found.Add(key.User);
+                }
+            }
+
+            return found;
         }
     }
 
@@ -402,7 +469,7 @@ public sealed class UserStatisticsRepository(
                 _keyToGroupId[key] = targetGroup.GroupId;
             }
 
-            _hasChanges = true;
+            RecordChangeLocked();
             resultGroup = targetGroup.Clone();
             return AccountLinkOperationStatus.Linked;
         }
@@ -433,7 +500,7 @@ public sealed class UserStatisticsRepository(
                 _linkGroups.Remove(groupId);
             }
 
-            _hasChanges = true;
+            RecordChangeLocked();
             return AccountLinkOperationStatus.Unlinked;
         }
     }
@@ -499,7 +566,7 @@ public sealed class UserStatisticsRepository(
 
             if (plan.TransferredCount > 0)
             {
-                _hasChanges = true;
+                RecordChangeLocked();
                 logger.LogInformation(
                     "Выполнен перенос баллов из {Source} в {TargetPlatform}/{TargetChannelId} (режим: {Mode}): перенесено {TransferredCount}, пропущено {SkippedCount}, баллов {TotalPoints}",
                     request.Source,
@@ -568,7 +635,7 @@ public sealed class UserStatisticsRepository(
                 };
             }
 
-            _hasChanges = false;
+            RecordChangeLocked(needsSave: false);
         }
     }
 
@@ -606,13 +673,14 @@ public sealed class UserStatisticsRepository(
                 };
             }
 
-            _hasChanges = false;
+            RecordChangeLocked(needsSave: false);
         }
     }
 
     internal void ReplaceCatalog(UserStatisticsCatalogDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
+        document.ValidateLinkGroups();
 
         lock (_lock)
         {
@@ -707,7 +775,7 @@ public sealed class UserStatisticsRepository(
                 }
             }
 
-            _hasChanges = false;
+            RecordChangeLocked(needsSave: false);
         }
     }
 
@@ -743,6 +811,12 @@ public sealed class UserStatisticsRepository(
         {
             _hasChanges = true;
         }
+    }
+
+    private void RecordChangeLocked(bool needsSave = true)
+    {
+        _dataVersion++;
+        _hasChanges = needsSave;
     }
 
     private ViewerAccountRecord UpsertAccountLocked(PlatformUserKey key, string username, DateTime now)
@@ -815,7 +889,7 @@ public sealed class UserStatisticsRepository(
                     acc.LastSeen = now;
                 }
 
-                _hasChanges = true;
+                RecordChangeLocked();
                 return true;
             }
 
@@ -832,7 +906,7 @@ public sealed class UserStatisticsRepository(
                     acc.LastSeen = now;
                 }
 
-                _hasChanges = true;
+                RecordChangeLocked();
                 return true;
             }
 
@@ -924,7 +998,7 @@ public sealed class UserStatisticsRepository(
                 UpsertAccountLocked(key, fallbackUserName!, now);
             }
 
-            _hasChanges = true;
+            RecordChangeLocked();
             return true;
         }
     }
@@ -1530,7 +1604,8 @@ public sealed class UserStatisticsRepository(
 
     private sealed class ViewerAggregateBuilder(ViewerIdentityKey identityKey)
     {
-        private readonly Dictionary<PlatformUserKey, DateTime> _contributingUsers = [];
+        private readonly Dictionary<PlatformUserKey, DateTime>? _contributingUsers =
+            identityKey.Kind == ViewerIdentityKind.LinkedGroup ? [] : null;
         private readonly List<ViewerChannelBreakdown> _breakdowns = [];
         private ulong _messages;
         private ulong _bonus;
@@ -1565,13 +1640,9 @@ public sealed class UserStatisticsRepository(
             _firstSeen = MinDate(_firstSeen, firstSeen);
             _lastSeen = MaxDate(_lastSeen, lastSeen);
 
-            if (_contributingUsers.TryGetValue(userKey, out var existingLastSeen))
+            if (_contributingUsers is not null)
             {
-                _contributingUsers[userKey] = MaxDate(existingLastSeen, lastSeen);
-            }
-            else
-            {
-                _contributingUsers[userKey] = lastSeen;
+                _contributingUsers[userKey] = MaxDate(_contributingUsers.GetValueOrDefault(userKey), lastSeen);
             }
 
             _breakdowns.Add(new(target, messages, bonus, penalty, firstSeen, lastSeen));
@@ -1583,47 +1654,17 @@ public sealed class UserStatisticsRepository(
             Dictionary<Guid, AccountLinkGroupRecord> linkGroups)
         {
             Guid? linkGroupId = identityKey.Kind == ViewerIdentityKind.LinkedGroup ? identityKey.GroupId : null;
-            AccountLinkGroupRecord? group = null;
-            if (linkGroupId.HasValue)
-            {
-                linkGroups.TryGetValue(linkGroupId.Value, out group);
-            }
-
-            var memberKeys = group is not null
-                ? group.Members.Select(static m => m.Key).ToList()
-                : [identityKey.StandaloneUser];
-
-            var memberByKey = group?.Members.ToDictionary(static m => m.Key) ?? [];
-            var accountInfos = new List<ViewerAccountInfo>(memberKeys.Count);
-
-            foreach (var key in memberKeys)
-            {
-                accounts.TryGetValue(key, out var account);
-                memberByKey.TryGetValue(key, out var linkMember);
-
-                accountInfos.Add(new(
-                    key,
-                    string.IsNullOrWhiteSpace(account?.Name) ? key.UserId : account.Name,
-                    account?.FirstSeen ?? default,
-                    account?.LastSeen ?? default,
-                    linkMember?.Origin ?? AccountLinkOrigin.None,
-                    linkMember?.Author,
-                    linkMember?.LinkedAtUtc));
-            }
-
-            var orderedAccounts = accountInfos
-                .OrderByDescending(info => _contributingUsers.ContainsKey(info.Key))
-                .ThenByDescending(info => slice.Platform.HasValue && info.Key.Platform == slice.Platform.Value)
-                .ThenByDescending(info => _contributingUsers.GetValueOrDefault(info.Key, info.LastSeen))
-                .ThenBy(static info => info.Key.Platform)
-                .ThenBy(static info => info.Key.UserId, StringComparer.Ordinal)
-                .ToList();
+            IReadOnlyList<ViewerAccountInfo> orderedAccounts =
+                _contributingUsers is not null && linkGroups.TryGetValue(identityKey.GroupId, out var group)
+                ? OrderLinkedAccounts(group, slice, accounts, _contributingUsers)
+                : [AccountInfo(identityKey.StandaloneUser, accounts, null)];
 
             var primary = orderedAccounts[0];
-            var orderedBreakdowns = _breakdowns
-                .OrderByDescending(static b => b.Points)
-                .ThenByDescending(static b => b.LastSeen)
-                .ToList();
+            var orderedBreakdowns = _breakdowns.Count <= 1
+                ? _breakdowns
+                : _breakdowns.OrderByDescending(static b => b.Points)
+                    .ThenByDescending(static b => b.LastSeen)
+                    .ToList();
 
             return new(
                 identityKey,
@@ -1637,6 +1678,38 @@ public sealed class UserStatisticsRepository(
                 orderedAccounts,
                 orderedBreakdowns,
                 linkGroupId);
+        }
+
+        private static List<ViewerAccountInfo> OrderLinkedAccounts(
+            AccountLinkGroupRecord group,
+            StatisticsSlice slice,
+            Dictionary<PlatformUserKey, ViewerAccountRecord> accounts,
+            Dictionary<PlatformUserKey, DateTime> contributingUsers)
+        {
+            return group.Members
+                .Select(member => AccountInfo(member.Key, accounts, member))
+                .OrderByDescending(info => contributingUsers.ContainsKey(info.Key))
+                .ThenByDescending(info => info.Key.Platform == slice.Platform)
+                .ThenByDescending(info => contributingUsers.GetValueOrDefault(info.Key, info.LastSeen))
+                .ThenBy(static info => info.Key.Platform)
+                .ThenBy(static info => info.Key.UserId, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        private static ViewerAccountInfo AccountInfo(
+            PlatformUserKey key,
+            Dictionary<PlatformUserKey, ViewerAccountRecord> accounts,
+            AccountLinkMemberRecord? member)
+        {
+            accounts.TryGetValue(key, out var account);
+            return new(
+                key,
+                string.IsNullOrWhiteSpace(account?.Name) ? key.UserId : account.Name,
+                account?.FirstSeen ?? default,
+                account?.LastSeen ?? default,
+                member?.Origin ?? AccountLinkOrigin.None,
+                member?.Author,
+                member?.LinkedAtUtc);
         }
     }
 

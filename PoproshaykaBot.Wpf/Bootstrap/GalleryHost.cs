@@ -1,5 +1,7 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using PoproshaykaBot.Core.Obs;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings.Ui;
 using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Wpf.Infrastructure.Dashboard;
@@ -391,6 +393,14 @@ public sealed class GalleryHost : IGalleryHost
         }
 
         tile.BeginPreview(snapshot);
+        var previousResult = tile.LastAutomaticMessage;
+        if (string.Equals(name, SectionKeys.OverviewObs, StringComparison.OrdinalIgnoreCase))
+        {
+            tile.LastAutomaticMessage = ObsInfoTileViewModel.FormatAutomaticMessage(new(
+                Guid.Empty, "Приглашение", AutomaticMessageTrigger.ObsOutputStopped, DateTimeOffset.UnixEpoch,
+                new ChannelKey(StreamingPlatform.YouTube, "education"), "Образование",
+                AutomaticMessageOutcome.Skipped, "Чат эфира недоступен или закрыт"));
+        }
 
         try
         {
@@ -400,6 +410,7 @@ public sealed class GalleryHost : IGalleryHost
         }
         finally
         {
+            tile.LastAutomaticMessage = previousResult;
             tile.EndPreview();
 
             await context.SettleAsync().ConfigureAwait(true);
@@ -547,15 +558,20 @@ public sealed class GalleryHost : IGalleryHost
 
     private async Task<GalleryShot> CaptureBotMessagesAsync(string name, GalleryContext context)
     {
-        _shell.OpenBotRule(string.Equals(name, SectionKeys.BotFarewell, StringComparison.OrdinalIgnoreCase) ? "farewell" : "broadcast");
-
         var page = _services.GetRequiredService<AutoMessagesPageViewModel>();
+        var schedule = string.Equals(name, SectionKeys.BotBroadcastEditor, StringComparison.OrdinalIgnoreCase);
+        var farewell = string.Equals(name, SectionKeys.BotFarewell, StringComparison.OrdinalIgnoreCase);
+        _shell.OpenBotRule(schedule ? "broadcast" : "farewell");
         try
         {
-            if (string.Equals(name, SectionKeys.BotBroadcastEditor, StringComparison.OrdinalIgnoreCase))
+            if (schedule)
             {
                 if (page.SelectedBroadcast is null) page.AddBroadcastCommand.Execute(null);
                 else page.SelectedBroadcast = page.Broadcasts.FirstOrDefault(item => item.BroadcastProfileIds.Length != 0) ?? page.SelectedBroadcast;
+            }
+            else if (!farewell)
+            {
+                page.RuleEditor?.ShowObsExample();
             }
             await context.SettleAsync().ConfigureAwait(true);
 

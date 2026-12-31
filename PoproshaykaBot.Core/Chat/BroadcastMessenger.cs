@@ -6,7 +6,8 @@ namespace PoproshaykaBot.Core.Chat;
 
 public sealed class BroadcastMessenger(
     IChatPlatformRegistry platformRegistry,
-    ILogger<BroadcastMessenger> logger) : IBroadcastMessenger
+    ILogger<BroadcastMessenger> logger,
+    ChatDeliveryMetrics? deliveryMetrics = null) : IBroadcastMessenger
 {
     public ChatEnqueueResult Send(
         StreamingPlatform platform,
@@ -16,12 +17,12 @@ public sealed class BroadcastMessenger(
         if (!platformRegistry.TryGet(platform, out var adapter) || !adapter.IsConnected)
         {
             logger.LogDebug("Рассылка на площадку {Platform} пропущена: площадка не подключена", platform);
-            return ChatEnqueueResult.NotConnected;
+            return Skip(platform, ChatEnqueueResult.NotConnected);
         }
 
         if (string.IsNullOrWhiteSpace(text))
         {
-            return ChatEnqueueResult.EmptyMessage;
+            return Skip(platform, ChatEnqueueResult.EmptyMessage);
         }
 
         return adapter.Messenger.Send(text, commandResponse, category);
@@ -78,7 +79,7 @@ public sealed class BroadcastMessenger(
             {
                 if (!platformRegistry.TryGet(platformId, out var adapter) || !adapter.IsConnected)
                 {
-                    results[platformId] = ChatEnqueueResult.NotConnected;
+                    results[platformId] = Skip(platformId, ChatEnqueueResult.NotConnected);
                     continue;
                 }
 
@@ -94,7 +95,7 @@ public sealed class BroadcastMessenger(
 
             if (string.IsNullOrWhiteSpace(text))
             {
-                results[adapter.Id] = ChatEnqueueResult.EmptyMessage;
+                results[adapter.Id] = Skip(adapter.Id, ChatEnqueueResult.EmptyMessage);
                 continue;
             }
 
@@ -114,4 +115,7 @@ public sealed class BroadcastMessenger(
 
         return new(results) { Deliveries = deliveries };
     }
+
+    private ChatEnqueueResult Skip(StreamingPlatform platform, ChatEnqueueResult result) =>
+        deliveryMetrics?.RecordSkipped(platform, result) ?? result;
 }

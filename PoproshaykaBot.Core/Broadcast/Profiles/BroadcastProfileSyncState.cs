@@ -20,6 +20,9 @@ public sealed record BroadcastProfileSyncSummary(
     IReadOnlyList<StreamingPlatform> DriftedPlatforms,
     IReadOnlyList<StreamingPlatform> PendingPlatforms)
 {
+    public IReadOnlyDictionary<StreamingPlatform, string> DriftReasons { get; init; } =
+        new Dictionary<StreamingPlatform, string>();
+
     public static BroadcastProfileSyncSummary Empty { get; } =
         new(BroadcastProfileSyncState.None, [], []);
 }

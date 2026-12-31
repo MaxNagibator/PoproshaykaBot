@@ -1,5 +1,7 @@
 ﻿using PoproshaykaBot.Core.Platforms;
 
+using PoproshaykaBot.Core.Chat;
+
 namespace PoproshaykaBot.Core.Diagnostics;
 
 public sealed record PlatformChatDiagnostics(
@@ -21,4 +23,6 @@ public sealed record DiagnosticsSnapshot(
     YouTubeChatStatus? YouTubeChat = null,
     YouTubeQuotaStatus? YouTubeQuota = null,
     string? ActiveBroadcastSaveError = null,
-    IReadOnlyList<PlatformChatDiagnostics>? PlatformChats = null);
+    IReadOnlyList<PlatformChatDiagnostics>? PlatformChats = null,
+    IReadOnlyList<MemorySample>? MemoryHistory = null,
+    IReadOnlyList<ChatDeliveryCounts>? ChatDeliveries = null);

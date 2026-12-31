@@ -21,6 +21,13 @@ public interface IPlatformMessenger
         CommandResponseMark? commandResponse)
         => SendTracked(text, category);
 
+    TrackedChatSend SendTrackedTo(
+        ChatOrigin origin,
+        string text,
+        ChatSendCategory category,
+        CommandResponseMark? commandResponse)
+        => new(ChatEnqueueResult.NotConnected);
+
     void Reply(
         string replyToMessageId,
         string callerDisplayName,

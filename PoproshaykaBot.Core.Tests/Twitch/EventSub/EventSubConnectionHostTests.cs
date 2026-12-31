@@ -35,10 +35,14 @@ public sealed class EventSubConnectionHostTests
         _statusSubscription.Dispose();
         await _host.DisposeAsync();
 
-        if (File.Exists(_accountsFilePath))
-        {
-            File.Delete(_accountsFilePath);
-        }
+        DeleteStoreFiles(_accountsFilePath);
+    }
+
+    private static void DeleteStoreFiles(string path)
+    {
+        File.Delete(path);
+        File.Delete(path + ".bak");
+        File.Delete(path + ".tmp");
     }
 
     private static readonly IProgress<string> NullProgress = new Progress<string>(_ => { });
@@ -333,10 +337,7 @@ public sealed class EventSubConnectionHostTests
         }
         finally
         {
-            if (File.Exists(catalogPath))
-            {
-                File.Delete(catalogPath);
-            }
+            DeleteStoreFiles(catalogPath);
         }
     }
 
@@ -421,10 +422,7 @@ public sealed class EventSubConnectionHostTests
         }
         finally
         {
-            if (File.Exists(catalogPath))
-            {
-                File.Delete(catalogPath);
-            }
+            DeleteStoreFiles(catalogPath);
         }
     }
 

@@ -161,40 +161,54 @@
 
             <keepshell:SettingsRail x:Name="SectionRail" Sections="{Binding Sections}" />
 
-            <ScrollViewer x:Name="SectionScroll"
+            <ItemsControl x:Name="SectionsHost"
                           Grid.Column="1"
-                          AutomationProperties.AutomationId="SettingsSectionScroll"
-                          AutomationProperties.Name="Разделы настроек"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled"
                           Margin="16,0,0,0"
-                          Padding="0,0,12,0"
-                          ScrollChanged="SectionScroll_OnScrollChanged">
-                <ItemsControl x:Name="SectionsHost"
-                              ItemsSource="{Binding SectionPresentations, Mode=OneTime}"
-                              ItemTemplateSelector="{StaticResource SectionTemplateSelector}"
-                              Focusable="False"
-                              RequestBringIntoView="SuppressAutoScroll">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <Grid />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemContainerStyle>
-                        <Style TargetType="ContentPresenter">
-                            <Setter Property="Visibility"
-                                    Value="{Binding Content.Group.IsSelected, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Content.Group, RelativeSource={RelativeSource Self}}"
-                                             Value="{x:Null}">
-                                    <Setter Property="Visibility"
-                                            Value="{Binding Content.Section.IsSelected, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </ItemsControl.ItemContainerStyle>
-                </ItemsControl>
-            </ScrollViewer>
+                          ItemsSource="{Binding SectionPresentations, Mode=OneTime}"
+                          Focusable="False">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <Grid />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemContainerStyle>
+                    <Style TargetType="ContentPresenter">
+                        <Setter Property="Visibility"
+                                Value="{Binding Content.Group.IsSelected, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Content.Group, RelativeSource={RelativeSource Self}}"
+                                         Value="{x:Null}">
+                                <Setter Property="Visibility"
+                                        Value="{Binding Content.Section.IsSelected, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ItemsControl.ItemContainerStyle>
+                <!-- Общий ScrollViewer при каждом переходе дважды переносил текст длинного раздела,
+                     сначала без полосы прокрутки, затем с ней. Сохраняем разметку вместе с разделом. -->
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <settings:SettingsSectionScrollViewer x:Name="SectionScroll"
+                                      Style="{DynamicResource {x:Type ScrollViewer}}"
+                                      AutomationProperties.Name="{Binding Title, StringFormat='Настройки: {0}'}"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Padding="0,0,12,0"
+                                      IsVisibleChanged="SectionScroll_OnIsVisibleChanged"
+                                      GotKeyboardFocus="SectionScroll_OnGotKeyboardFocus"
+                                      ScrollChanged="SectionScroll_OnScrollChanged">
+                            <ContentPresenter Content="{Binding}"
+                                              ContentTemplateSelector="{StaticResource SectionTemplateSelector}"
+                                              RequestBringIntoView="SuppressAutoScroll" />
+                        </settings:SettingsSectionScrollViewer>
+                        <DataTemplate.Triggers>
+                            <Trigger SourceName="SectionScroll" Property="IsVisible" Value="True">
+                                <Setter TargetName="SectionScroll" Property="AutomationProperties.AutomationId" Value="SettingsSectionScroll" />
+                            </Trigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
         </Grid>
     </DockPanel>
 </UserControl>

@@ -14,12 +14,16 @@ public static class AppInfo
 
     public const string SessionStartMarker = Name + ".Wpf запускается";
 
+    private static readonly string? InformationalVersion =
+        typeof(AppInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+
     public static string Version { get; } = ResolveVersion();
+    public static string? Commit { get; } = ResolveCommit();
 
     private static string ResolveVersion()
     {
         var assembly = typeof(AppInfo).Assembly;
-        var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var informational = InformationalVersion;
 
         if (string.IsNullOrWhiteSpace(informational))
         {
@@ -28,5 +32,11 @@ public static class AppInfo
 
         var plusIndex = informational.IndexOf('+');
         return plusIndex >= 0 ? informational[..plusIndex] : informational;
+    }
+
+    private static string? ResolveCommit()
+    {
+        var metadata = InformationalVersion?.Split('+', 2);
+        return metadata is [_, { Length: 40 } commit] && commit.All(Uri.IsHexDigit) ? commit : null;
     }
 }

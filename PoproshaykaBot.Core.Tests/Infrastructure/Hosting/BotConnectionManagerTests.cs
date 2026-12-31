@@ -162,14 +162,7 @@ public sealed class BotConnectionManagerTests
     [Test]
     public async Task Connect_PublishesShortConnectedStatusMessage()
     {
-        var publishedStatuses = new List<string>();
         var eventBus = Substitute.For<IEventBus>();
-        eventBus.PublishAsync(Arg.Any<BotConnectionStatusUpdated>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                publishedStatuses.Add(call.ArgAt<BotConnectionStatusUpdated>(0).Message);
-                return Task.CompletedTask;
-            });
 
         var tokenService = Substitute.For<ITwitchOAuthService>();
         tokenService.GetAccessTokenAsync(PlatformAuthRole.Bot, Arg.Any<CancellationToken>()).Returns("token");
@@ -194,12 +187,13 @@ public sealed class BotConnectionManagerTests
         manager.StartConnection();
         await manager.WaitForConnectionAsync();
 
-        using (Assert.EnterMultipleScope())
-        {
-            Assert.That(manager.CurrentPhase, Is.EqualTo(BotLifecyclePhase.Connected));
-            Assert.That(publishedStatuses, Does.Contain("Подключено"));
-            Assert.That(publishedStatuses, Does.Not.Contain("Подключение установлено успешно"));
-        }
+        Assert.That(manager.CurrentPhase, Is.EqualTo(BotLifecyclePhase.Connected));
+        await eventBus.Received().PublishAsync(
+            Arg.Is<BotConnectionStatusUpdated>(status => status.Message == "Подключено"),
+            Arg.Any<CancellationToken>());
+        await eventBus.DidNotReceive().PublishAsync(
+            Arg.Is<BotConnectionStatusUpdated>(status => status.Message == "Подключение установлено успешно"),
+            Arg.Any<CancellationToken>());
     }
 
     private sealed class BlockingStopComponent : IHostedComponent

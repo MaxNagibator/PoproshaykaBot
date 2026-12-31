@@ -7,6 +7,7 @@ using KeepShell.Services;
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Broadcasting;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
@@ -38,7 +39,6 @@ public sealed class BroadcastProfileChip(Guid? id, string name, Action<Broadcast
 public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsavedChangesPage, IDisposable
 {
     private readonly Dictionary<string, BotMessageRule> _rules;
-    private readonly SettingsManager _settings;
     private readonly IUnsavedChangesPrompt _prompt;
     private readonly IChatPlatformRegistry _platforms;
     private readonly IBroadcastPlatformTargetsProvider _targets;
@@ -56,6 +56,9 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private bool _loading;
     private Guid? _effectiveProfileId;
     private string _savedBroadcasts = string.Empty;
+    [ObservableProperty] private bool _showRuleEditor;
+    public AutomaticMessageRulesViewModel? RuleEditor { get; }
+    public bool IsLegacyOnly => RuleEditor is null;
 
     public BotMessageOption SelectedOption
     {
@@ -99,6 +102,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private IReadOnlyList<BroadcastProfileChip> _profileChips = [];
 
     public string TimerLabel => _scheduler.IsActive ? "Идёт отправка по расписанию" : "Отправка по расписанию остановлена";
+    public bool CanManageManualSchedule => IsBroadcast && !_scheduler.IsActive && !_scheduler.AutomaticStartEnabled;
     public string? NextScheduledSend => IsBroadcast && SelectedBroadcast is { } item && !HasUnsavedChanges
         && _scheduler.GetNextBroadcastTime(item.Id) is { } time ? $"Следующая отправка в {time:HH:mm:ss}." : null;
 
@@ -114,7 +118,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             if (!MatchesActiveProfile(item)) return item.BroadcastProfileIds.Any(_profileNames.ContainsKey)
                 ? "Примените один из выбранных профилей эфира." : "Выберите существующий профиль рассылки.";
             if (!_scheduler.IsActive) return _saved.Enabled ? "Дождитесь запуска рассылки с началом эфира."
-                : "Запустите рассылку на плитке «Рассылка».";
+                : "Сначала запустите отправку по расписанию.";
             return "Сообщения нет в действующем расписании.";
         }
     }
@@ -150,9 +154,8 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         SettingsManager settings, PollsStore polls, IUnsavedChangesPrompt prompt, IChatPlatformRegistry platforms,
         IBroadcastPlatformTargetsProvider targets, BroadcastProfilesStore profiles, BroadcastScheduler scheduler,
         BotMessagingNavigation navigation, IEventBus events, ILogger<AutoMessagesPageViewModel> logger,
-        IBroadcastState broadcastState, IDialogService dialogs)
+        IBroadcastState broadcastState, IDialogService dialogs, AutomaticMessageRulesViewModel? ruleEditor = null)
     {
-        _settings = settings;
         _rules = BotMessageRule.Create(settings, polls).ToDictionary(rule => rule.Key, StringComparer.Ordinal);
         _prompt = prompt;
         _platforms = platforms;
@@ -164,6 +167,13 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         _navigation = navigation;
         _events = events;
         _logger = logger;
+        RuleEditor = ruleEditor;
+        ShowRuleEditor = ruleEditor is not null;
+        if (ruleEditor is not null)
+        {
+            ruleEditor.PropertyChanged += OnRuleEditorChanged;
+            ruleEditor.Refresh();
+        }
         Options = [.. _rules.Values.Select(rule => new BotMessageOption(rule.Key, rule.Group, rule.Title))];
         OtherOptions = [.. Options.Where(option => option.Key != "broadcast")];
         _activeOption = Options[0];
@@ -203,6 +213,21 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     [RelayCommand]
     private void OpenSchedule() => TryOpen("broadcast");
+
+    [RelayCommand]
+    private void OpenRules()
+    {
+        if (RuleEditor is null || !ConfirmDraft("переходом к списку правил")) return;
+        ShowRuleEditor = true;
+        RuleEditor.Refresh();
+        OnPropertyChanged(nameof(HasUnsavedChanges));
+    }
+
+    private void OnRuleEditorChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(AutomaticMessageRulesViewModel.HasUnsavedChanges))
+            OnPropertyChanged(nameof(HasUnsavedChanges));
+    }
 
     private BotMessageRule Rule => _rules[_activeOption.Key];
 
@@ -249,14 +274,21 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         }
     }
 
-    public bool HasUnsavedChanges => IsBroadcast
+    public bool HasUnsavedChanges => ShowRuleEditor && RuleEditor is not null ? RuleEditor.HasUnsavedChanges : IsBroadcast
         ? Enabled != _saved.Enabled || SerializeBroadcasts() != _savedBroadcasts
         : Enabled != _saved.Enabled || Template != _saved.Text || Image?.Id != _saved.ImageId || Image?.IsPending == true || Interval != FormatInterval(_saved.Interval);
 
-    public string UnsavedChangesSubject => $"Изменены параметры «{_activeOption.Title}».";
+    public string UnsavedChangesSubject => ShowRuleEditor && RuleEditor is not null
+        ? RuleEditor.UnsavedChangesSubject : $"Изменены параметры «{_activeOption.Title}».";
 
     public void OnEnter()
     {
+        if (ShowRuleEditor && RuleEditor is not null)
+        {
+            RuleEditor.Refresh();
+            return;
+        }
+
         if (HasUnsavedChanges)
         {
             RefreshRuntime();
@@ -274,8 +306,49 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             return false;
         }
 
+        if (RuleEditor is { } editor)
+        {
+            if (string.Equals(key, "broadcast", StringComparison.Ordinal))
+            {
+                if (ShowRuleEditor && !editor.ConfirmDraft()) return false;
+                if (ShowRuleEditor)
+                {
+                    editor.Discard();
+                    ShowRuleEditor = false;
+                    Load();
+                }
+            }
+            else if (TriggerForKey(key) is { } trigger)
+            {
+                if (!ShowRuleEditor && !ConfirmDraft("переходом к списку правил")) return false;
+                ShowRuleEditor = true;
+                editor.Open(trigger);
+                return true;
+            }
+        }
+
         return SelectRule(option);
     }
+
+    internal static AutomaticMessageTrigger? TriggerForKey(string key) => key switch
+    {
+        BotMessageKeys.Welcome => AutomaticMessageTrigger.FirstViewerMessage,
+        BotMessageKeys.Farewell => AutomaticMessageTrigger.ViewerFarewell,
+        BotMessageKeys.Connect => AutomaticMessageTrigger.BotConnected,
+        BotMessageKeys.Disconnect => AutomaticMessageTrigger.BotDisconnecting,
+        BotMessageKeys.StreamStart => AutomaticMessageTrigger.StreamStarted,
+        BotMessageKeys.StreamStop => AutomaticMessageTrigger.StreamEnded,
+        BotMessageKeys.StreamStats => AutomaticMessageTrigger.StreamStatisticsReady,
+        BotMessageKeys.Punishment => AutomaticMessageTrigger.PointsRemoved,
+        BotMessageKeys.Reward => AutomaticMessageTrigger.PointsAdded,
+        BotMessageKeys.PollStart => AutomaticMessageTrigger.PollStarted,
+        BotMessageKeys.PollProgress => AutomaticMessageTrigger.PollProgress,
+        BotMessageKeys.PollEnd => AutomaticMessageTrigger.PollEnded,
+        BotMessageKeys.PollTerminated => AutomaticMessageTrigger.PollTerminated,
+        BotMessageKeys.PollArchived => AutomaticMessageTrigger.PollArchived,
+        "broadcast" => AutomaticMessageTrigger.Timer,
+        _ => null,
+    };
 
     private bool SelectRule(BotMessageOption? target, ScheduledBroadcastItemViewModel? row = null)
     {
@@ -311,7 +384,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private void Load(ScheduledBroadcastItemViewModel? row = null)
     {
         _loading = true;
-        _saved = Rule.Read();
+        _saved = IsBroadcast ? Rule.Read() with { Enabled = _scheduler.AutomaticStartEnabled } : Rule.Read();
         Image = OverlayImageChoice.Stored(_saved.ImageId);
         Enabled = _saved.Enabled;
         Template = _saved.Text;
@@ -373,6 +446,8 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         }
 
         OnPropertyChanged(nameof(TimerLabel));
+        OnPropertyChanged(nameof(CanManageManualSchedule));
+        StartManualScheduleCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(ConditionHint));
         var selected = SelectedBroadcast;
         OnPropertyChanged(nameof(NextScheduledSend));
@@ -426,6 +501,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         SaveCommand.NotifyCanExecuteChanged();
         RevertCommand.NotifyCanExecuteChanged();
         SendNowCommand.NotifyCanExecuteChanged();
+        StartManualScheduleCommand.NotifyCanExecuteChanged();
     }
 
     private bool CanSave() => HasUnsavedChanges;
@@ -511,6 +587,24 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
 
     private bool CanSendNow() => IsBroadcast && SelectedBroadcast is not null && SendHint is null;
 
+    private bool CanStartManualSchedule() => CanManageManualSchedule && !HasUnsavedChanges
+        && BroadcastChannelSelection.Resolve(_broadcastState, _platforms) is not null;
+
+    [RelayCommand(CanExecute = nameof(CanStartManualSchedule))]
+    private void StartManualSchedule()
+    {
+        var channel = BroadcastChannelSelection.Resolve(_broadcastState, _platforms);
+        if (channel is null || !CanStartManualSchedule()
+            || !_dialogs.Confirm("Запуск рассылки", "Начать регулярную отправку сохранённых сообщений по расписанию?")
+            || !CanStartManualSchedule() || channel != BroadcastChannelSelection.Resolve(_broadcastState, _platforms))
+        {
+            return;
+        }
+
+        _scheduler.Start(channel);
+        RefreshRuntime();
+    }
+
     [RelayCommand(CanExecute = nameof(CanSendNow))]
     private Task SendNowAsync() => SelectedBroadcast is { } item
         ? _scheduler.ManualSendAsync(item.Id)
@@ -560,7 +654,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         }
         Broadcasts.Clear();
 
-        foreach (var source in _settings.Current.Twitch.AutoBroadcast.Broadcasts)
+        foreach (var source in _scheduler.GetConfiguredMessages())
         {
             var item = new ScheduledBroadcastItemViewModel(source);
             AttachBroadcast(item);
@@ -655,11 +749,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         try
         {
             foreach (var item in Broadcasts) item.Image?.Commit();
-            if (!_settings.Mutate(settings =>
-                {
-                    settings.Twitch.AutoBroadcast.AutoBroadcastEnabled = Enabled;
-                    settings.Twitch.AutoBroadcast.Broadcasts = values;
-                }))
+            if (!_scheduler.SaveScheduleControls(Enabled, values))
             {
                 Notice = "Файл настроек обновляется извне. Изменения не применились.";
                 return false;
@@ -696,14 +786,19 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     [RelayCommand]
     private void OpenFarewellCommand() => _navigation.OpenCommand("пока");
 
-    public Task<bool> TrySaveUnsavedChangesAsync() => Task.FromResult(SaveDraft());
+    public Task<bool> TrySaveUnsavedChangesAsync() => Task.FromResult(TrySaveDraft());
 
-    internal bool TrySaveDraft() => SaveDraft();
+    internal bool TrySaveDraft() => ShowRuleEditor && RuleEditor is not null ? RuleEditor.TrySave() : SaveDraft();
 
-    public void DiscardUnsavedChanges() => Load();
+    public void DiscardUnsavedChanges()
+    {
+        if (ShowRuleEditor && RuleEditor is not null) RuleEditor.Discard();
+        else Load();
+    }
 
     public void Dispose()
     {
+        if (RuleEditor is not null) RuleEditor.PropertyChanged -= OnRuleEditorChanged;
         foreach (var item in Broadcasts)
         {
             item.PropertyChanged -= OnBroadcastChanged;

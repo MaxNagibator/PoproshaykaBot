@@ -377,6 +377,52 @@ public sealed class StatisticsLoadOwnershipTests
         }
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task LoadCatalog_RejectsConflictingGroupsWithoutOverwritingFile(bool duplicate)
+    {
+        var path = Path.Combine(_directory, SettingsFileNames.UserStatisticsCatalogFileName);
+        var id = Guid.NewGuid();
+        var catalog = new UserStatisticsCatalogDocument
+        {
+            AccountLinks = [Group(id, "a", "b"), Group(duplicate ? id : Guid.NewGuid(), "c", "d")],
+        };
+        var original = JsonSerializer.Serialize(catalog, JsonStoreOptions.Default);
+        await File.WriteAllTextAsync(path, original);
+
+        var graph = new StatisticsTestGraph(_directory);
+        await using var saver = graph.AutoSaver;
+        var key = new PlatformUserKey(StreamingPlatform.Twitch, "a");
+        await graph.UserLoader.EnsureLoadedAsync();
+        graph.UserRepository.TrackMessage(key, "Alice");
+        await saver.SaveNowAsync();
+        await graph.UserLoader.EnsureLoadedAsync();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(graph.UserLoader.LoadState, Is.EqualTo(duplicate ? StatisticsLoadState.Abandoned : StatisticsLoadState.Loaded));
+            var expected = new List<PlatformUserKey> { key };
+            if (!duplicate)
+            {
+                expected.Add(new(StreamingPlatform.YouTube, "b"));
+            }
+
+            Assert.That(graph.UserRepository.GetLinkedKeys(key), Is.EquivalentTo(expected));
+            Assert.That(BackupsOf(SettingsFileNames.UserStatisticsCatalogFileName), Has.Length.EqualTo(duplicate ? 1 : 0));
+            Assert.That(await File.ReadAllTextAsync(path), duplicate ? Is.EqualTo(original) : Is.Not.EqualTo(original));
+        }
+
+        static AccountLinkGroupRecord Group(Guid groupId, string first, string second) => new()
+        {
+            GroupId = groupId,
+            Members =
+            [
+                new() { Platform = StreamingPlatform.Twitch, UserId = first },
+                new() { Platform = StreamingPlatform.YouTube, UserId = second },
+            ],
+        };
+    }
+
     [Test]
     public async Task LoadUserStatisticsCatalog_UnsupportedSchemaVersion_CreatesInvalidBackupAndReturnsFailure()
     {

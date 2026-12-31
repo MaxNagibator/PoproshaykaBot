@@ -100,6 +100,12 @@ public sealed partial class RanksSettingsSectionViewModel : ObservableObject, ID
 
     private void Replace(IEnumerable<UserRank> ranks)
     {
+        var ordered = ranks.OrderByDescending(rank => rank.MinMessages).ToList();
+        if (ordered.Count == Entries.Count && ordered.Index().All(pair => Entries[pair.Index].Matches(pair.Item)))
+        {
+            return;
+        }
+
         foreach (var entry in Entries)
         {
             entry.PropertyChanged -= OnEntryPropertyChanged;
@@ -107,7 +113,7 @@ public sealed partial class RanksSettingsSectionViewModel : ObservableObject, ID
 
         Entries.Clear();
 
-        foreach (var rank in ranks.OrderByDescending(rank => rank.MinMessages))
+        foreach (var rank in ordered)
         {
             var entry = new RankEntryViewModel(rank);
             entry.PropertyChanged += OnEntryPropertyChanged;

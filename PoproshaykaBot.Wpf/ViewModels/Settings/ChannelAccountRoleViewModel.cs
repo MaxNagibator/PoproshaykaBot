@@ -105,7 +105,7 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
 
     private bool HasAssignmentEdits => (_saved.Account, _saved.Context) != (AccountId, ContextId);
 
-    internal bool IsEdited => HasAssignmentEdits || (_verifiedId is not null && _saved.Verified != _verifiedId);
+    internal bool IsEdited => HasAssignmentEdits || _saved.Verified != _verifiedId;
 
     internal bool IsPendingVerification => HasAssignmentEdits && NeedsVerification;
 
@@ -300,6 +300,12 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
 
     public void SetVerification(ChannelAccessVerification result)
     {
+        if (result.IsInconclusive)
+        {
+            SetStatus(result.FailureReason ?? "Проверка не завершена. Повторите попытку.", StatusSeverity.Warning);
+            return;
+        }
+
         var verified = result.IsAllowed && !string.IsNullOrWhiteSpace(result.SubjectId)
             && !string.IsNullOrWhiteSpace(AccountId)
             && AccountId == result.SubjectId;
@@ -312,7 +318,7 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
             OnPropertyChanged(nameof(NeedsVerification));
             OnPropertyChanged(nameof(AccountDisplayName));
             OnPropertyChanged(nameof(SelectedAccount));
-            if (verified && IsEdited)
+            if (IsEdited && !IsPendingVerification)
             {
                 _onEdited();
             }
@@ -406,16 +412,5 @@ public sealed partial class ChannelAccountRoleViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(CanVerifyNow))]
-    private async Task VerifyAsync()
-    {
-        IsBusy = true;
-        try
-        {
-            await _verify(this);
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+    private Task VerifyAsync() => _verify(this);
 }

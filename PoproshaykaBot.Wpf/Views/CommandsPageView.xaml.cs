@@ -62,11 +62,22 @@ public partial class CommandsPageView : IView<CommandsPageViewModel>
     private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         _viewModel?.SetUsagePollingActive(IsLoaded && IsVisible);
+        if (IsVisible)
+        {
+            // Ссылка из другой страницы может сменить команду после показа сохранённого списка.
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (CommandList.IsVisible && CommandList.SelectedItem is { } selected)
+                {
+                    CommandList.ScrollIntoView(selected);
+                }
+            }));
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!string.Equals(e.PropertyName, nameof(CommandsPageViewModel.Notice), StringComparison.Ordinal)
+        if (!IsVisible || !string.Equals(e.PropertyName, nameof(CommandsPageViewModel.Notice), StringComparison.Ordinal)
             || string.IsNullOrEmpty(_viewModel?.Notice))
         {
             return;
@@ -77,6 +88,11 @@ public partial class CommandsPageView : IView<CommandsPageViewModel>
 
     private void AnnounceNotice()
     {
+        if (!IsVisible || string.IsNullOrEmpty(_viewModel?.Notice))
+        {
+            return;
+        }
+
         var peer = UIElementAutomationPeer.FromElement(NoticeText)
             ?? UIElementAutomationPeer.CreatePeerForElement(NoticeText);
 

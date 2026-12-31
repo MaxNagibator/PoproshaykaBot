@@ -23,6 +23,9 @@ public sealed record YouTubeBroadcastUpdateResult(
 
 internal interface IYouTubeLiveBroadcastClient
 {
+    // videos.list принимает до 50 идентификаторов в одном параметре id.
+    const int MaxVideosPerRequest = 50;
+
     Task<string?> ResolveChannelIdByHandleAsync(string handle, CancellationToken cancellationToken);
 
     Task<string?> ResolveChannelIdByHandleAsync(
@@ -47,6 +50,9 @@ internal interface IYouTubeLiveBroadcastClient
         CancellationToken cancellationToken);
 
     Task<YouTubeVideoLiveSample?> GetVideoLiveSampleAsync(string videoId, CancellationToken cancellationToken);
+
+    Task<IReadOnlyDictionary<string, YouTubeVideoLiveSample>> GetVideoLiveSamplesAsync(
+        IReadOnlyCollection<string> videoIds, PlatformAuthRole role, string? contextId, CancellationToken cancellationToken);
 
     Task<YouTubeVideoLiveSample?> GetVideoLiveSampleAsync(string videoId, string? contextId, CancellationToken cancellationToken)
     {

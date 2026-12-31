@@ -135,14 +135,15 @@ internal sealed class Stage8Layer2Tests
         try
         {
             var historySettings = new StubHistorySettingsProvider(new ChatSettings { ShowHistoryInApp = true });
-            using var historyManager = new ChatHistoryManager(settingsManager, bus, historySettings);
+            var clock = new ManualTimeProvider();
+            using var historyManager = new ChatHistoryManager(settingsManager, bus, historySettings, timeProvider: clock);
 
             using var tile = new MultiplatformChatTileViewModel(historyManager, bus, historySettings);
             PlatformUserKey? requestedUser = null;
             tile.UserRequested += (_, key) => requestedUser = key;
 
             var scope = new ChatHistoryScope(StreamingPlatform.YouTube, "UC123", "yt-channel");
-            var t0 = new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero);
+            var t0 = clock.GetUtcNow().AddHours(-1);
             var histEntry = new ChatMessageData
             {
                 Platform = StreamingPlatform.YouTube,
@@ -278,12 +279,13 @@ internal sealed class Stage8Layer2Tests
         try
         {
             var historySettings = new StubHistorySettingsProvider(new ChatSettings { ShowHistoryInApp = true });
-            using var historyManager = new ChatHistoryManager(settingsManager, bus, historySettings);
+            var clock = new ManualTimeProvider();
+            using var historyManager = new ChatHistoryManager(settingsManager, bus, historySettings, timeProvider: clock);
             var yt = new StubPlatform(StreamingPlatform.YouTube, "YouTube", PlatformCapabilities.ServerChatHistory, true, StreamStatus.Online, null, "UC1");
             var vk = new StubPlatform(StreamingPlatform.VkLive, "VK Видео Live", PlatformCapabilities.None, true, StreamStatus.Offline, null, "vk-channel");
             var registry = new StubPlatformRegistry(yt, vk);
 
-            var t0 = new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero);
+            var t0 = clock.GetUtcNow().AddHours(-1);
             var scope = new ChatHistoryScope(StreamingPlatform.YouTube, "UC1", "yt-channel");
             var overlayOnlyHistory = new ChatMessageData
             {

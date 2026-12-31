@@ -14,6 +14,7 @@ using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.Infrastructure.Platforms;
+using PoproshaykaBot.Wpf.ViewModels.Dialogs;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
 using System.ComponentModel;
 using System.Net.Http;
@@ -156,7 +157,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         BotMessagingNavigation? botMessagingNavigation = null,
         AutoBroadcastIndicatorViewModel? autoBroadcastIndicator = null,
         TimeProvider? timeProvider = null,
-        LiveViewersIndicatorViewModel? liveViewers = null)
+        LiveViewersIndicatorViewModel? liveViewers = null,
+        DonationsPageViewModel? donations = null)
         : base(modal)
     {
         _unsavedChangesPrompt = unsavedChangesPrompt;
@@ -195,7 +197,10 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         _uiDispatcher = uiDispatcher;
         _disconnectConfirmation = new(uiDispatcher, OnDisconnectConfirmationChanged, timeProvider: timeProvider);
         _uiSettings.WriteFailed += OnUiSettingsWriteFailed;
-        _settingsSection = new("Настройки", PackIconLucideKind.Settings, settingsPage, key: SectionKeys.Settings);
+        _settingsSection = new("Настройки", PackIconLucideKind.Settings, settingsPage, key: SectionKeys.Settings)
+        {
+            KeepAlive = true,
+        };
 
         _statisticsPage = statisticsPage;
         if (_statisticsPage is not null)
@@ -203,16 +208,25 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             _statisticsPage.StatusReported += OnOverviewStatusReported;
         }
 
-        _statisticsSection = new("Пользователи", PackIconLucideKind.Users, statisticsPage, key: SectionKeys.Users) { StartsGroup = true };
+        // PageHost создаёт эти тяжёлые представления при первом входе. Данные и черновики
+        // по-прежнему обновляет ActivatePage при каждом переходе.
+        _statisticsSection = new("Пользователи", PackIconLucideKind.Users, statisticsPage, key: SectionKeys.Users)
+        {
+            StartsGroup = true,
+            KeepAlive = true,
+        };
         _streamHistorySection = new(
             "История стримов",
             PackIconLucideKind.History,
             streamHistoryPage,
-            key: SectionKeys.Streams);
+            key: SectionKeys.Streams)
+        {
+            KeepAlive = true,
+        };
         _commandsPage = commandsPage;
         _commandsSection = botPage is null
-            ? new("Команды", PackIconLucideKind.Terminal, commandsPage, key: SectionKeys.Commands)
-            : new("Бот", PackIconLucideKind.Bot, botPage, key: SectionKeys.Bot);
+            ? new("Команды", PackIconLucideKind.Terminal, commandsPage, key: SectionKeys.Commands) { KeepAlive = true }
+            : new("Бот", PackIconLucideKind.Bot, botPage, key: SectionKeys.Bot) { KeepAlive = true };
         _botMessagingNavigation = botMessagingNavigation;
         if (_botMessagingNavigation is not null)
         {
@@ -233,13 +247,17 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         Sections.Add(_overviewSection);
         if (multistreamPage is not null)
         {
-            _multistreamSection = new("Каналы и профили", PackIconLucideKind.Layers, multistreamPage, key: SectionKeys.Multistream);
+            _multistreamSection = new("Каналы и профили", PackIconLucideKind.Layers, multistreamPage, key: SectionKeys.Multistream)
+            {
+                KeepAlive = true,
+            };
             multistreamPage.OverviewRequested += OnMultistreamOverviewRequested;
             Sections.Add(_multistreamSection);
         }
 
         Sections.Add(_statisticsSection);
         Sections.Add(_streamHistorySection);
+        if (donations is not null) Sections.Add(new("Донаты", PackIconLucideKind.Gift, donations, key: SectionKeys.Donations));
         Sections.Add(_commandsSection);
         Sections.Add(new("Логи", PackIconLucideKind.ScrollText, logsPage, key: SectionKeys.Logs) { StartsGroup = true });
         Sections.Add(new("Диагностика", PackIconLucideKind.Gauge, diagnosticsPage, key: SectionKeys.Diagnostics));
@@ -300,7 +318,11 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         BotLifecyclePhase.Connecting => "Отменить",
         BotLifecyclePhase.Connected => IsDisconnectConfirmationArmed ? "Точно отключить?" : "Отключить бота",
         BotLifecyclePhase.Disconnecting => "Отключение...",
-        _ => "Подключить бота",
+        _ => EnabledConnectionPlatforms() switch
+        {
+            [var platform] => $"Подключить {platform}",
+            _ => "Подключить бота",
+        },
     };
 
     public string ConnectButtonAutomationName => IsDisconnectConfirmationArmed
@@ -330,10 +352,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
                 return $"Подключение недоступно. Не настроено: {string.Join(", ", OnboardingBanner.MissingItems)}.";
             }
 
-            var enabled = _platformRegistry?.All
-                .Where(static platform => platform.IsEnabled)
-                .Select(static platform => platform.DisplayName)
-                .ToArray() ?? [];
+            var enabled = EnabledConnectionPlatforms();
 
             if (_platformRegistry is not null && enabled.Length == 0)
             {
@@ -386,6 +405,13 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             return false;
         }
 
+        if (Modal.Current is TransferPointsDialogViewModel transfer &&
+            transfer.ExecuteTransferCommand.ExecutionTask is { IsCompleted: false } pendingTransfer)
+        {
+            await pendingTransfer;
+        }
+
+        await _streamHistoryPage.FinishHistoryWritesAsync();
         await UpdateBanner.CancelInstallAsync();
 
         if (_updateSettings is not null)
@@ -478,6 +504,11 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     public void OpenConnectYouTube()
     {
         OpenMultistream(StreamingPlatform.YouTube, fromOverview: true);
+    }
+
+    internal void OpenConnectTwitch()
+    {
+        OpenMultistream(StreamingPlatform.Twitch, fromOverview: true);
     }
 
     public void OpenOverview()
@@ -1217,9 +1248,15 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         RefreshPartialFailureStatus();
         OnPropertyChanged(nameof(IsConnectBlockedBySetup));
         OnPropertyChanged(nameof(IsConnectButtonPrimary));
+        OnPropertyChanged(nameof(ConnectButtonText));
+        OnPropertyChanged(nameof(ConnectButtonAutomationName));
         OnPropertyChanged(nameof(ConnectButtonTooltip));
         ToggleConnectCommand.NotifyCanExecuteChanged();
     }
+
+    private string[] EnabledConnectionPlatforms() => _platformRegistry?.All
+        .Where(static platform => platform.IsEnabled)
+        .Select(static platform => platform.DisplayName).ToArray() ?? [];
 
     public void SuppressNextConnectErrorDialog()
     {

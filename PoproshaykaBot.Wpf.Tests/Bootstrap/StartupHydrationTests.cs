@@ -16,6 +16,7 @@ using PoproshaykaBot.Wpf.ViewModels;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace PoproshaykaBot.Wpf.Tests.Bootstrap;
 
@@ -69,8 +70,8 @@ public class StartupHydrationTests
         ]);
 
         var (repo, loader) = CreateLoader();
-        var backgroundQueue = new Queue<Action>();
-        using var preload = new StatisticsPreload(loader, backgroundQueue.Enqueue);
+        var dispatcher = new QueuedDispatcher();
+        using var preload = new StatisticsPreload(loader, dispatcher.Invoke);
         using var viewModel = CreateUsersViewModel(repo, preload);
 
         Assert.That(viewModel.Users, Is.Empty, "конструктор не должен собирать строки пользователей до загрузки или входа");
@@ -79,10 +80,7 @@ public class StartupHydrationTests
         Assert.That(viewModel.TrySelect(new PlatformUserKey(StreamingPlatform.Twitch, "42")), Is.True);
         Assert.That(viewModel.SelectedRow?.Name, Is.EqualTo("viewer42"));
 
-        while (backgroundQueue.Count > 0)
-        {
-            backgroundQueue.Dequeue()();
-        }
+        await dispatcher.DrainAsync();
 
         Assert.That(viewModel.Users.Count, Is.EqualTo(1));
         Assert.That(viewModel.SelectedRow?.Name, Is.EqualTo("viewer42"));
@@ -97,43 +95,17 @@ public class StartupHydrationTests
         ]);
 
         var (repo, loader) = CreateLoader();
-        var uiQueue = new Queue<Action>();
-        var sync = new Lock();
-        void EnqueueUi(Action action)
-        {
-            lock (sync)
-            {
-                uiQueue.Enqueue(action);
-            }
-        }
-
-        var dispatcher = new QueuedDispatcher(EnqueueUi);
-        using var preload = new StatisticsPreload(loader, EnqueueUi);
+        var dispatcher = new QueuedDispatcher();
+        using var preload = new StatisticsPreload(loader, dispatcher.Invoke);
         using var viewModel = CreateUsersViewModel(repo, preload, dispatcher);
 
         var key = new PlatformUserKey(StreamingPlatform.Twitch, "88");
         var selectTask = viewModel.TrySelectAfterPreloadAsync(key);
+        await preload.EnsureLoadedAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(selectTask.IsCompleted, Is.False, "Выбор не должен завершаться до обработки очереди UI");
 
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (!selectTask.IsCompleted && DateTime.UtcNow < deadline)
-        {
-            Action? next;
-            lock (sync)
-            {
-                uiQueue.TryDequeue(out next);
-            }
-
-            if (next is not null)
-            {
-                next();
-            }
-            else
-            {
-                await Task.Delay(10);
-            }
-        }
-
-        var selected = await selectTask.WaitAsync(TimeSpan.FromSeconds(2));
+        await dispatcher.DrainAsync(selectTask);
+        var selected = await selectTask;
 
         Assert.Multiple(() =>
         {
@@ -172,42 +144,13 @@ public class StartupHydrationTests
         ]);
 
         var (repo, loader) = CreateLoader();
-        var uiQueue = new Queue<Action>();
-        var sync = new Lock();
-        var callbackQueued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void EnqueueUi(Action action)
-        {
-            lock (sync)
-            {
-                uiQueue.Enqueue(action);
-            }
-
-            callbackQueued.TrySetResult();
-        }
-
-        var dispatcher = new QueuedDispatcher(EnqueueUi);
-        using var preload = new StatisticsPreload(loader, EnqueueUi);
+        var dispatcher = new QueuedDispatcher();
+        using var preload = new StatisticsPreload(loader, dispatcher.Invoke);
         using var viewModel = CreateUsersViewModel(repo, preload, dispatcher);
 
         viewModel.OnEnter();
         await preload.EnsureLoadedAsync();
-        await callbackQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-        while (true)
-        {
-            Action? next;
-            lock (sync)
-            {
-                uiQueue.TryDequeue(out next);
-            }
-
-            if (next is null)
-            {
-                break;
-            }
-
-            next();
-        }
+        await dispatcher.DrainAsync();
 
         Assert.That(viewModel.Users.Select(row => row.Name), Is.EqualTo(new[] { "early" }));
     }
@@ -240,8 +183,8 @@ public class StartupHydrationTests
         });
         historyStore.TryAppend(session);
 
-        var backgroundQueue = new Queue<Action>();
-        using var preload = new StatisticsPreload(loader, backgroundQueue.Enqueue);
+        var dispatcher = new QueuedDispatcher();
+        using var preload = new StatisticsPreload(loader, dispatcher.Invoke);
         var boxArt = new GameBoxArtProvider(new FakeBoxArtCache(), NullLogger<GameBoxArtProvider>.Instance);
         using var streams = new StreamHistoryPageViewModel(
             historyStore,
@@ -264,10 +207,7 @@ public class StartupHydrationTests
             [
                 new UserStatistics { Platform = StreamingPlatform.Twitch, UserId = "99", Name = "chatter99", MessageCount = 8, BonusPoints = 50 },
             ]);
-        while (backgroundQueue.Count > 0)
-        {
-            backgroundQueue.Dequeue()();
-        }
+        await dispatcher.DrainAsync();
 
         Assert.That(streams.Chatters.Single().CanOpen, Is.True, "после завершения предзагрузки ссылка в карточке стрима должна открыться");
         await streams.BoxArtLoading;
@@ -342,16 +282,32 @@ public class StartupHydrationTests
         public string? Channel => "test";
     }
 
-    private sealed class QueuedDispatcher(Action<Action> enqueue) : IUiDispatcher
+    private sealed class QueuedDispatcher : IUiDispatcher
     {
-        public bool HasAccess => true;
+        private readonly Channel<Action> _queue = Channel.CreateUnbounded<Action>();
 
-        public void Invoke(Action action) => enqueue(action);
+        public bool HasAccess => false;
 
-        public Task InvokeAsync(Action action)
+        public void Invoke(Action action) => _queue.Writer.TryWrite(action);
+
+        public async Task DrainAsync(Task? until = null)
         {
-            enqueue(action);
-            return Task.CompletedTask;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            do
+            {
+                var ready = _queue.Reader.WaitToReadAsync(timeout.Token).AsTask();
+                if (until is not null && await Task.WhenAny(ready, until) == until)
+                {
+                    return;
+                }
+
+                await ready;
+                while (_queue.Reader.TryRead(out var action))
+                {
+                    action();
+                }
+            }
+            while (until is { IsCompleted: false });
         }
 
         public IUiTimer CreateTimer(TimeSpan interval, Action tick) => throw new NotSupportedException();

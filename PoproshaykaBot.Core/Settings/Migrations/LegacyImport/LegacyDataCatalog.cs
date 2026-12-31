@@ -55,6 +55,7 @@ internal static class LegacyDataCatalog
         new(SettingsFileNames.ObsChatFileName, $"{SettingsFileNames.SettingsFolderName}/{SettingsFileNames.ObsChatFileName}", LegacyDataCategory.Settings, AllowFlatFallback: true),
         new(SettingsFileNames.ObsIntegrationFileName, $"{SettingsFileNames.SettingsFolderName}/{SettingsFileNames.ObsIntegrationFileName}", LegacyDataCategory.Settings, AllowFlatFallback: true),
         new(SettingsFileNames.PollsFileName, $"{SettingsFileNames.SettingsFolderName}/{SettingsFileNames.PollsFileName}", LegacyDataCategory.Settings, AllowFlatFallback: true),
+        new(SettingsFileNames.AutomaticMessagesFileName, $"{SettingsFileNames.SettingsFolderName}/{SettingsFileNames.AutomaticMessagesFileName}", LegacyDataCategory.Settings, AllowFlatFallback: true),
         new(SettingsFileNames.PlatformLifecycleFileName, $"{SettingsFileNames.SettingsFolderName}/{SettingsFileNames.PlatformLifecycleFileName}", LegacyDataCategory.Settings, AllowFlatFallback: true),
         new(SettingsFileNames.RecentCategoriesFileName, $"{SettingsFileNames.SettingsFolderName}/{SettingsFileNames.RecentCategoriesFileName}", LegacyDataCategory.Settings, AllowFlatFallback: true),
         new(SettingsFileNames.UpdateFileName, $"{SettingsFileNames.SettingsFolderName}/{SettingsFileNames.UpdateFileName}", LegacyDataCategory.Settings, AllowFlatFallback: true),

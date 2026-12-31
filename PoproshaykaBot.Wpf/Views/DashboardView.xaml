@@ -148,15 +148,52 @@
                                           Height="14" />
                 <Button.ContextMenu>
                     <ContextMenu Placement="Bottom"
-                                 ItemsSource="{Binding PlacementTarget.DataContext.OverflowActions, RelativeSource={RelativeSource Self}}">
-                        <ContextMenu.ItemContainerStyle>
-                            <Style TargetType="MenuItem">
+                                 DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                        <ContextMenu.Resources>
+                            <Style x:Key="ChatActionItem" TargetType="MenuItem">
                                 <Setter Property="Header" Value="{Binding ToolTip}" />
                                 <Setter Property="Command" Value="{Binding Command}" />
                                 <Setter Property="IsEnabled" Value="{Binding IsEnabled}" />
                                 <Setter Property="Visibility" Value="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}" />
                             </Style>
-                        </ContextMenu.ItemContainerStyle>
+                            <Style x:Key="YouTubeModeItem" TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                <Setter Property="HeaderTemplate">
+                                    <Setter.Value>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Grid Width="20">
+                                                    <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.Check}"
+                                                                              Width="12" Height="12"
+                                                                              HorizontalAlignment="Left"
+                                                                              Foreground="{DynamicResource Accent.Text}"
+                                                                              Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=MenuItem}, Converter={StaticResource BoolToVisibility}}" />
+                                                </Grid>
+                                                <TextBlock Text="{Binding}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ContextMenu.Resources>
+                        <MenuItem Header="Режим чата YouTube"
+                                  Visibility="{Binding HasYouTubeChat, Converter={StaticResource BoolToVisibility}}">
+                            <MenuItem Header="Как на YouTube" IsCheckable="True" Style="{StaticResource YouTubeModeItem}"
+                                      IsChecked="{Binding UsesYouTubeMode, Mode=OneWay}"
+                                      Command="{Binding SelectYouTubeModeCommand}"
+                                      CommandParameter="{x:Static tiles:YouTubeChatMode.UseYouTube}" />
+                            <MenuItem Header="Все сообщения" IsCheckable="True" Style="{StaticResource YouTubeModeItem}"
+                                      IsChecked="{Binding ShowsAllYouTubeMessages, Mode=OneWay}"
+                                      Command="{Binding SelectYouTubeModeCommand}"
+                                      CommandParameter="{x:Static tiles:YouTubeChatMode.AllMessages}" />
+                            <MenuItem Header="Лучшие сообщения" IsCheckable="True" Style="{StaticResource YouTubeModeItem}"
+                                      IsChecked="{Binding ShowsTopYouTubeMessages, Mode=OneWay}"
+                                      Command="{Binding SelectYouTubeModeCommand}"
+                                      CommandParameter="{x:Static tiles:YouTubeChatMode.TopMessages}" />
+                        </MenuItem>
+                        <MenuItem Style="{StaticResource ChatActionItem}" DataContext="{Binding ResetZoomAction}" />
+                        <MenuItem Style="{StaticResource ChatActionItem}" DataContext="{Binding OpenInBrowserAction}" />
+                        <MenuItem Style="{StaticResource ChatActionItem}" DataContext="{Binding ResetSessionAction}" />
+                        <MenuItem Style="{StaticResource ChatActionItem}" DataContext="{Binding BlockersAction}" />
                     </ContextMenu>
                 </Button.ContextMenu>
             </Button>
@@ -582,6 +619,51 @@
                 Padding="8"
                 Visibility="{Binding HasTiles, Converter={StaticResource BoolToVisibility}}">
             <DockPanel LastChildFill="True">
+                <Border DockPanel.Dock="Top"
+                        Background="{DynamicResource Bg.Surface}"
+                        BorderBrush="{DynamicResource Border.Subtle}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.S}"
+                        Padding="10,4"
+                        Margin="0,0,0,6">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsCompactPreset}" Value="True" />
+                                        <Condition Binding="{Binding IsEditing}" Value="False" />
+                                        <Condition Binding="{Binding ObsStatusTile.IsDisabled}" Value="False" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <WrapPanel DataContext="{Binding ObsStatusTile}">
+                        <TextBlock Text="{Binding ConnectionText}"
+                                   Style="{StaticResource TextBlock.Subtle}"
+                                   ToolTip="{Binding ConnectionToolTip}"
+                                   Margin="0,0,12,0" />
+                        <TextBlock Text="{Binding ForegroundMicrophone.MicrophoneStatusText}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Subtle}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ForegroundMicrophone.IsActiveState}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ForegroundMicrophone.IsMutedState}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Setter Property="Foreground" Value="{DynamicResource State.WarningText}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </WrapPanel>
+                </Border>
                 <ScrollViewer x:Name="BandsScroll"
                               AutomationProperties.Name="Сетка плиток дашборда"
                               HorizontalScrollBarVisibility="Disabled"

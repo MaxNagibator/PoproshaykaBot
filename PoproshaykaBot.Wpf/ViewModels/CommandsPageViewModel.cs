@@ -772,17 +772,29 @@ public sealed partial class CommandsPageViewModel : ObservableObject, IPageHeade
 
         try
         {
-            _rows.Clear();
-
+            // Список всегда идёт в порядке _allRows. За один проход меняем только состав:
+            // сброс заново создавал шаблоны даже тех строк, которые остались на экране.
+            var index = 0;
             foreach (var row in _allRows)
             {
+                var present = index < _rows.Count && ReferenceEquals(_rows[index], row);
                 if (hasFilter && !row.Matches(query) && !IsEditedRow(row))
                 {
+                    if (present)
+                    {
+                        _rows.RemoveAt(index);
+                    }
+
                     continue;
                 }
 
                 row.RefreshLastUsedText();
-                _rows.Add(row);
+                if (!present)
+                {
+                    _rows.Insert(index, row);
+                }
+
+                index++;
             }
 
             SelectedRow = _rows.FirstOrDefault(row => string.Equals(row.Canonical, selected, StringComparison.OrdinalIgnoreCase))

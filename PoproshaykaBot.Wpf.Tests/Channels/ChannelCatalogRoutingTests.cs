@@ -56,7 +56,7 @@ public sealed class ChannelCatalogRoutingTests : ChannelCatalogProfileTests
         });
 
         var stats = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
-        var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [new NullResolveAdapter(StreamingPlatform.YouTube)]);
+        using var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [new NullResolveAdapter(StreamingPlatform.YouTube)]);
         var groupsVm = new ChannelGroupsSettingsSectionViewModel(catalog, stats);
         var contributor = new ChannelsSettingsSectionContributor(catalogVm, groupsVm, catalog);
 
@@ -194,7 +194,7 @@ public sealed class ChannelCatalogRoutingTests : ChannelCatalogProfileTests
             settings.Platforms = [new() { Platform = platform, ActiveChannelId = "a" }];
         });
         var coordinator = new StubSwitchCoordinator(catalog);
-        var vm = new ChannelCatalogSettingsSectionViewModel(catalog, switchCoordinator: coordinator) { SelectedPlatform = platform };
+        using var vm = new ChannelCatalogSettingsSectionViewModel(catalog, switchCoordinator: coordinator) { SelectedPlatform = platform };
         var contributor = new ChannelsSettingsSectionContributor(
             vm, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog, coordinator);
         var session = new SettingsSessionState { Settings = new() };
@@ -260,7 +260,7 @@ public sealed class ChannelCatalogRoutingTests : ChannelCatalogProfileTests
             ];
             settings.Platforms = [new() { Platform = platform, ActiveChannelId = "a" }];
         });
-        var vm = new ChannelCatalogSettingsSectionViewModel(catalog, [new NullResolveAdapter(platform)]) { SelectedPlatform = platform };
+        using var vm = new ChannelCatalogSettingsSectionViewModel(catalog, [new NullResolveAdapter(platform)]) { SelectedPlatform = platform };
         var contributor = new ChannelsSettingsSectionContributor(
             vm, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog);
         var session = new SettingsSessionState { Settings = new() };
@@ -303,7 +303,7 @@ public sealed class ChannelCatalogRoutingTests : ChannelCatalogProfileTests
             ];
             settings.Platforms = [new() { Platform = StreamingPlatform.Twitch, ActiveChannelId = "a", PreselectedNextChannelId = "b" }];
         });
-        var vm = new ChannelCatalogSettingsSectionViewModel(catalog);
+        using var vm = new ChannelCatalogSettingsSectionViewModel(catalog);
         vm.Load();
         var selector = new ComboBox { DataContext = vm };
         selector.SetBinding(ItemsControl.ItemsSourceProperty, nameof(vm.PreselectedNextOptions));
@@ -330,7 +330,7 @@ public sealed class ChannelCatalogRoutingTests : ChannelCatalogProfileTests
             Platforms = [new() { Platform = platform, ActiveChannelId = "vk-a", SwitchMode = ChannelSwitchMode.AutoDiscover }],
         }), Is.True);
         var adapter = new NullResolveAdapter(platform, SupportedCapabilities: PlatformCapabilities.None);
-        var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter]) { SelectedPlatform = platform };
+        using var catalogVm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter]) { SelectedPlatform = platform };
         catalogVm.Load();
         var channel = catalogVm.VisibleChannels.Single();
         Assert.Multiple(() =>
@@ -362,7 +362,7 @@ public sealed class ChannelCatalogRoutingTests : ChannelCatalogProfileTests
         });
 
         var coordinator = new StubSwitchCoordinator(catalog);
-        var vm = new ChannelCatalogSettingsSectionViewModel(catalog, switchCoordinator: coordinator) { SelectedPlatform = platform };
+        using var vm = new ChannelCatalogSettingsSectionViewModel(catalog, switchCoordinator: coordinator) { SelectedPlatform = platform };
         vm.Load();
 
         await vm.VisibleChannels.Single().RemoveCommand.ExecuteAsync(null);

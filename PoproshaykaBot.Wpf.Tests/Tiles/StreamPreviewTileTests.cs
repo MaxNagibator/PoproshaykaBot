@@ -14,6 +14,8 @@ using PoproshaykaBot.Wpf.ViewModels.Tiles;
 using PoproshaykaBot.Wpf.Views.Tiles;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.IO.Packaging;
+using StreamInfo = PoproshaykaBot.Core.Streaming.StreamInfo;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -40,37 +42,45 @@ public class StreamPreviewTileTests
         "pack://application:,,,/PoproshaykaBot.Wpf;component/Infrastructure/Converters/AppConverters.xaml",
     ];
 
-    private string _directory = string.Empty;
+    private static readonly byte[] Frame = CreateFrame();
+    private readonly Uri _packageUri = new($"memory://preview/{Guid.NewGuid():N}");
+    private readonly MemoryStream _images = new();
+    private Package? _package;
 
     [OneTimeSetUp]
     public void EnsureApplication()
     {
         TestResources.Ensure(Dictionaries);
+        using (var images = Package.Open(_images, FileMode.Create, FileAccess.ReadWrite))
+        {
+            foreach (var name in new[] { "preview.png", "twitch.png", "youtube.png" })
+            {
+                AddFrame(images, name);
+            }
+
+            foreach (var width in new[] { 320, 512, 704, 768, 1152, 1920 })
+            {
+                AddFrame(images, $"preview-{width}x{width * 9 / 16}.png");
+            }
+        }
+
+        _images.Position = 0;
+        _package = Package.Open(_images, FileMode.Open, FileAccess.Read);
+        PackageStore.AddPackage(_packageUri, _package);
     }
 
-    [SetUp]
-    public void SetUp()
-    {
-        _directory = Path.Combine(Path.GetTempPath(), $"poproshayka-preview-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(_directory);
-    }
-
-    [TearDown]
+    [OneTimeTearDown]
     public void TearDown()
     {
-        try
-        {
-            Directory.Delete(_directory, recursive: true);
-        }
-        catch (IOException)
-        {
-        }
+        PackageStore.RemovePackage(_packageUri);
+        _package?.Close();
+        _images.Dispose();
     }
 
     [Test]
     public void Онлайн_подставляет_размеры_в_адрес_кадра()
     {
-        var raw = WriteThumbnail();
+        var raw = ThumbnailTemplate;
 
         using var tile = CreateTile(StreamStatus.Online, new()
         {
@@ -98,7 +108,7 @@ public class StreamPreviewTileTests
     [TestCase(5000d, 1920, true)]
     public void Кадр_перекодируется_по_ширине_слота_только_когда_она_выросла(double pixels, int expected, bool reloaded)
     {
-        using var tile = CreateOnlineTile(WriteThumbnail(320, 512, 704, 1920));
+        using var tile = CreateOnlineTile(ThumbnailTemplate);
         var before = tile.Thumbnail;
 
         tile.FitTo(pixels);
@@ -117,7 +127,7 @@ public class StreamPreviewTileTests
     [Test]
     public void Растягивание_слота_по_пикселю_пересоздаёт_кадр_считаные_разы()
     {
-        using var tile = CreateOnlineTile(WriteThumbnail(320, 512, 768, 1152));
+        using var tile = CreateOnlineTile(ThumbnailTemplate);
         var reloads = 0;
 
         tile.PropertyChanged += (_, e) =>
@@ -143,7 +153,7 @@ public class StreamPreviewTileTests
     [Test]
     public void Ширина_декодирования_берётся_из_слота_плитки_с_учётом_dpi()
     {
-        using var tile = CreateOnlineTile(WriteFixedThumbnail());
+        using var tile = CreateOnlineTile(FrameUrl("preview.png"));
         var view = new StreamPreviewTileView { DataContext = tile };
         var host = new Grid { Width = 700, Height = 400, Children = { view } };
 
@@ -160,7 +170,7 @@ public class StreamPreviewTileTests
     [Test]
     public void Плитка_по_содержимому_кадр_не_растит_и_шире_прежнего_не_становится()
     {
-        using var tile = CreateOnlineTile(WriteFixedThumbnail());
+        using var tile = CreateOnlineTile(FrameUrl("preview.png"));
         tile.FitTo(1000);
 
         var view = new StreamPreviewTileView { DataContext = tile };
@@ -193,7 +203,7 @@ public class StreamPreviewTileTests
     [Test]
     public void Голый_снимок_стрима_кадра_не_даёт()
     {
-        using var tile = CreateTile(StreamStatus.Online, new() { ThumbnailUrl = WriteThumbnail() });
+        using var tile = CreateTile(StreamStatus.Online, new() { ThumbnailUrl = ThumbnailTemplate });
 
         Assert.That(tile.Thumbnail, Is.Null,
             "Снимок из stream.online до ответа Helix ещё не несёт данных стрима – кадр по нему не грузится, как и в плитке «Информация о стриме».");
@@ -268,7 +278,7 @@ public class StreamPreviewTileTests
     [TestCase(false, VerticalAlignment.Stretch, 150d)]
     public void Кадр_ужимается_по_высоте_слота_а_не_режется_краем_плитки(bool contentTrack, VerticalAlignment body, double slotHeight)
     {
-        using var tile = CreateOnlineTile(WriteFixedThumbnail());
+        using var tile = CreateOnlineTile(FrameUrl("preview.png"));
         var chrome = (DataTemplate)XamlReader.Parse(
             $"""
              <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -432,8 +442,8 @@ public class StreamPreviewTileTests
     [Test]
     public void Мультистрим_вкладки_переключают_площадку_в_один_клик_и_подгружают_её_кадр()
     {
-        var twitchThumb = WriteNamedThumbnail("twitch.png");
-        var youtubeThumb = WriteNamedThumbnail("youtube.png");
+        var twitchThumb = FrameUrl("twitch.png");
+        var youtubeThumb = FrameUrl("youtube.png");
         var twitchStream = new FakeStreamStatus(StreamStatus.Online, OnlineInfo(twitchThumb));
         var youtubeStream = new FakeStreamStatus(StreamStatus.Online, OnlineInfo(youtubeThumb));
         var registry = new MultiPlatformFakeRegistry(
@@ -555,37 +565,26 @@ public class StreamPreviewTileTests
         };
     }
 
-    private string WriteThumbnail(params int[] widths)
-    {
-        foreach (var width in widths.DefaultIfEmpty(320))
-        {
-            WriteImage($"preview-{width}x{width * 9 / 16}.png");
-        }
+    private string ThumbnailTemplate => FrameUrl("preview-{width}x{height}.png");
 
-        return new Uri(_directory).AbsoluteUri.TrimEnd('/') + "/preview-{width}x{height}.png";
+    private string FrameUrl(string name) => PackUriHelper.Create(_packageUri).AbsoluteUri.TrimEnd('/') + "/" + name;
+
+    private static void AddFrame(Package images, string name)
+    {
+        var part = images.CreatePart(new Uri("/" + name, UriKind.Relative), "image/png");
+        using var stream = part.GetStream(FileMode.Create, FileAccess.Write);
+        stream.Write(Frame);
     }
 
-    private string WriteFixedThumbnail()
-    {
-        return WriteNamedThumbnail("preview.png");
-    }
-
-    private string WriteNamedThumbnail(string name)
-    {
-        WriteImage(name);
-
-        return new Uri(_directory).AbsoluteUri.TrimEnd('/') + "/" + name;
-    }
-
-    private void WriteImage(string name)
+    private static byte[] CreateFrame()
     {
         var source = BitmapSource.Create(16, 9, 96, 96, PixelFormats.Bgra32, null, new byte[16 * 9 * 4], 16 * 4);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(source));
 
-        using var file = File.Create(Path.Combine(_directory, name));
-
-        encoder.Save(file);
+        using var buffer = new MemoryStream();
+        encoder.Save(buffer);
+        return buffer.ToArray();
     }
 
     private static StreamPreviewTileViewModel CreateOnlineTile(string raw)
@@ -721,25 +720,14 @@ public class StreamPreviewTileTests
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _cts = new();
         private readonly ManualResetEventSlim _stopped = new(false);
-        private readonly byte[] _frame;
         private readonly byte[] _okResponseHeader;
         private readonly List<string> _queries = [];
         private volatile bool _fail;
 
         public FrameServer()
         {
-            var source = BitmapSource.Create(16, 9, 96, 96, PixelFormats.Bgra32, null, new byte[16 * 9 * 4], 16 * 4);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(source));
-
-            using (var buffer = new MemoryStream())
-            {
-                encoder.Save(buffer);
-                _frame = buffer.ToArray();
-            }
-
             _okResponseHeader = Encoding.ASCII.GetBytes(
-                $"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: max-age=300\r\nContent-Length: {_frame.Length}\r\nConnection: close\r\n\r\n");
+                $"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: max-age=300\r\nContent-Length: {Frame.Length}\r\nConnection: close\r\n\r\n");
 
             _listener = new(IPAddress.Loopback, 0);
             _listener.Start();
@@ -855,7 +843,7 @@ public class StreamPreviewTileTests
                 else
                 {
                     await stream.WriteAsync(_okResponseHeader.AsMemory(), cancellationToken).ConfigureAwait(false);
-                    await stream.WriteAsync(_frame.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    await stream.WriteAsync(Frame.AsMemory(), cancellationToken).ConfigureAwait(false);
                 }
 
                 await stream.FlushAsync(cancellationToken).ConfigureAwait(false);

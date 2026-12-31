@@ -30,6 +30,7 @@ public sealed class EventBusMetricsTests
             Assert.That(statistics.PublishedTotal, Is.EqualTo(1));
             Assert.That(statistics.HandlerFailures, Is.Zero);
             Assert.That(ForType(statistics, nameof(TestEvent)).PublishCount, Is.EqualTo(1));
+            Assert.That(statistics.LongestPublications!.Single().Handlers, Is.Empty);
         });
     }
 
@@ -52,6 +53,62 @@ public sealed class EventBusMetricsTests
             Assert.That(byType.HandlerFailureCount, Is.EqualTo(1));
             Assert.That(byType.LastPublishedAt, Is.GreaterThan(DateTimeOffset.MinValue));
         });
+    }
+
+    [Test]
+    public async Task Публикация_сохраняет_порядок_имена_и_время_фактически_вызванных_обработчиков()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task AwaitSignal(TestEvent _, CancellationToken token)
+        {
+            entered.SetResult();
+            await resume.Task.WaitAsync(token);
+        }
+
+        var second = new OtherHandler();
+        using var firstSubscription = _bus.Subscribe<TestEvent>(AwaitSignal);
+        using var secondSubscription = _bus.Subscribe<TestEvent>(second);
+        using var cancellation = new CancellationTokenSource();
+
+        var publish = _bus.PublishAsync(new TestEvent("задержка"), cancellation.Token);
+        await entered.Task.WaitAsync(WaitTimeout);
+        Assert.That(_metrics.Snapshot().LongestPublications, Is.Empty);
+        resume.SetResult();
+        await publish.WaitAsync(WaitTimeout);
+
+        var publication = _metrics.Snapshot().LongestPublications!.Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(publication.EventType, Is.EqualTo(nameof(TestEvent)));
+            Assert.That(publication.Handlers, Has.Count.EqualTo(2));
+            Assert.That(publication.Handlers[0].Handler, Does.Contain(nameof(AwaitSignal)));
+            Assert.That(publication.Handlers[1].Handler, Is.EqualTo(typeof(OtherHandler).FullName));
+            Assert.That(publication.Handlers[0].StartedAt, Is.GreaterThanOrEqualTo(publication.StartedAt));
+            Assert.That(publication.Handlers[1].StartedAt, Is.GreaterThanOrEqualTo(publication.Handlers[0].StartedAt));
+            Assert.That(publication.Handlers[0].Duration, Is.GreaterThan(TimeSpan.Zero));
+            Assert.That(publication.Duration, Is.GreaterThanOrEqualTo(publication.Handlers[0].Duration));
+        }
+    }
+
+    [Test]
+    public void История_хранит_самые_долгие_публикации_в_порядке_убывания()
+    {
+        var at = DateTimeOffset.UtcNow;
+        int[] milliseconds = [14, 3, 10, 4, 9, 2, 8, 1, 13, 11, 6, 12, 5, 7];
+        foreach (var value in milliseconds)
+        {
+            var duration = TimeSpan.FromMilliseconds(value);
+            _metrics.RecordPublish(nameof(TestEvent), duration, at + duration, at, [new("Handler", at, duration)], 1);
+        }
+
+        var statistics = _metrics.Snapshot();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(statistics.PublishedTotal, Is.EqualTo(milliseconds.Length));
+            Assert.That(statistics.LongestPublications!.Select(item => item.Duration.TotalMilliseconds),
+                Is.EqualTo(Enumerable.Range(5, 10).Reverse()));
+        }
     }
 
     [Test]
@@ -154,4 +211,9 @@ public sealed class EventBusMetricsTests
     private sealed record TestEvent(string Payload) : EventBase;
 
     private sealed record OtherEvent(int Value) : EventBase;
+
+    private sealed class OtherHandler : IEventHandler<TestEvent>
+    {
+        public Task HandleAsync(TestEvent @event, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 }

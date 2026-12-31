@@ -46,11 +46,13 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     private readonly TimeSpan _manualEditDebounceDelay;
     private readonly IUiTimer? _manualEditTimer;
     private readonly Dictionary<StreamingPlatform, Func<string?>> _unsavedCredentialChecks = [];
+    private readonly Dictionary<StreamingPlatform, (string Message, StatusSeverity Severity)> _refreshNotices = [];
     private readonly Dictionary<GrantDraftKey, GrantDraft> _unsavedDrafts = [];
     private OAuthSettingsViewModel? _twitchDraft;
     private YouTubeSettingsSectionViewModel? _youtubeDraft;
     private Func<bool>? _hasUnsavedStep1Changes;
     private CancellationTokenSource? _authorizationCts;
+    private long _webChatAttempt;
     private CancellationTokenSource? _manualEditDelayCts;
     private bool _disposed;
 
@@ -289,9 +291,16 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
     partial void OnSelectedPlatformChanged(StreamingPlatform value)
     {
+        _webChatAttempt++;
         CancelActiveAuthorization(notice: null);
         StatusNotice = null;
+        StatusNoticeSeverity = StatusSeverity.None;
         Load();
+        if (_refreshNotices.Remove(value, out var notice))
+        {
+            SetNotice(notice.Message, notice.Severity);
+        }
+
         if (_unsavedDrafts.Count > 0)
         {
             _ = UiAsync.RunGuardedAsync(
@@ -509,23 +518,6 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         }
     }
 
-    private void DropDraftsFor(StreamingPlatform platform, PlatformAuthRole? role, IEnumerable<string> contextIds)
-    {
-        foreach (var contextId in contextIds)
-        {
-            var normalized = AuthContextIds.Normalize(contextId);
-            if (role is { } targetRole)
-            {
-                _unsavedDrafts.Remove(new(platform, targetRole, normalized));
-            }
-            else
-            {
-                _unsavedDrafts.Remove(new(platform, PlatformAuthRole.Bot, normalized));
-                _unsavedDrafts.Remove(new(platform, PlatformAuthRole.Broadcaster, normalized));
-            }
-        }
-    }
-
     private void NotifyCountChanged()
     {
         OnPropertyChanged(nameof(AccountCount));
@@ -715,7 +707,6 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
         foreach (var grant in result.ChangedAuthorizations)
         {
-            DropDraftsFor(login.Platform, grant.Role, [grant.ContextId]);
             PublishAuthorizationRefreshed(login.Platform, grant.Role, grant.ContextId);
         }
 
@@ -744,6 +735,9 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return;
         }
 
+        var attempt = ++_webChatAttempt;
+        bool IsCurrent() => !_disposed && attempt == _webChatAttempt && SelectedPlatform == card.Platform;
+
         PlatformWebChatSignInResult result;
         try
         {
@@ -752,7 +746,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         catch (Exception exception)
         {
             _logger?.LogWarning(exception, "Ошибка открытия окна входа для чата в окне для {Platform} {AccountId}", card.Platform, card.AccountId);
-            if (!_disposed && SelectedPlatform == card.Platform)
+            if (IsCurrent() && Accounts.Contains(card))
             {
                 SetNotice(
                     fromPostLogin
@@ -764,9 +758,15 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return;
         }
 
+        if (_disposed)
+        {
+            return;
+        }
+
+        var currentCard = IsCurrent() && Accounts.Contains(card);
         if (result.Outcome != PlatformWebChatLoginOutcome.Completed)
         {
-            if (_disposed || SelectedPlatform != card.Platform)
+            if (!currentCard)
             {
                 return;
             }
@@ -794,7 +794,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         PublishAccountRefreshed(card);
         RefreshIfPlatform(card.Platform);
         RaiseAccountsChanged(card.Platform);
-        if (_disposed || SelectedPlatform != card.Platform)
+        if (!currentCard || !IsCurrent())
         {
             return;
         }
@@ -910,20 +910,22 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return Task.CompletedTask;
         }
 
-        var (removed, written) = directory.RemoveAccount(card.AccountId);
+        if (!TryRemove(card.Platform, card.AccountId, null, () => directory.RemoveAccount(card.AccountId), out var removed))
+        {
+            return Task.CompletedTask;
+        }
+
+        CaptureUnsavedDrafts();
         foreach (var (role, contextId) in removed)
         {
+            _unsavedDrafts.Remove(new(card.Platform, role, AuthContextIds.Normalize(contextId)));
             ResetAuthorization(card.Platform, role, contextId);
         }
 
         _logger?.PlatformAccountSignedOut(card.Platform, card.AccountId);
-        DropDraftsFor(card.Platform, role: null, removed.Select(static r => r.ContextId));
-        RefreshIfPlatform(card.Platform);
+        LoadInternal(dropDraft: null, captureCurrentDrafts: false);
         RaiseAccountsChanged(card.Platform);
-        SetNotice(written
-            ? $"Аккаунт «{card.DisplayName}» удалён."
-            : $"Аккаунт «{card.DisplayName}» очищён в памяти до перезапуска.",
-            written ? StatusSeverity.Info : StatusSeverity.Warning);
+        SetNotice($"Аккаунт «{card.DisplayName}» удалён.", StatusSeverity.Info);
         return Task.CompletedTask;
     }
 
@@ -941,25 +943,54 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return Task.CompletedTask;
         }
 
-        var (removedContexts, written) = directory.RemoveAccountRole(grant.AccountId, grant.Role);
+        if (!TryRemove(grant.Platform, grant.AccountId, grant.Role,
+                () => directory.RemoveAccountRole(grant.AccountId, grant.Role), out var removedContexts))
+        {
+            return Task.CompletedTask;
+        }
+
+        CaptureUnsavedDrafts();
         foreach (var contextId in removedContexts)
         {
+            _unsavedDrafts.Remove(new(grant.Platform, grant.Role, AuthContextIds.Normalize(contextId)));
             ResetAuthorization(grant.Platform, grant.Role, contextId);
         }
 
         if (removedContexts.Count > 0)
         {
             _logger?.PlatformAccountRoleRemoved(grant.Platform, grant.Role, grant.AccountId);
-            DropDraftsFor(grant.Platform, grant.Role, removedContexts);
-            RefreshIfPlatform(grant.Platform);
+            LoadInternal(dropDraft: null, captureCurrentDrafts: false);
             RaiseAccountsChanged(grant.Platform);
-            SetNotice(written
-                ? $"Роль «{grant.RoleTitle}» удалена у аккаунта «{grant.AccountDisplayName}»."
-                : "Изменение принято в памяти до перезапуска.",
-                written ? StatusSeverity.Info : StatusSeverity.Warning);
+            SetNotice($"Роль «{grant.RoleTitle}» удалена у аккаунта «{grant.AccountDisplayName}».", StatusSeverity.Info);
         }
 
         return Task.CompletedTask;
+    }
+
+    private bool TryRemove<T>(StreamingPlatform platform, string accountId, PlatformAuthRole? role,
+        Func<(IReadOnlyList<T> Removed, bool Written)> remove, out IReadOnlyList<T> removed)
+    {
+        Exception? failure = null;
+        try
+        {
+            var result = remove();
+            if (result.Written)
+            {
+                removed = result.Removed;
+                return true;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            failure = exception;
+        }
+
+        removed = [];
+        _logger?.PlatformAccountRemovalFailed(failure, platform, accountId, role);
+        SetNotice(role.HasValue
+            ? "Не удалось записать изменения. Роль сохранена. Повторите удаление."
+            : "Не удалось записать изменения. Аккаунт сохранён. Повторите выход.", StatusSeverity.Error);
+        return false;
     }
 
     private void ResetAuthorization(StreamingPlatform platform, PlatformAuthRole role, string contextId)
@@ -997,7 +1028,14 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
         try
         {
             var result = await login.ValidateTokenAsync(grant.Role, token, ct);
-            grant.SetActionStatus(result.Message, result.Severity);
+            if (token == grant.AccessTokenValue.Trim())
+            {
+                grant.SetActionStatus(result.Message, result.Severity);
+            }
+            else
+            {
+                grant.SetActionStatus("Токен изменился. Проверьте новое значение.", StatusSeverity.Info);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1028,27 +1066,51 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
         grant.SetActionStatus("Обновление токена…", StatusSeverity.Info);
         var result = await login.RefreshTokenAsync(grant.Role, grant.ContextId, refreshToken, CancellationToken.None);
+        if (_disposed)
+        {
+            return;
+        }
+
         if (!result.Succeeded)
         {
-            grant.SetActionStatus(result.Message, result.Severity);
+            if (SelectedPlatform != grant.Platform)
+            {
+                _refreshNotices[grant.Platform] = (result.Message, result.Severity);
+            }
+            else
+            {
+                grant.SetActionStatus(result.Message, result.Severity);
+            }
             return;
         }
 
         var refreshedAt = TimeZoneInfo.ConvertTime(_timeProvider.GetUtcNow(), TimeZoneInfo.Local)
             .ToString("dd.MM.yyyy HH:mm:ss", UiCulture.Russian);
-        RefreshIfPlatform(grant.Platform, dropDraft: new(grant.Platform, grant.Role, grant.ContextId));
+        var currentGrant = FindUiGrant(grant.Platform, grant.AccountId, grant.Role, grant.ContextId);
+        RefreshIfPlatform(grant.Platform);
         RaiseAccountsChanged(grant.Platform);
-        if (result.Persisted && IsAuthorizationPersisted(grant.Platform, grant.Role, grant.ContextId, grant.AccountId))
+        if (grant.SaveWhenIdle && SelectedPlatform == grant.Platform && HasPendingManualEdits)
         {
-            SetNotice($"Токен ({grant.RoleTitle}, «{grant.AccountDisplayName}») обновлён ({refreshedAt}). Запись проверена.", StatusSeverity.Success);
+            ScheduleManualEditSave();
         }
-        else if (result.Persisted)
+
+        if (_disposed)
         {
-            SetNotice("Токен обновлён, но подтвердить запись на диске не удалось.", StatusSeverity.Warning);
+            return;
         }
-        else
+
+        var notice = !result.Persisted
+            ? ($"Не удалось записать новый токен для роли «{grant.RoleTitle}» аккаунта «{grant.AccountDisplayName}». Повторите обновление.", StatusSeverity.Warning)
+            : IsAuthorizationPersisted(grant.Platform, grant.Role, grant.ContextId, grant.AccountId)
+                ? ($"Токен ({grant.RoleTitle}, «{grant.AccountDisplayName}») обновлён ({refreshedAt}). Запись проверена.", StatusSeverity.Success)
+                : ("Токен обновлён, но подтвердить запись на диске не удалось.", StatusSeverity.Warning);
+        if (SelectedPlatform != grant.Platform)
         {
-            SetNotice($"Токен ({grant.RoleTitle}, «{grant.AccountDisplayName}») обновлён только в памяти до перезапуска – записать в файл не удалось.", StatusSeverity.Warning);
+            _refreshNotices[grant.Platform] = notice;
+        }
+        else if (ReferenceEquals(currentGrant, grant))
+        {
+            SetNotice(notice.Item1, notice.Item2);
         }
     }
 
@@ -1074,7 +1136,9 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return Task.CompletedTask;
         }
 
-        RefreshIfPlatform(grant.Platform, dropDraft: new(grant.Platform, grant.Role, grant.ContextId));
+        RefreshIfPlatform(grant.Platform, dropDraft: result.Applied && !result.Conflict
+            ? new(grant.Platform, grant.Role, grant.ContextId)
+            : null);
         if (result.Conflict || !result.Applied)
         {
             SetNotice(result.Message, result.Severity);
@@ -1404,6 +1468,16 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return;
         }
 
+        if (e.PropertyName == nameof(PlatformAccountGrantViewModel.IsWorking) && !grant.IsWorking && grant.SaveWhenIdle)
+        {
+            grant.SaveWhenIdle = false;
+            if (grant.HasManualEdits)
+            {
+                ScheduleManualEditSave();
+            }
+            return;
+        }
+
         if (e.PropertyName is not (nameof(PlatformAccountGrantViewModel.AccessTokenValue)
             or nameof(PlatformAccountGrantViewModel.RefreshTokenValue)
             or nameof(PlatformAccountGrantViewModel.ScopesText)))
@@ -1487,11 +1561,17 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
 
         var dirtyGrants = Accounts
             .SelectMany(static card => card.Grants)
-            .Where(static grant => grant.HasManualEdits && !grant.IsWorking)
+            .Where(static grant => grant.HasManualEdits)
             .ToArray();
 
         foreach (var grant in dirtyGrants)
         {
+            if (grant.IsWorking)
+            {
+                grant.SaveWhenIdle = true;
+                continue;
+            }
+
             if (!IsManualGrantEditValid(grant, out var validationError))
             {
                 if (!string.IsNullOrWhiteSpace(validationError))
@@ -1819,7 +1899,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
                 var grantedScopes = validation?.GrantedScopes ?? settings.StoredScopes;
                 var roleErrorsBefore = errors.Count;
                 var roleWarningsBefore = warnings.Count;
-                EvaluateRoleScopes(platform, auth.Role, roleLabel, grantedScopes, errors, warnings, optionalNotes);
+                EvaluateRoleScopes(login, auth.Role, roleLabel, grantedScopes, errors, warnings, optionalNotes);
 
                 if (tokenValid && refreshWarning is null && !refreshExpired
                     && errors.Count == roleErrorsBefore && warnings.Count == roleWarningsBefore)
@@ -1889,7 +1969,7 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
     }
 
     private static void EvaluateRoleScopes(
-        StreamingPlatform platform,
+        IPlatformAccountLogin? login,
         PlatformAuthRole role,
         string roleLabel,
         IReadOnlyList<string> grantedScopes,
@@ -1904,37 +1984,20 @@ public sealed partial class PlatformAccountsSectionViewModel : ObservableObject,
             return;
         }
 
-        if (platform == StreamingPlatform.Twitch)
+        var assessment = login?.EvaluateRoleScopes(role, grantedSet);
+        if (assessment?.Error is { } error)
         {
-            var required = role == PlatformAuthRole.Bot ? TwitchScopes.BotRequired : TwitchScopes.BroadcasterRequired;
-            var missingRequired = required.Where(scope => !grantedSet.Contains(scope)).ToArray();
-            if (missingRequired.Length > 0)
-            {
-                errors.Add($"{roleLabel}: не хватает обязательных прав ({string.Join(", ", missingRequired)}) – переавторизуйтесь.");
-            }
-
-            if (role == PlatformAuthRole.Bot)
-            {
-                var missingOptional = TwitchScopes.BotOptional.Where(scope => !grantedSet.Contains(scope)).ToArray();
-                if (missingOptional.Length > 0)
-                {
-                    optionalNotes.Add($"{roleLabel}: необязательное право {string.Join(", ", missingOptional)} не выдано – личные ответы (шёпот) пойдут в общий чат.");
-                }
-            }
-
-            return;
+            errors.Add($"{roleLabel}: {error}");
         }
 
-        if (platform == StreamingPlatform.YouTube && !YouTubeScopes.ContainsRequiredScopes(role, grantedSet))
+        if (assessment?.Warning is { } warning)
         {
-            if (role == PlatformAuthRole.Broadcaster && YouTubeScopes.ContainsUsableScopes(role, grantedSet))
-            {
-                warnings.Add($"{roleLabel}: выдано только право чтения (youtube.readonly) – обновление названия и описания трансляции недоступно.");
-            }
-            else
-            {
-                errors.Add($"{roleLabel}: не хватает обязательного права {YouTubeScopes.ForceSsl} – переавторизуйтесь.");
-            }
+            warnings.Add($"{roleLabel}: {warning}");
+        }
+
+        if (assessment?.Note is { } note)
+        {
+            optionalNotes.Add($"{roleLabel}: {note}");
         }
     }
 
@@ -2252,6 +2315,8 @@ public sealed partial class PlatformAccountGrantViewModel : ObservableObject
     internal string InitialAccessToken => _initialAccessToken;
 
     internal string InitialRefreshToken => _initialRefreshToken;
+
+    internal bool SaveWhenIdle { get; set; }
 
     internal string AccessTokenEditBase => _accessTokenDraftBase ?? _initialAccessToken;
 

@@ -784,6 +784,12 @@ public sealed class StreamSessionStatisticsHandlerTests
                 }));
 
             Assert.That(platform.TrackedDuration, Is.EqualTo(TimeSpan.FromMinutes(74)));
+            Assert.That(platform.TrackedIntervals!.Select(interval => (interval.OpenReason, interval.CloseReason)),
+                Is.EqualTo(new[]
+                {
+                    (ObservationBoundary.SessionBoundary, ObservationBoundary.ChatSubscriptionEnded),
+                    (ObservationBoundary.ChatSubscribed, ObservationBoundary.BroadcastEnded),
+                }));
         }
     }
 
@@ -834,6 +840,7 @@ public sealed class StreamSessionStatisticsHandlerTests
         var orphan = _captured.Single();
         Assert.That(orphan.Duration, Is.EqualTo(TimeSpan.FromMinutes(30)));
         Assert.That(orphan.Platforms.Single().TrackedDuration, Is.EqualTo(TimeSpan.FromMinutes(25)));
+        Assert.That(orphan.Platforms.Single().TrackedIntervals!.Single().CloseReason, Is.EqualTo(ObservationBoundary.LastCheckpoint));
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

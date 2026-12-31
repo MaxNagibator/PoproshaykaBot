@@ -25,6 +25,7 @@ public enum FirstRunStartOutcome
     StartFresh = 1,
     OpenDashboard = 2,
     ConnectYouTube = 3,
+    ConnectTwitch = 4,
 }
 
 public enum FirstRunStorageLocation
@@ -61,7 +62,7 @@ public sealed partial class FirstRunStartViewModel : ObservableObject, IDialogVi
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsChoiceStep), nameof(IsInvalidFolderStep), nameof(IsSummaryStep), nameof(Title))]
-    [NotifyCanExecuteChangedFor(nameof(ImportCommand), nameof(PickFolderCommand), nameof(StartFreshCommand), nameof(ConnectYouTubeCommand), nameof(OpenDashboardCommand), nameof(CloseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportCommand), nameof(PickFolderCommand), nameof(StartFreshCommand), nameof(ConnectYouTubeCommand), nameof(OpenDashboardCommand), nameof(OpenSummaryNextStepCommand), nameof(CloseCommand))]
     private FirstRunStartStep _currentStep = FirstRunStartStep.Choice;
 
     [ObservableProperty]
@@ -70,12 +71,12 @@ public sealed partial class FirstRunStartViewModel : ObservableObject, IDialogVi
     private LegacyImportSourceViewModel? _selectedSource;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsPortableStorageSelected), nameof(IsAppDataStorageSelected))]
+    [NotifyPropertyChangedFor(nameof(IsPortableStorageSelected), nameof(IsAppDataStorageSelected), nameof(DestinationPath))]
     private FirstRunStorageLocation _selectedStorageLocation = FirstRunStorageLocation.Portable;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBusy), nameof(CanMutate))]
-    [NotifyCanExecuteChangedFor(nameof(ImportCommand), nameof(PickFolderCommand), nameof(StartFreshCommand), nameof(ConnectYouTubeCommand), nameof(OpenDashboardCommand), nameof(CloseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportCommand), nameof(PickFolderCommand), nameof(StartFreshCommand), nameof(ConnectYouTubeCommand), nameof(OpenDashboardCommand), nameof(OpenSummaryNextStepCommand), nameof(CloseCommand))]
     private string? _busyMessage;
 
     [ObservableProperty]
@@ -150,6 +151,12 @@ public sealed partial class FirstRunStartViewModel : ObservableObject, IDialogVi
     public bool IsInvalidFolderStep => CurrentStep == FirstRunStartStep.InvalidFolder;
 
     public bool IsSummaryStep => CurrentStep == FirstRunStartStep.Summary;
+
+    public string DestinationPath => IsAppDataStorageSelected ? AppPaths.AppDataDirectory : AppPaths.BaseDirectory;
+
+    public bool RequiresTwitchSetup { get; private set; }
+
+    public string SummaryPrimaryActionText => RequiresTwitchSetup ? "Настроить Twitch" : "Открыть панель";
 
     public bool HasDetectedSource => SelectedSource is not null;
 
@@ -315,6 +322,24 @@ public sealed partial class FirstRunStartViewModel : ObservableObject, IDialogVi
     }
 
     [RelayCommand(CanExecute = nameof(CanMutate))]
+    private void OpenSummaryNextStep()
+    {
+        if (!IsSummaryStep || IsBusy)
+        {
+            return;
+        }
+
+        if (!RequiresTwitchSetup)
+        {
+            OpenDashboard();
+            return;
+        }
+
+        Outcome = FirstRunStartOutcome.ConnectTwitch;
+        RequestClose?.Invoke(this, true);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanMutate))]
     private void Close()
     {
         if (IsBusy)
@@ -447,6 +472,8 @@ public sealed partial class FirstRunStartViewModel : ObservableObject, IDialogVi
     {
         SummaryHeadline = summary.Headline;
         IsPartialSummary = summary.IsPartial;
+        RequiresTwitchSetup = summary.RequiresTwitchSetup;
+        OnPropertyChanged(nameof(SummaryPrimaryActionText));
 
         TransferredItems.Clear();
         foreach (var item in summary.TransferredItems)

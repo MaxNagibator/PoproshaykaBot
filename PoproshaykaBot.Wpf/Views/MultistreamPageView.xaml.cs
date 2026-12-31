@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using KeepShell.Bootstrap;
 using KeepShell.Views;
+using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
 
 namespace PoproshaykaBot.Wpf.Views;
@@ -49,6 +50,12 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
         };
         IsVisibleChanged += (_, _) =>
         {
+            if (!IsVisible)
+            {
+                RevealableInputs.MaskAll(this);
+                DetailScroll.ScrollToTop();
+            }
+
             if (_page is { } page)
             {
                 page.Status.SetPageOnScreen(IsVisible);

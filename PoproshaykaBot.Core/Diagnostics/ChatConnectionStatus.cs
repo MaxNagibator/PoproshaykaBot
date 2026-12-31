@@ -7,7 +7,9 @@ public sealed record ChatConnectionStatus(
     string? Channel,
     DateTimeOffset? JoinedAt,
     DateTimeOffset? LastMessageAt,
-    ChatReadIssue Issue = ChatReadIssue.None)
+    ChatReadIssue Issue = ChatReadIssue.None,
+    DateTimeOffset? LastGapStartedAt = null,
+    DateTimeOffset? LastSubscriptionRestoredAt = null)
 {
     internal static ConnectionState? InactiveState(BotLifecyclePhase phase) => phase switch
     {

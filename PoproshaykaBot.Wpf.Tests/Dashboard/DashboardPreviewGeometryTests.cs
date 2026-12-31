@@ -1,4 +1,5 @@
 ﻿using KeepShell.Testing;
+using KeepShell.Services.Platform;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Settings.Ui;
 using PoproshaykaBot.Wpf.Infrastructure.Dashboard;
@@ -121,6 +122,105 @@ public class DashboardPreviewGeometryTests
 
         Assert.That(section.Scale, Is.EqualTo(drawn).Within(0.01),
             "Подпись называет масштаб, в котором превью нарисовано, уже на первом проходе – галерея снимает именно его.");
+
+        section.Reference = wide ? DashboardPreviewReference.Window1024 : DashboardPreviewReference.Window1920;
+        host.UpdateLayout();
+
+        var resized = box.ActualWidth / ((FrameworkElement)box.Child).Width;
+
+        Assert.That(section.Scale, Is.EqualTo(resized).Within(0.01),
+            "После смены эталона масштаб должен учитывать ширину нового холста.");
+    }
+
+    [Test]
+    public void An_unloaded_preview_does_not_overwrite_the_scale_of_the_next_settings_page()
+    {
+        var section = new DashboardLayoutSectionViewModel(Tiles());
+        section.LoadSettings(WeightedLayout());
+        var view = new DashboardLayoutSectionView { DataContext = section };
+        var host = new Grid { Children = { view } };
+        host.Measure(new(900, 700));
+        host.Arrange(new(0, 0, 900, 700));
+        host.UpdateLayout();
+
+        var nextScale = section.Scale / 2;
+        host.Children.Remove(view);
+        view.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+        section.Scale = nextScale;
+        host.UpdateLayout();
+
+        Assert.That(section.Scale, Is.EqualTo(nextScale));
+        GC.KeepAlive(view);
+    }
+
+    [Test]
+    public void A_hidden_preview_applies_the_latest_layout_when_shown()
+    {
+        var section = new DashboardLayoutSectionViewModel(Tiles());
+        section.LoadSettings(WeightedLayout());
+        section.Reference = DashboardPreviewReference.Window1024;
+        var view = new DashboardLayoutSectionView { DataContext = section };
+        var window = new Window { Content = view, WindowStyle = WindowStyle.None };
+        OffScreenWindow.Prepare(window, 900, 700);
+
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            var box = (Viewbox)DescendantByName(view, "PreviewBox");
+            var before = box.Child;
+            Assert.That(before, Is.Not.Null);
+
+            view.Visibility = Visibility.Collapsed;
+            section.LoadSettings(WeightedLayout());
+            section.Reference = DashboardPreviewReference.Window1920;
+            window.UpdateLayout();
+            Assert.That(box.Child, Is.SameAs(before), "Скрытый раздел не должен перестраивать миниатюры.");
+
+            view.Visibility = Visibility.Visible;
+            window.UpdateLayout();
+            var canvas = (FrameworkElement)box.Child;
+            Assert.That(canvas, Is.Not.SameAs(before));
+            Assert.That(canvas.Width, Is.EqualTo(section.ContentArea.Width));
+            Assert.That(section.Scale, Is.EqualTo(box.ActualWidth / canvas.ActualWidth).Within(0.01));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Test]
+    public void A_miniature_builds_the_menu_on_first_open_and_applies_the_chosen_width()
+    {
+        var section = new DashboardLayoutSectionViewModel(Tiles());
+        section.LoadSettings(WeightedLayout());
+        var view = new DashboardLayoutSectionView { DataContext = section };
+        view.Measure(new(900, 700));
+        view.Arrange(new(0, 0, 900, 700));
+        view.UpdateLayout();
+
+        const string Tile = "stream-info";
+        var border = Descendants(view).OfType<Border>().Single(element => element.Tag is Tile);
+        var menu = border.ContextMenu!;
+        Assert.That(menu.Items, Is.Empty);
+
+        // WPF формирует аргументы маршрутизируемого события внутри PopupControlService.
+        var opening = typeof(ContextMenuEventArgs).GetConstructor(
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+            null, [typeof(object), typeof(bool)], null)!;
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            border.RaiseEvent((ContextMenuEventArgs)opening.Invoke([border, true]));
+            Assert.That(menu.Items.Count, Is.EqualTo(4));
+        }
+
+        var width = (MenuItem)menu.Items[0];
+        var preset = width.Items.OfType<MenuItem>().Single(item => item.Header is "400px");
+        preset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        Assert.That(section.Record(Tile)?.MaxWidth, Is.EqualTo(400));
     }
 
     [Test]

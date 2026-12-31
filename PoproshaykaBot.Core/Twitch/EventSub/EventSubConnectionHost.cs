@@ -46,6 +46,17 @@ public sealed class EventSubConnectionHost :
     private int _unusedCloseStreak;
     private StreamMonitoringStatus? _status;
     private long _lastMessageAtUtcTicks;
+    private long _lastNotificationAtUtcTicks;
+
+    public DateTimeOffset? LastKeepaliveAt => _eventSubClient.LastKeepaliveAt;
+    public DateTimeOffset? LastNotificationAt
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _lastNotificationAtUtcTicks);
+            return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+        }
+    }
 
     public EventSubConnectionHost(
         PlatformAuthRole role,
@@ -449,7 +460,9 @@ public sealed class EventSubConnectionHost :
 
     private Task OnNotificationAsync(EventSubNotificationArgs args, CancellationToken cancellationToken)
     {
-        Interlocked.Exchange(ref _lastMessageAtUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
+        var now = DateTimeOffset.UtcNow.UtcTicks;
+        Interlocked.Exchange(ref _lastNotificationAtUtcTicks, now);
+        Interlocked.Exchange(ref _lastMessageAtUtcTicks, now);
         Interlocked.Exchange(ref _unusedCloseStreak, 0);
         _reconnectionPolicy.Reset();
         return Task.CompletedTask;

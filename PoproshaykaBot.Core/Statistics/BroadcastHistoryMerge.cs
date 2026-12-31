@@ -240,7 +240,7 @@ public static class BroadcastHistoryMerge
 
         foreach (var (identity, items) in buckets)
         {
-            result.Add(items.Count == 1 ? ClonePlatform(items[0]) : CombineSingleChannel(identity.Platform, items));
+            result.Add(items.Count == 1 ? items[0].Clone() : CombineSingleChannel(identity.Platform, items));
         }
 
         return result;
@@ -495,56 +495,6 @@ public static class BroadcastHistoryMerge
             .OrderByDescending(static chatter => chatter.MessageCount)
             .ThenBy(static chatter => chatter.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToList();
-    }
-
-    private static BroadcastPlatformRecord ClonePlatform(BroadcastPlatformRecord source)
-    {
-        return new()
-        {
-            Platform = source.Platform,
-            Channel = source.Channel,
-            ChannelId = source.ChannelId,
-            ProjectionSessionId = source.ProjectionSessionId,
-            StreamId = source.StreamId,
-            StartedAt = source.StartedAt,
-            MergedStartedAts = source.MergedStartedAts is null ? null : [.. source.MergedStartedAts],
-            EndedAt = source.EndedAt,
-            Title = source.Title,
-            Game = source.Game,
-            MessageCount = source.MessageCount,
-            ChatterCount = source.ChatterCount,
-            PeakViewers = source.PeakViewers,
-            AverageViewers = source.AverageViewers,
-            Chatters =
-            [
-                .. source.Chatters.Select(static c => new StreamSessionChatter
-                {
-                    UserId = c.UserId,
-                    DisplayName = c.DisplayName,
-                    MessageCount = c.MessageCount,
-                }),
-            ],
-            Segments =
-            [
-                .. source.Segments.Select(static s => new StreamSessionSegment
-                {
-                    StartedAt = s.StartedAt,
-                    EndedAt = s.EndedAt,
-                    Title = s.Title,
-                    Game = s.Game,
-                    MessageCount = s.MessageCount,
-                    PeakViewers = s.PeakViewers,
-                    AverageViewers = s.AverageViewers,
-                }),
-            ],
-            TrackedIntervals = source.TrackedIntervals?
-                .Select(static interval => new StreamSessionInterval
-                {
-                    StartedAt = interval.StartedAt,
-                    EndedAt = interval.EndedAt,
-                })
-                .ToList(),
-        };
     }
 
     private readonly record struct ChannelIdentity(

@@ -2,6 +2,7 @@
 
 public readonly record struct ChannelKey
 {
+    [System.Text.Json.Serialization.JsonConstructor]
     public ChannelKey(StreamingPlatform platform, string channelId)
     {
         if (!Enum.IsDefined(platform))

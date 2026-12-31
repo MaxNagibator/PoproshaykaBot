@@ -6,6 +6,7 @@ using PoproshaykaBot.Core.Infrastructure.Runtime;
 using PoproshaykaBot.Core.Server;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Wpf.Bootstrap;
+using PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
 using Serilog;
 using Serilog.Extensions.Logging;
 using System.Diagnostics;
@@ -15,29 +16,7 @@ namespace PoproshaykaBot.Wpf;
 
 public partial class App
 {
-    private static void FinalizeUpdate()
-    {
-        using var loggerFactory = new SerilogLoggerFactory(Log.Logger);
-        var logger = loggerFactory.CreateLogger(nameof(KeepShell.Updates.UpdateFinalizer));
-
-        try
-        {
-            var executablePath = Environment.ProcessPath;
-
-            if (string.IsNullOrEmpty(executablePath))
-            {
-                return;
-            }
-
-            KeepShell.Updates.UpdateFinalizer.Run(UpdateEnvironment.GetStagingDirectory(executablePath), executablePath, logger);
-        }
-        catch (Exception exception)
-        {
-            HostLog.Error(exception, "Ошибка очистки после обновления");
-        }
-    }
-
-    private static bool ApplyPendingUpdate()
+    private bool ApplyPendingUpdate()
     {
         var executablePath = Environment.ProcessPath;
 
@@ -51,17 +30,41 @@ public partial class App
 
         try
         {
-            return KeepShell.Updates.UpdateApplier.TryApplyPending(
-                UpdateEnvironment.GetStagingDirectory(executablePath),
+            var staging = UpdateEnvironment.GetStagingDirectory(executablePath);
+            if (PendingUpdateStore.Read(staging, logger) is not { } pending)
+            {
+                return false;
+            }
+
+            var relauncher = new ProcessRelauncher(loggerFactory.CreateLogger<ProcessRelauncher>());
+            _updateAttempts?.BeforeSwap(pending);
+            _updateCycle?.BeforeSwap();
+            var applied = UpdateApplier.TryApplyPending(
+                staging,
                 executablePath,
                 UpdateEnvironment.ResolveCurrentVersion(),
-                new KeepShell.Updates.ProcessRelauncher(loggerFactory.CreateLogger<KeepShell.Updates.ProcessRelauncher>()),
+                new RecordedRelauncher(relauncher, _updateAttempts, pending),
                 logger);
+            if (!applied)
+            {
+                _updateAttempts?.Failed(pending);
+            }
+            return applied;
         }
         catch (Exception exception)
         {
             HostLog.Error(exception, "Ошибка применения запланированного обновления");
             return false;
+        }
+    }
+
+    private sealed class RecordedRelauncher(IUpdateRelauncher inner, UpdateAttemptJournal? attempts, PendingUpdate pending)
+        : IUpdateRelauncher
+    {
+        public bool Relaunch(string executablePath, string argument)
+        {
+            attempts?.Swapped(pending);
+            return inner.Relaunch(executablePath, argument);
         }
     }
 
@@ -82,7 +85,8 @@ public partial class App
             return false;
         }
 
-        _runStateStore?.ClearCleanExit();
+        _runStateStore?.ClearCleanExit(reason: AppExitReason.ForcedRestart);
+        (Current as App)?.LogEventBusSubscriptionSummary();
         HostLog.Information("Завершение работы приложения ({Reason}), код выхода {ExitCode}", AppExitReason.ForcedRestart, -1);
         Log.CloseAndFlush();
         Process.GetCurrentProcess().Kill();

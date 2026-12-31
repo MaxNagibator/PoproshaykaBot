@@ -1,4 +1,5 @@
-﻿using KeepShell.Bootstrap;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
+using KeepShell.Bootstrap;
 using KeepShell.Mcp;
 using KeepShell.Services;
 using KeepShell.Services.Modal;
@@ -9,6 +10,7 @@ using KeepShell.Views.Controls;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Platforms;
@@ -30,6 +32,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using KeepShellMcpOptions = KeepShell.Mcp.McpServerOptions;
@@ -48,6 +51,7 @@ public sealed class VisualPagesSmokeTests
     [OneTimeSetUp]
     public void OneTimeSetUp()
     {
+        PackScheme.Ensure();
         _previousMergedDictionaries = Application.Current?.Resources.MergedDictionaries.ToArray();
         _previousThemeKey = ThemeManager.Current?.Key;
         _previousScale = FontScaleManager.Current;
@@ -98,6 +102,45 @@ public sealed class VisualPagesSmokeTests
         ThemeManager.Apply(_previousThemeKey ?? ThemeManager.DefaultLight.Key);
         FontScaleManager.Apply(_previousScale);
         AppScaledSizes.Register(application);
+    }
+
+    [TestCase(typeof(DashboardView))]
+    [TestCase(typeof(MultistreamPageView))]
+    [TestCase(typeof(UserStatisticsPageView))]
+    [TestCase(typeof(StreamHistoryPageView))]
+    [TestCase(typeof(BotPageView))]
+    [TestCase(typeof(CommandsPageView))]
+    [TestCase(typeof(SettingsPageView))]
+    public void PageHost_отдаёт_элементы_автоматизации_только_для_текущей_страницы(Type pageType)
+    {
+        var page = (UserControl)Activator.CreateInstance(pageType)!;
+        var retainedPage = new NavigationItem("Проверяемая страница", default, new AutomationPageContent(page)) { KeepAlive = true };
+        var pageHost = new PageHost { Page = retainedPage };
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetBinding(ContentPresenter.ContentProperty, new Binding(nameof(AutomationPageContent.View)));
+        pageHost.Resources.Add(new DataTemplateKey(typeof(AutomationPageContent)),
+            new DataTemplate(typeof(AutomationPageContent)) { VisualTree = presenter });
+        using var host = VisualTestHost.Show(CreateHostWindow(pageHost), 970, 700);
+        host.Settle();
+        var peer = UIElementAutomationPeer.CreatePeerForElement(pageHost)!;
+        var children = peer.GetChildren();
+        Assert.That(children, Is.Not.Empty);
+
+        pageHost.Page = null;
+        host.Settle();
+
+        Assert.That(page.IsLoaded, Is.True);
+        Assert.That(page.IsVisible, Is.False);
+        Assert.That(peer.GetChildren(), Is.Empty);
+
+        pageHost.Page = retainedPage;
+        host.Settle();
+        Assert.That(peer.GetChildren(), Is.EqualTo(children));
+    }
+
+    private sealed class AutomationPageContent(FrameworkElement view) : ObservableObject
+    {
+        public FrameworkElement View { get; } = view;
     }
 
     [TestCase(1.0)]
@@ -209,6 +252,109 @@ public sealed class VisualPagesSmokeTests
     }
 
     [Test]
+    public async Task AutomaticMessageRulesView_SavesTheExplicitObsDestinationThroughTheEditor()
+    {
+        var directory = Directory.CreateTempSubdirectory("pb-visual-automatic-rules-");
+        try
+        {
+            string FilePath(string name) => Path.Combine(directory.FullName, name);
+            var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, FilePath("settings.json"));
+            var polls = new PollsStore(filePath: FilePath("polls.json"));
+            var store = new AutomaticMessageStore(settings, polls, filePath: FilePath("automatic-messages.json"));
+            var catalog = new ChannelCatalogStore(filePath: FilePath("channels.json"));
+            var education = new ChannelKey(StreamingPlatform.YouTube, "education");
+            catalog.Mutate(data => data.Channels.Add(new()
+            {
+                Platform = education.Platform, ChannelId = education.ChannelId, DisplayName = "Образование",
+                ObsOutputName = "Образовательный эфир", IsConfigured = true,
+            }));
+            var profiles = new BroadcastProfilesStore(filePath: FilePath("profiles.json"));
+            var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+            var targets = new DefaultBroadcastPlatformTargetsProvider();
+            await using var scheduler = new BroadcastScheduler(
+                new BroadcastMessenger(new ChatPlatformRegistry([]), NullLogger<BroadcastMessenger>.Instance),
+                targets, settings, bus, TimeProvider.System, NullLogger<BroadcastScheduler>.Instance, profiles);
+            var vm = new AutomaticMessageRulesViewModel(store, catalog, profiles, scheduler,
+                new FakeUnsavedChangesPrompt { Answer = UnsavedChangesDecision.Discard },
+                new StubDialogService(), settings, polls);
+            vm.Refresh();
+            var view = new AutomaticMessageRulesView { DataContext = vm };
+            using var errors = BindingErrorSink.Attach();
+            errors.Clear();
+            using var host = VisualTestHost.Show(CreateHostWindow(view), 970, 850);
+            host.Settle();
+            Assert.That(vm.Groups.All(group => !group.IsExpanded), Is.True);
+
+            void Invoke(string content)
+            {
+                var button = Descendants<Button>(view).Single(item => Equals(item.Content, content));
+                Assert.That(button.Focusable && KeyboardNavigation.GetIsTabStop(button), Is.True, content);
+                ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)!).Invoke();
+                host.Settle();
+            }
+
+            Invoke("_Добавить правило");
+            Invoke("_Сохранить");
+            Assert.That(vm.Status, Is.EqualTo("Укажите название правила."));
+            ((TextBox)view.FindName("RuleName")).Text = "Приглашение на игровую часть";
+            ((ComboBox)view.FindName("Trigger")).SelectedItem = vm.Events.Single(item => item.Trigger == AutomaticMessageTrigger.ObsOutputStopped);
+            host.Settle();
+            ((ComboBox)view.FindName("Output")).SelectedItem = "Образовательный эфир";
+            ((TextBox)view.FindName("MessageText")).Text = "Продолжение на https://youtube.com/@games";
+            CheckBox Check(string text) => Descendants<CheckBox>(view).Single(item => Equals(item.Content, text));
+            void Toggle(string text)
+            {
+                var check = Check(text);
+                Assert.That(check.Focusable && KeyboardNavigation.GetIsTabStop(check), Is.True, text);
+                ((IToggleProvider)new ToggleButtonAutomationPeer(check).GetPattern(PatternInterface.Toggle)!).Toggle();
+                host.Settle();
+            }
+            Toggle("Основной выход Twitch активен");
+            Toggle("В тот же чат");
+            Toggle("YouTube · Образование");
+            Invoke("_Сохранить");
+
+            var reopened = new AutomaticMessageStore(settings, polls, filePath: FilePath("automatic-messages.json"));
+            var rule = reopened.Load().Rules.Single(item => item.Trigger == AutomaticMessageTrigger.ObsOutputStopped);
+            Assert.Multiple(() =>
+            {
+                Assert.That(rule.Name, Is.EqualTo("Приглашение на игровую часть"));
+                Assert.That(rule.ObsOutputName, Is.EqualTo("Образовательный эфир"));
+                Assert.That(rule.Conditions.RequirePrimaryTwitchOutput, Is.True);
+                Assert.That(rule.Destinations, Is.EqualTo(new[] { new AutomaticMessageDestination(AutomaticMessageDestinationKind.Channel, education) }));
+                Assert.That(vm.Status, Is.EqualTo("Правило сохранено."));
+                Assert.That(errors.Count, Is.Zero, () => errors.Report);
+            });
+
+            var profileId = Guid.NewGuid();
+            profiles.Mutate(data => data.Profiles.Add(new() { Id = profileId, Name = "Игры" }));
+            Invoke("_Копировать");
+            vm.Block = Guid.Empty;
+            vm.ProfileChoices.Single(choice => choice.Value == profileId).IsSelected = true;
+            Invoke("_Сохранить");
+
+            var copied = store.Load().Rules.Single(item => item.Id == vm.Draft!.Id);
+            Assert.That(copied.Id, Is.Not.EqualTo(rule.Id));
+            Assert.That(copied.Destinations, Is.EqualTo(rule.Destinations));
+            Assert.That(copied.AlternativeBlockId, Is.Not.Null);
+            var originalRow = vm.Groups.SelectMany(group => group.Rows).Single(row => row.Rule.Id == rule.Id);
+            vm.OpenCommand.Execute(originalRow);
+            vm.Block = copied.AlternativeBlockId;
+            Invoke("_Сохранить");
+            Invoke("Выше в блоке");
+            vm.FilterProfile = profileId;
+
+            var visible = vm.Groups.Single(group => group.Event.Trigger == AutomaticMessageTrigger.ObsOutputStopped).Rows;
+            Assert.That(visible.Select(row => row.Rule.Id), Is.EqualTo(new[] { rule.Id, copied.Id }));
+            Assert.That(errors.Count, Is.Zero, () => errors.Report);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public void CommandsPageView_управляет_опросом_через_IsVisibleChanged_без_ошибок_привязки()
     {
         var directory = Directory.CreateTempSubdirectory("pb-visual-commands-");
@@ -221,7 +367,7 @@ public sealed class VisualPagesSmokeTests
             var commandStore = new CommandSettingsStore(null, Path.Combine(directory.FullName, "commands.json"));
             var usage = new CommandUsageRepository(TimeProvider.System);
             var processor = new ChatCommandProcessor(
-                [new StubChatCommand("помощь"), new StubChatCommand("баланс")],
+                Enumerable.Range(1, 25).Select(i => new StubChatCommand($"команда{i:D2}")),
                 commandStore,
                 usage,
                 NullLogger<ChatCommandProcessor>.Instance,
@@ -259,12 +405,18 @@ public sealed class VisualPagesSmokeTests
             host.Settle();
             Assert.That(dispatcher.Timers[0].IsRunning, Is.False);
 
+            Assert.That(vm.TrySelect("команда25"), Is.True);
             view.Visibility = Visibility.Visible;
             host.Settle();
 
+            var list = (ListBox)view.FindName("CommandList");
+            var last = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(vm.SelectedRow);
+            var position = last.TranslatePoint(new Point(), list);
             Assert.Multiple(() =>
             {
                 Assert.That(dispatcher.Timers[0].IsRunning, Is.True);
+                Assert.That(position.Y, Is.GreaterThanOrEqualTo(0));
+                Assert.That(position.Y + last.ActualHeight, Is.LessThanOrEqualTo(list.ActualHeight));
                 Assert.That(bindingErrors.Count, Is.Zero, () => bindingErrors.Report);
             });
         }
@@ -325,6 +477,14 @@ public sealed class VisualPagesSmokeTests
             Assert.That(page.NextScheduledSend, Does.Contain("Следующая отправка"));
             var editor = (TextBox)view.FindName("BroadcastMessage");
             var save = (Button)view.FindName("SaveButton");
+            var original = page.ListedBroadcast;
+            rows.SelectedIndex = 1;
+            view.Visibility = Visibility.Collapsed;
+            host.Settle();
+            Assert.That(page.ListedBroadcast, Is.SameAs(original), "Скрытая страница не должна менять выбор отложенным действием");
+            view.Visibility = Visibility.Visible;
+            host.Settle();
+            Assert.That(rows.SelectedItem, Is.SameAs(original));
             rows.SelectedIndex = 1;
             host.Settle();
             ToggleButton Chip(string name) => Descendants<ToggleButton>(choices).Single(button => Equals(button.Content, name));
@@ -529,7 +689,8 @@ public sealed class VisualPagesSmokeTests
             if (!initiallyActive)
             {
                 Assert.That(page.SendNowCommand.CanExecute(null), Is.False);
-                Assert.That(page.SendHint, Does.Contain("на плитке «Рассылка»"));
+                Assert.That(page.SendHint, Does.Contain("отправку по расписанию"));
+                Assert.That(page.CanManageManualSchedule, Is.True);
             }
             page.Enabled = true;
             Assert.That(page.TrySaveDraft(), Is.EqualTo(expectedEnabled));

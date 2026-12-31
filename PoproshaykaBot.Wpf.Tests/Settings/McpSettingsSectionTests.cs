@@ -266,7 +266,7 @@ public sealed class McpSettingsSectionTests
     }
 
     [Test]
-    public void ElevatedMode_DisablesMutationToggle_ExposesEffectiveToken_AndMarksViewInputsSensitive()
+    public void ElevatedMode_MasksSensitiveFieldsUntilRevealed_AndMasksThemAgainWhenHidden()
     {
         var options = CreateOptions();
         var preferences = CreatePreferences(options, enabled: false, isElevated: true);
@@ -296,9 +296,21 @@ public sealed class McpSettingsSectionTests
             Assert.That(vm.DisplayToken, Is.EqualTo(preferences.EffectiveToken));
             Assert.That(vm.DisplayToken, Is.Not.EqualTo(preferences.Token));
             Assert.That(sensitiveBoxes, Has.Length.EqualTo(2));
+            Assert.That(sensitiveBoxes.All(tb => !tb.Text.Contains(vm.DisplayToken, StringComparison.Ordinal)), Is.True);
+        }
+
+        ((CheckBox)view.FindName("RevealMcpToken")).IsChecked = true;
+        ((CheckBox)view.FindName("RevealMcpSnippet")).IsChecked = true;
+        visualHost.Settle();
+        using (Assert.EnterMultipleScope())
+        {
             Assert.That(sensitiveBoxes.Any(tb => string.Equals(tb.Text, vm.DisplayToken, StringComparison.Ordinal)), Is.True);
             Assert.That(sensitiveBoxes.Any(tb => string.Equals(tb.Text, vm.ConnectSnippet, StringComparison.Ordinal)), Is.True);
         }
+
+        view.Visibility = Visibility.Collapsed;
+        visualHost.Settle();
+        Assert.That(sensitiveBoxes.All(tb => !tb.Text.Contains(vm.DisplayToken, StringComparison.Ordinal)), Is.True);
     }
 
     [Test]

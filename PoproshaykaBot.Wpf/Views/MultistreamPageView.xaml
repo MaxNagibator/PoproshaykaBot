@@ -783,89 +783,80 @@
                               AutomationProperties.AutomationId="MultistreamAutomationSection"
                               AutomationProperties.Name="Профили и автоматика"
                               Focusable="False"
-                              Visibility="{Binding IsAutomationSelected, Converter={StaticResource BoolToVisibility}}">
+                              Visibility="{Binding IsAutomationSelected, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                         <GroupBox.Template>
                             <ControlTemplate TargetType="GroupBox">
-                                <ContentPresenter />
+                                <StackPanel>
+                                    <DockPanel MinHeight="36" Margin="0,0,0,12">
+                                        <Border DockPanel.Dock="Right"
+                                                CornerRadius="{DynamicResource Radius.S}"
+                                                BorderThickness="1"
+                                                Padding="8,4"
+                                                VerticalAlignment="Center"
+                                                Margin="12,0,0,0"
+                                                Visibility="{Binding HasAutosaveStatus, Converter={StaticResource BoolToVisibility}}"
+                                                keepshell:SeverityBrushBehavior.SoftBackground="{Binding AutosaveSeverity}"
+                                                keepshell:SeverityBrushBehavior.BorderBrush="{Binding AutosaveSeverity}">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Ellipse Width="6"
+                                                         Height="6"
+                                                         VerticalAlignment="Center"
+                                                         Margin="0,0,6,0"
+                                                         keepshell:SeverityBrushBehavior.Fill="{Binding AutosaveSeverity}" />
+                                                <TextBlock Text="{Binding AutosaveStatusText}"
+                                                           FontSize="{DynamicResource Font.Size.S}"
+                                                           TextWrapping="NoWrap"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           MaxWidth="320"
+                                                           VerticalAlignment="Center"
+                                                           keepshell:SeverityBrushBehavior.Foreground="{Binding AutosaveSeverity}" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="Профили и автоматика"
+                                                       AutomationProperties.HeadingLevel="Level2"
+                                                       Foreground="{DynamicResource Fg.Primary}"
+                                                       FontSize="{DynamicResource Font.Size.XL}"
+                                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <ListBox x:Name="AutomationTabsList"
+                                             Style="{StaticResource ListBox.Segmented}"
+                                             HorizontalAlignment="Left"
+                                             Margin="0,0,0,14"
+                                             ItemsSource="{Binding AutomationTabOptions}"
+                                             SelectedValuePath="Tab"
+                                             SelectedValue="{Binding SelectedAutomationTab, Mode=TwoWay}"
+                                             AutomationProperties.Name="Вкладки автоматики">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
+                                                <Setter Property="AutomationProperties.AutomationId" Value="{Binding AutomationId}" />
+                                                <Setter Property="Padding" Value="{DynamicResource Padding.Control.Compact}" />
+                                                <Setter Property="MinHeight" Value="{DynamicResource Control.Height.Compact}" />
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                    </ListBox>
+
+                                    <ItemsControl ItemsSource="{Binding ProfilesBlocks}"
+                                                  ItemTemplate="{StaticResource SettingsBlockTemplate}"
+                                                  Focusable="False"
+                                                  Visibility="{Binding IsProfilesTabSelected, Converter={StaticResource BoolToVisibility}}" />
+
+                                    <ItemsControl ItemsSource="{Binding LifecycleAndBroadcastBlocks}"
+                                                  ItemTemplate="{StaticResource SettingsBlockTemplate}"
+                                                  Focusable="False"
+                                                  Visibility="{Binding IsAutomationTabSelected, Converter={StaticResource BoolToVisibility}}" />
+
+                                    <ItemsControl ItemsSource="{Binding ChannelGroupsBlocks}"
+                                                  ItemTemplate="{StaticResource SettingsBlockTemplate}"
+                                                  Focusable="False"
+                                                  Visibility="{Binding IsGroupsTabSelected, Converter={StaticResource BoolToVisibility}}" />
+                                </StackPanel>
                             </ControlTemplate>
                         </GroupBox.Template>
-                        <StackPanel>
-                            <DockPanel MinHeight="36" Margin="0,0,0,12">
-                                <Border DockPanel.Dock="Right"
-                                        CornerRadius="{DynamicResource Radius.S}"
-                                        BorderThickness="1"
-                                        Padding="8,4"
-                                        VerticalAlignment="Center"
-                                        Margin="12,0,0,0"
-                                        Visibility="{Binding HasAutosaveStatus, Converter={StaticResource BoolToVisibility}}"
-                                        keepshell:SeverityBrushBehavior.SoftBackground="{Binding AutosaveSeverity}"
-                                        keepshell:SeverityBrushBehavior.BorderBrush="{Binding AutosaveSeverity}">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Ellipse Width="6"
-                                                 Height="6"
-                                                 VerticalAlignment="Center"
-                                                 Margin="0,0,6,0"
-                                                 keepshell:SeverityBrushBehavior.Fill="{Binding AutosaveSeverity}" />
-                                        <TextBlock Text="{Binding AutosaveStatusText}"
-                                                   FontSize="{DynamicResource Font.Size.S}"
-                                                   TextWrapping="NoWrap"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   MaxWidth="320"
-                                                   VerticalAlignment="Center"
-                                                   keepshell:SeverityBrushBehavior.Foreground="{Binding AutosaveSeverity}" />
-                                    </StackPanel>
-                                </Border>
-
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="Профили и автоматика"
-                                               AutomationProperties.HeadingLevel="Level2"
-                                               Foreground="{DynamicResource Fg.Primary}"
-                                               FontSize="{DynamicResource Font.Size.XL}"
-                                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="· Профили трансляции, рассылка, автозапуск и группы каналов"
-                                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
-                                               Foreground="{DynamicResource Fg.Muted}"
-                                               FontSize="{DynamicResource Font.Size.S}"
-                                               TextTrimming="CharacterEllipsis"
-                                               TextWrapping="NoWrap"
-                                               Margin="10,0,0,0"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-                            </DockPanel>
-
-                            <ListBox x:Name="AutomationTabsList"
-                                     Style="{StaticResource ListBox.Segmented}"
-                                     HorizontalAlignment="Left"
-                                     Margin="0,0,0,14"
-                                     ItemsSource="{Binding AutomationTabOptions}"
-                                     SelectedValuePath="Tab"
-                                     SelectedValue="{Binding SelectedAutomationTab, Mode=TwoWay}"
-                                     AutomationProperties.Name="Вкладки автоматики">
-                                <ListBox.ItemContainerStyle>
-                                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
-                                        <Setter Property="AutomationProperties.AutomationId" Value="{Binding AutomationId}" />
-                                        <Setter Property="Padding" Value="{DynamicResource Padding.Control.Compact}" />
-                                        <Setter Property="MinHeight" Value="{DynamicResource Control.Height.Compact}" />
-                                    </Style>
-                                </ListBox.ItemContainerStyle>
-                            </ListBox>
-
-                            <ItemsControl ItemsSource="{Binding ProfilesBlocks}"
-                                          ItemTemplate="{StaticResource SettingsBlockTemplate}"
-                                          Focusable="False"
-                                          Visibility="{Binding IsProfilesTabSelected, Converter={StaticResource BoolToVisibility}}" />
-
-                            <ItemsControl ItemsSource="{Binding LifecycleAndBroadcastBlocks}"
-                                          ItemTemplate="{StaticResource SettingsBlockTemplate}"
-                                          Focusable="False"
-                                          Visibility="{Binding IsAutomationTabSelected, Converter={StaticResource BoolToVisibility}}" />
-
-                            <ItemsControl ItemsSource="{Binding ChannelGroupsBlocks}"
-                                          ItemTemplate="{StaticResource SettingsBlockTemplate}"
-                                          Focusable="False"
-                                          Visibility="{Binding IsGroupsTabSelected, Converter={StaticResource BoolToVisibility}}" />
-                        </StackPanel>
                     </GroupBox>
                 </StackPanel>
             </Grid>

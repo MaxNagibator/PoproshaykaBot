@@ -1,7 +1,6 @@
 ﻿using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -51,61 +50,29 @@ internal sealed class YouTubeRestLiveChatSendClient(
                 new(liveChatId, TextMessageEventType, new(messageText)));
             var requestJson = JsonSerializer.Serialize(payload, JsonOptions);
 
-            using var content = new StringContent(requestJson, Encoding.UTF8, "application/json");
-            HttpResponseMessage response;
-
+            using var request = new HttpRequestMessage(HttpMethod.Post, InsertUri)
+            {
+                Content = new StringContent(requestJson, Encoding.UTF8, "application/json"),
+            };
             try
             {
-                response = await client.PostAsync(InsertUri, content, cancellationToken).ConfigureAwait(false);
-            }
-            catch (HttpRequestException ex)
-            {
-                lease.Commit();
-                throw YouTubeErrorClassifier.FromTransportException(ex, OperationName);
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                lease.Commit();
-                throw YouTubeErrorClassifier.FromTransportException(ex, OperationName);
-            }
-
-            using (response)
-            {
-                string body;
-
-                try
-                {
-                    body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (HttpRequestException ex)
-                {
-                    lease.Commit();
-                    throw YouTubeErrorClassifier.FromTransportException(ex, OperationName);
-                }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    lease.Commit();
-                    throw YouTubeErrorClassifier.FromTransportException(ex, OperationName);
-                }
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    var apiException = YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, OperationName);
-
-                    if (apiException.Kind == YouTubeApiErrorKind.QuotaExceeded)
-                    {
-                        quotaGovernor.MarkExhaustedFromServer(role);
-                    }
-                    else if (response.StatusCode != HttpStatusCode.Unauthorized)
-                    {
-                        lease.Commit();
-                    }
-
-                    throw apiException;
-                }
-
-                lease.Commit();
+                var body = await YouTubeApiRead.SendForStringAsync(client, request, OperationName, lease, cancellationToken)
+                    .ConfigureAwait(false);
                 return ParseSuccessResponse(body);
+            }
+            catch (YouTubeApiException ex) when (ex.Kind == YouTubeApiErrorKind.QuotaExceeded && lease.IsCommitted)
+            {
+                lease.MarkExhaustedFromServer();
+                throw new YouTubeApiException(ex.Kind, ex.Message, ex.Reason, ex.StatusCode, ex.InnerException)
+                {
+                    QuotaExhaustionRecorded = true,
+                };
+            }
+            catch (YouTubeApiException ex) when (ex.Kind is YouTubeApiErrorKind.Transient or YouTubeApiErrorKind.TransportUnsupported)
+            {
+                // Запрос записи мог дойти до сервера даже без ответа.
+                lease.Commit(OperationName);
+                throw;
             }
         }
     }

@@ -2,7 +2,8 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
              xmlns:overlayMedia="clr-namespace:PoproshaykaBot.Wpf.Views.Controls"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:PoproshaykaBot.Wpf.Views">
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -21,7 +22,15 @@
             </CollectionViewSource>
         </ResourceDictionary>
     </UserControl.Resources>
-    <Grid>
+    <DockPanel>
+        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8" Visibility="{Binding RuleEditor, Converter={StaticResource NullToVisibility}}">
+            <Button Content="Правила" Command="{Binding OpenRulesCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,0" />
+            <Button Content="Управление расписанием" Command="{Binding OpenScheduleCommand}" Style="{StaticResource Button.Secondary}" />
+        </WrapPanel>
+        <Grid>
+            <local:AutomaticMessageRulesView DataContext="{Binding RuleEditor}"
+                    Visibility="{Binding DataContext.ShowRuleEditor, RelativeSource={RelativeSource AncestorType=local:AutoMessagesPageView}, Converter={StaticResource BoolToVisibility}}" />
+            <Grid Visibility="{Binding ShowRuleEditor, Converter={StaticResource InverseBoolToVisibility}}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="1.25*" MinWidth="195" MaxWidth="295" />
             <ColumnDefinition Width="12" />
@@ -63,13 +72,14 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                 </StackPanel>
-                <TextBlock DockPanel.Dock="Top" Text="Другие автосообщения" Margin="0,12,0,4" Style="{StaticResource Broadcast.Hint}" />
+                <TextBlock DockPanel.Dock="Top" Text="Другие автосообщения" Margin="0,12,0,4" Style="{StaticResource Broadcast.Hint}"
+                           Visibility="{Binding IsLegacyOnly, Converter={StaticResource BoolToVisibility}}" />
                 <ListBox x:Name="RulesList"
                          ItemsSource="{Binding Source={StaticResource GroupedRules}}"
                          SelectedItem="{Binding SelectedOtherOption, Mode=TwoWay}"
                          SelectionChanged="OnRuleSelectionChanged"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                         AutomationProperties.Name="Правила автоматических сообщений">
+                         AutomationProperties.Name="Правила автоматических сообщений" Visibility="{Binding IsLegacyOnly, Converter={StaticResource BoolToVisibility}}">
                     <ListBox.GroupStyle>
                         <GroupStyle>
                             <GroupStyle.ContainerStyle>
@@ -240,6 +250,12 @@
                                     <TextBlock Grid.Column="1" Text="{Binding SendHint}" Style="{StaticResource Broadcast.Hint}" VerticalAlignment="Center" Margin="10,0,0,0"
                                                Visibility="{Binding SendHint, Converter={StaticResource NullToVisibility}}" />
                                 </Grid>
+                                <Button Content="Запустить рассылку…"
+                                        Command="{Binding StartManualScheduleCommand}"
+                                        Style="{StaticResource Button.Secondary}"
+                                        HorizontalAlignment="Left"
+                                        Margin="0,0,0,8"
+                                        Visibility="{Binding CanManageManualSchedule, Converter={StaticResource BoolToVisibility}}" />
                                 <TextBlock Text="{Binding LastDispatch}" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="{Binding LastDispatch, Converter={StaticResource NullToVisibility}}" />
                                 <WrapPanel>
                                     <CheckBox Content="Включить в расписание" IsChecked="{Binding SelectedBroadcast.Enabled}" Margin="0,0,14,4" Style="{StaticResource CheckBox.Default}" />
@@ -286,15 +302,7 @@
                                TextWrapping="Wrap"
                                Margin="0,0,0,6"
                                Visibility="{Binding Notice, Converter={StaticResource NullToVisibility}}" />
-                    <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
-                            <Button Content="Вернуть стандартные" Command="{Binding RestoreDefaultsCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,0"
-                                    Visibility="{Binding CanRestoreDefaults, Converter={StaticResource BoolToVisibility}}" />
-                            <Button Content="Отменить изменения" Command="{Binding RevertCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,0" />
-                            <Button x:Name="SaveButton" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}" Style="{StaticResource Button.Primary}" />
-                        </WrapPanel>
-                        <TextBlock VerticalAlignment="Center" Margin="0,0,6,0" Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Margin="0,0,0,6" Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource Broadcast.Hint}">
                                     <Setter Property="Text" Value="Нет несохранённых изменений" />
@@ -302,9 +310,16 @@
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
-                    </Grid>
+                    <WrapPanel HorizontalAlignment="Right">
+                        <Button Content="Вернуть стандартные" Command="{Binding RestoreDefaultsCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,4"
+                                Visibility="{Binding CanRestoreDefaults, Converter={StaticResource BoolToVisibility}}" />
+                        <Button Content="Отменить изменения" Command="{Binding RevertCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,4" />
+                        <Button x:Name="SaveButton" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}" Style="{StaticResource Button.Primary}" Margin="0,0,0,4" />
+                    </WrapPanel>
                 </StackPanel>
             </Grid>
         </Border>
-    </Grid>
+            </Grid>
+        </Grid>
+    </DockPanel>
 </UserControl>

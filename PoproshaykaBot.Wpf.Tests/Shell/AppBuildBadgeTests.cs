@@ -1,4 +1,5 @@
 ﻿using KeepShell.Bootstrap;
+using KeepShell.Localization;
 using KeepShell.Updates;
 using PoproshaykaBot.Wpf.Bootstrap;
 
@@ -8,6 +9,8 @@ namespace PoproshaykaBot.Wpf.Tests.Shell;
 public class AppBuildBadgeTests
 {
     private const string Folder = @"C:\Sources\PoproshaykaBot\publish\Wpf";
+
+    private static bool IsRussian => UiLanguage.Culture.TwoLetterISOLanguageName == "ru";
 
     private static readonly DateTimeOffset Built = new(
         2026,
@@ -29,7 +32,7 @@ public class AppBuildBadgeTests
         {
             Assert.That(badge.Value, Is.EqualTo(AppInfo.Version));
             Assert.That(badge.Tooltip, Does.Contain(hint));
-            Assert.That(badge.Tooltip, Does.Contain($"{BuildBadge.FolderPrefix} {Folder}"));
+            Assert.That(badge.Tooltip, Does.Contain($"{(IsRussian ? "запущена из" : "running from")} {Folder}"));
         });
     }
 
@@ -55,8 +58,8 @@ public class AppBuildBadgeTests
         {
             Assert.That(badge.Value, Is.EqualTo("3.2.1+abc1234"));
             Assert.That(badge.Tooltip, Does.StartWith("3.2.1+abc1234def5678"));
-            Assert.That(badge.Tooltip, Does.Contain($"{BuildBadge.BuiltPrefix} 20.09.2026 14:33"));
-            Assert.That(badge.Tooltip, Does.Contain($"{BuildBadge.FolderPrefix} {Folder}"));
+            Assert.That(badge.Tooltip, Does.Contain($"{(IsRussian ? "собрана" : "built")} 20.09.2026 14:33"));
+            Assert.That(badge.Tooltip, Does.Contain(Folder));
         });
     }
 
@@ -67,8 +70,8 @@ public class AppBuildBadgeTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(badge.Value, Is.EqualTo($"3.2.1+abc1234, {BuildBadge.DirtyMark}"));
-            Assert.That(badge.Tooltip, Does.Contain(BuildBadge.DirtyHint));
+            Assert.That(badge.Value, Is.EqualTo(IsRussian ? "3.2.1+abc1234, изменено" : "3.2.1+abc1234, modified"));
+            Assert.That(badge.Tooltip, Does.Contain(IsRussian ? "из изменённого дерева" : "from a modified working tree"));
         });
     }
 

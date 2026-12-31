@@ -5,6 +5,15 @@ namespace PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
 
 public static class DiagnosticsFormat
 {
+    public static string Describe(ObsConnectionFailure? failure) => failure switch
+    {
+        ObsConnectionFailure.None => "нет",
+        ObsConnectionFailure.Interrupted => "ожидание прервано",
+        ObsConnectionFailure.Network => "ошибка сети",
+        ObsConnectionFailure.WebSocket => "ошибка WebSocket",
+        ObsConnectionFailure.Other => "другая ошибка",
+        _ => Unset,
+    };
     public const string Unset = "–";
 
     private const decimal SizeUnit = 1024m;

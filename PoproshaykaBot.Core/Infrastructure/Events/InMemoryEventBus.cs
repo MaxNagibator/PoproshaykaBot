@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.Logging;
+using PoproshaykaBot.Core.Diagnostics;
 using System.Diagnostics;
 
 namespace PoproshaykaBot.Core.Infrastructure.Events;
@@ -11,12 +12,26 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
     private readonly Lock _syncLock = new();
     private readonly AsyncLocal<PublishScope?> _currentScope = new();
     private readonly EventBusMetrics _metrics = metrics ?? new();
+    private int _subscriptionSummaryLogged;
+
+    public void LogSubscriptionSummary()
+    {
+        if (Interlocked.Exchange(ref _subscriptionSummaryLogged, 1) != 0)
+        {
+            return;
+        }
+
+        var (added, removed, remaining) = _metrics.CaptureSubscriptions();
+        logger.LogInformation("Подписки шины за сеанс: зарегистрировано {Added}, снято {Removed}, осталось {Remaining}",
+            added, removed, remaining);
+    }
 
     public async Task PublishAsync<TEvent>(TEvent @event, CancellationToken cancellationToken = default)
         where TEvent : IEvent
     {
         var eventTypeName = typeof(TEvent).Name;
         var startedAt = Stopwatch.GetTimestamp();
+        var startedAtUtc = DateTimeOffset.UtcNow;
         HandlerRegistration[] snapshot;
 
         lock (_syncLock)
@@ -29,13 +44,16 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
         if (snapshot.Length == 0)
         {
             logger.LogTrace("Нет подписчиков для события {EventType}", eventTypeName);
-            _metrics.RecordPublish(eventTypeName, Stopwatch.GetElapsedTime(startedAt), DateTimeOffset.UtcNow);
+            _metrics.RecordPublish(eventTypeName, Stopwatch.GetElapsedTime(startedAt), DateTimeOffset.UtcNow,
+                startedAtUtc, [], 0);
             return;
         }
 
         logger.LogTrace("Публикация события {EventType} для {HandlerCount} подписчиков", eventTypeName, snapshot.Length);
 
         var scope = new PublishScope();
+        var timings = new EventHandlerTiming[snapshot.Length];
+        var handlerCount = 0;
         var previousScope = _currentScope.Value;
         _currentScope.Value = scope;
 
@@ -43,9 +61,19 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
         {
             foreach (var registration in snapshot)
             {
+                var handlerStartedAtUtc = DateTimeOffset.UtcNow;
+                var handlerStartedAt = Stopwatch.GetTimestamp();
                 try
                 {
-                    await registration.Invoker(@event!, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await registration.Invoker(@event!, cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        timings[handlerCount++] = new(registration.Name, handlerStartedAtUtc,
+                            Stopwatch.GetElapsedTime(handlerStartedAt));
+                    }
                 }
                 catch (OperationCanceledException ex) when (ex.CancellationToken == cancellationToken)
                 {
@@ -64,7 +92,8 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
         finally
         {
             _currentScope.Value = previousScope;
-            _metrics.RecordPublish(eventTypeName, Stopwatch.GetElapsedTime(startedAt), DateTimeOffset.UtcNow);
+            _metrics.RecordPublish(eventTypeName, Stopwatch.GetElapsedTime(startedAt), DateTimeOffset.UtcNow,
+                startedAtUtc, timings, handlerCount);
             StartContinuations(scope, eventTypeName);
         }
     }
@@ -115,7 +144,10 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
     private Subscription SubscribeCore<TEvent>(object key, Func<object, CancellationToken, Task> invoker)
         where TEvent : IEvent
     {
-        var registration = new HandlerRegistration(key, invoker);
+        var name = key is Delegate callback
+            ? $"{callback.Method.DeclaringType?.FullName}.{callback.Method.Name}"
+            : key.GetType().FullName ?? key.GetType().Name;
+        var registration = new HandlerRegistration(name, invoker);
 
         lock (_syncLock)
         {
@@ -128,7 +160,8 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
             registrations.Add(registration);
         }
 
-        logger.LogDebug("Добавлена подписка на событие {EventType}", typeof(TEvent).Name);
+        _metrics.RecordSubscriptionAdded();
+        logger.LogTrace("Добавлена подписка на событие {EventType}", typeof(TEvent).Name);
 
         return new(() =>
         {
@@ -140,7 +173,8 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
                 }
             }
 
-            logger.LogDebug("Удалена подписка на событие {EventType}", typeof(TEvent).Name);
+            _metrics.RecordSubscriptionRemoved();
+            logger.LogTrace("Удалена подписка на событие {EventType}", typeof(TEvent).Name);
         });
     }
 
@@ -227,5 +261,5 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
         }
     }
 
-    private sealed record HandlerRegistration(object Key, Func<object, CancellationToken, Task> Invoker);
+    private sealed record HandlerRegistration(string Name, Func<object, CancellationToken, Task> Invoker);
 }

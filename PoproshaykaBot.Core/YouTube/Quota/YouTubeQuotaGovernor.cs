@@ -15,8 +15,18 @@ internal sealed class YouTubeQuotaGovernor(
 {
     private readonly Lock _sync = new();
     private readonly Dictionary<string, BucketState> _buckets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, BucketState> _previous = new(StringComparer.OrdinalIgnoreCase);
     private bool _hydratedFromStore;
     private long _snapshotSequence;
+    private int _duplicateWrites;
+    private int _sendRetryAfterResponses;
+    private int _sendsExpiringBeforeRetry;
+
+    public void RecordDuplicateWrite() => Interlocked.Increment(ref _duplicateWrites);
+
+    public void RecordSendRetryAfter() => Interlocked.Increment(ref _sendRetryAfterResponses);
+
+    public void RecordSendExpiryBeforeRetry() => Interlocked.Increment(ref _sendsExpiringBeforeRetry);
 
     public bool CanAfford(YouTubeQuotaPriority priority, int cost)
     {
@@ -172,12 +182,25 @@ internal sealed class YouTubeQuotaGovernor(
                 bucket.ExhaustedByServer,
                 store.Reliability,
                 store.CanWriteFile,
-                BuildCategoryUnitsSnapshotLocked(bucket));
+                BuildCategoryUnitsSnapshotLocked(bucket),
+                bucket.LastChangeUtc,
+                _previous.TryGetValue(projectKey, out var previous)
+                    && previous.PacificDate.DayNumber == window.PacificDate.DayNumber - 1
+                    ? new YouTubeQuotaDay(previous.PacificDate, previous.DailyBudget, previous.CommittedUnits,
+                        previous.BotCommittedUnits, previous.BroadcasterCommittedUnits, previous.ExhaustedByServer,
+                        previous.LastChangeUtc, BuildCategoryUnitsSnapshotLocked(previous), previous.CopyMethods())
+                    : null,
+                bucket.CopyMethods(),
+                Volatile.Read(ref _duplicateWrites),
+                Volatile.Read(ref _sendRetryAfterResponses),
+                Volatile.Read(ref _sendsExpiringBeforeRetry));
         }
     }
 
-    internal void Commit(string projectKey, DateOnly leaseDate, PlatformAuthRole role, YouTubeQuotaCategory category, int cost)
+    internal void Commit(string projectKey, DateOnly leaseDate, PlatformAuthRole role, YouTubeQuotaCategory category,
+        int reserved, string? method, bool minimumOnly)
     {
+        var cost = minimumOnly ? 1 : reserved;
         EnsureHydrated();
 
         var settings = settingsStore.Load();
@@ -195,10 +218,16 @@ internal sealed class YouTubeQuotaGovernor(
 
             if (bucket.PacificDate == leaseDate)
             {
-                bucket.ReservedUnits = Math.Max(0, bucket.ReservedUnits - cost);
+                bucket.ReservedUnits = Math.Max(0, bucket.ReservedUnits - reserved);
             }
 
             bucket.CommittedUnits += cost;
+            if (method is not null)
+            {
+                var usage = bucket.Methods.GetValueOrDefault(method);
+                bucket.Methods[method] = new((usage?.Calls ?? 0) + 1, (usage?.Units ?? 0) + cost,
+                    (usage?.MinimumCostCalls ?? 0) + (minimumOnly ? 1 : 0));
+            }
 
             if (role == PlatformAuthRole.Bot)
             {
@@ -246,7 +275,14 @@ internal sealed class YouTubeQuotaGovernor(
                 return;
             }
 
-            foreach (var (key, record) in loaded.Projects)
+            Restore(loaded.Projects, _buckets);
+            Restore(loaded.PreviousProjects, _previous);
+            _hydratedFromStore = true;
+        }
+
+        static void Restore(Dictionary<string, YouTubeQuotaProjectRecord> records, Dictionary<string, BucketState> target)
+        {
+            foreach (var (key, record) in records)
             {
                 if (!DateOnly.TryParseExact(
                         record.PacificDate,
@@ -283,10 +319,26 @@ internal sealed class YouTubeQuotaGovernor(
                     }
                 }
 
-                _buckets[key] = bucketState;
-            }
+                if (record.Methods is not null)
+                {
+                    var remaining = record.CommittedUnits;
+                    foreach (var (method, usage) in record.Methods)
+                    {
+                        if (usage is { Calls: > 0 } && usage.Calls <= usage.Units && usage.Units <= remaining
+                            && method is "channels.list" or "liveBroadcasts.list" or "videos.list" or "liveBroadcasts.update"
+                                or "liveChatMessages.list" or "liveChatMessages.streamList" or "liveChatMessages.insert"
+                                or "liveChatMessages.insert (poll)" or "liveChatMessages.transition"
+                                or "liveChatMessages.delete" or "liveChatBans.insert")
+                        {
+                            bucketState.Methods[method] = usage.MinimumCostCalls >= 0 && usage.MinimumCostCalls <= usage.Calls
+                                ? usage : usage with { MinimumCostCalls = 0 };
+                            remaining -= usage.Units;
+                        }
+                    }
+                }
 
-            _hydratedFromStore = true;
+                target[key] = bucketState;
+            }
         }
     }
 
@@ -312,15 +364,17 @@ internal sealed class YouTubeQuotaGovernor(
 
         if (bucket.PacificDate != currentPacificDate)
         {
-            bucket.PacificDate = currentPacificDate;
-            bucket.DailyBudget = dailyBudget;
-            bucket.CommittedUnits = 0;
-            bucket.BotCommittedUnits = 0;
-            bucket.BroadcasterCommittedUnits = 0;
-            bucket.CategoryUnits.Clear();
-            bucket.ReservedUnits = 0;
-            bucket.ExhaustedByServer = false;
-            bucket.ExhaustedWarningLogged = false;
+            if (bucket.PacificDate.DayNumber == currentPacificDate.DayNumber - 1 && bucket.HasUsage)
+            {
+                _previous[projectKey] = bucket;
+            }
+            else
+            {
+                _previous.Remove(projectKey);
+            }
+
+            bucket = new() { PacificDate = currentPacificDate, DailyBudget = dailyBudget };
+            _buckets[projectKey] = bucket;
             rolledOver = true;
         }
         else
@@ -335,12 +389,16 @@ internal sealed class YouTubeQuotaGovernor(
     {
         var doc = YouTubeQuotaDocument.CreateEmpty();
 
-        foreach (var (key, bucket) in _buckets)
+        CopyUsage(_buckets, doc.Projects);
+        CopyUsage(_previous, doc.PreviousProjects);
+        return doc;
+    }
+
+    private static void CopyUsage(Dictionary<string, BucketState> buckets, Dictionary<string, YouTubeQuotaProjectRecord> target)
+    {
+        foreach (var (key, bucket) in buckets)
         {
-            if (bucket.CommittedUnits == 0
-                && !bucket.ExhaustedByServer
-                && bucket.BotCommittedUnits == 0
-                && bucket.BroadcasterCommittedUnits == 0)
+            if (!bucket.HasUsage)
             {
                 continue;
             }
@@ -358,7 +416,7 @@ internal sealed class YouTubeQuotaGovernor(
                 }
             }
 
-            doc.Projects[key] = new()
+            target[key] = new()
             {
                 PacificDate = bucket.PacificDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 DailyBudget = bucket.DailyBudget,
@@ -366,12 +424,11 @@ internal sealed class YouTubeQuotaGovernor(
                 BotCommittedUnits = bucket.BotCommittedUnits,
                 BroadcasterCommittedUnits = bucket.BroadcasterCommittedUnits,
                 CategoryUnits = categoryUnits,
+                Methods = bucket.CopyMethods(),
                 ExhaustedByServer = bucket.ExhaustedByServer,
                 UpdatedAtUtc = bucket.UpdatedAtUtc,
             };
         }
-
-        return doc;
     }
 
     private static Dictionary<YouTubeQuotaCategory, int> BuildCategoryUnitsSnapshotLocked(BucketState bucket)
@@ -402,6 +459,11 @@ internal sealed class YouTubeQuotaGovernor(
 
         public Dictionary<YouTubeQuotaCategory, int> CategoryUnits { get; } = [];
 
+        public Dictionary<string, YouTubeMethodUsage> Methods { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, YouTubeMethodUsage>? CopyMethods() =>
+            Methods.Count == 0 ? null : new(Methods, StringComparer.Ordinal);
+
         public int ReservedUnits { get; set; }
 
         public bool ExhaustedByServer { get; set; }
@@ -409,5 +471,9 @@ internal sealed class YouTubeQuotaGovernor(
         public bool ExhaustedWarningLogged { get; set; }
 
         public DateTimeOffset UpdatedAtUtc { get; set; }
+
+        public DateTimeOffset? LastChangeUtc => UpdatedAtUtc == default ? null : UpdatedAtUtc.ToUniversalTime();
+
+        public bool HasUsage => CommittedUnits != 0 || ExhaustedByServer || BotCommittedUnits != 0 || BroadcasterCommittedUnits != 0;
     }
 }

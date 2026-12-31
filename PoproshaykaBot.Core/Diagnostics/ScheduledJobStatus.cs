@@ -7,4 +7,7 @@ public sealed record ScheduledJobStatus(
     DateTimeOffset? LastRunAt,
     string? LastError,
     bool? IsActive = null,
-    int? SentCount = null);
+    int? SentCount = null,
+    Guid? RuleId = null,
+    string? Title = null,
+    string? Delivery = null);

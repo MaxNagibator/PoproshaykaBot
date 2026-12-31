@@ -37,9 +37,13 @@ public sealed class EventSubDiagnosticsCardViewModel(DiagnosticsSnapshotPublishe
                 Hint = Attempts(session) ?? Explain(session.State),
             });
 
-            rows.Add(new($"События {name}", DiagnosticsFormat.Ago(session.LastMessageAt, snapshot.CapturedAt))
+            rows.Add(new($"Keepalive {name}", DiagnosticsFormat.Ago(session.LastKeepaliveAt, snapshot.CapturedAt))
             {
-                Hint = DiagnosticsFormat.Moment(session.LastMessageAt),
+                Hint = DiagnosticsFormat.Moment(session.LastKeepaliveAt),
+            });
+            rows.Add(new($"События {name}", DiagnosticsFormat.Ago(session.LastNotificationAt, snapshot.CapturedAt))
+            {
+                Hint = DiagnosticsFormat.Moment(session.LastNotificationAt),
             });
 
             state = DiagnosticsFormat.Worst(state, DiagnosticsFormat.ToCardState(session.State));

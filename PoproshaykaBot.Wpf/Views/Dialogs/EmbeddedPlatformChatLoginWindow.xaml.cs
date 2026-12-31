@@ -3,20 +3,14 @@ using Microsoft.Web.WebView2.Core;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels.Dialogs;
 using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Interop;
-using System.Windows.Media;
 
 namespace PoproshaykaBot.Wpf.Views.Dialogs;
 
-public partial class EmbeddedPlatformChatLoginWindow : Window
+public partial class EmbeddedPlatformChatLoginWindow : EmbeddedBrowserWindow
 {
-    private const int MonitorDefaultToNearest = 2;
-
     private readonly EmbeddedPlatformChatLoginDialogViewModel _viewModel;
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly WebViewThemeBackground _themeBackground;
 
     private bool _initialized;
     private bool _tornDown;
@@ -28,55 +22,13 @@ public partial class EmbeddedPlatformChatLoginWindow : Window
         _viewModel = viewModel;
         DataContext = viewModel;
 
-        WindowChromeTheming.Attach(this);
-
         _viewModel.CloseRequested += OnCloseRequested;
 
         Loaded += OnLoaded;
         Closing += OnClosing;
         Closed += OnClosed;
         Dispatcher.ShutdownStarted += OnShutdownStarted;
-        _themeBackground = WebViewThemeBackground.Attach(WebView, syncPreferredColorScheme: true);
-    }
-
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        ApplyOwnerMonitorBounds();
-    }
-
-    private void ApplyOwnerMonitorBounds()
-    {
-        if (PresentationSource.FromVisual(this) is not HwndSource source)
-        {
-            return;
-        }
-
-        var anchor = Owner is null ? IntPtr.Zero : new WindowInteropHelper(Owner).Handle;
-        var monitor = MonitorFromWindow(anchor == IntPtr.Zero ? source.Handle : anchor, MonitorDefaultToNearest);
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-
-        if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info))
-        {
-            return;
-        }
-
-        var transform = source.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
-        var work = transform.Transform(new Vector(info.WorkRight - info.WorkLeft, info.WorkBottom - info.WorkTop));
-
-        if (work.X > 0)
-        {
-            var maxWidth = Math.Floor(work.X);
-            SetCurrentValue(MaxWidthProperty, maxWidth);
-            SetCurrentValue(MinWidthProperty, Math.Min(MinWidth, maxWidth));
-        }
-
-        if (work.Y > 0)
-        {
-            var maxHeight = Math.Floor(work.Y);
-            SetCurrentValue(MaxHeightProperty, maxHeight);
-            SetCurrentValue(MinHeightProperty, Math.Min(MinHeight, maxHeight));
-        }
+        AttachBrowser(WebView);
     }
 
     private static void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
@@ -193,26 +145,7 @@ public partial class EmbeddedPlatformChatLoginWindow : Window
         var descriptor = _viewModel.Descriptor;
         try
         {
-            var environment = await WebView2EnvironmentFactory.CreateAsync(
-                descriptor.UserDataFolder,
-                _viewModel.Logger,
-                _lifetime.Token);
-
-            if (_tornDown)
-            {
-                return false;
-            }
-
-            var options = environment.CreateCoreWebView2ControllerOptions();
-            options.ProfileName = _viewModel.BrowserProfileName;
-            await WebView.EnsureCoreWebView2Async(environment, options);
-
-            if (_tornDown)
-            {
-                return false;
-            }
-
-            _themeBackground.ApplyPreferredColorScheme();
+            await InitializeBrowserAsync(WebView, descriptor.UserDataFolder, _viewModel.BrowserProfileName, _viewModel.Logger, _lifetime.Token);
             WebView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
             WebView.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
             WebView.CoreWebView2.SourceChanged += OnSourceChanged;
@@ -279,7 +212,7 @@ public partial class EmbeddedPlatformChatLoginWindow : Window
         Closed -= OnClosed;
         _viewModel.CloseRequested -= OnCloseRequested;
 
-        _themeBackground.Detach();
+        DetachBrowser();
         _lifetime.Cancel();
 
         var shouldDeleteProfile = !_viewModel.ShouldKeepBrowserProfile;
@@ -304,27 +237,5 @@ public partial class EmbeddedPlatformChatLoginWindow : Window
         }
 
         _lifetime.Dispose();
-    }
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromWindow(IntPtr handle, int flags);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo
-    {
-        public int Size;
-        public int MonitorLeft;
-        public int MonitorTop;
-        public int MonitorRight;
-        public int MonitorBottom;
-        public int WorkLeft;
-        public int WorkTop;
-        public int WorkRight;
-        public int WorkBottom;
-        public int Flags;
     }
 }

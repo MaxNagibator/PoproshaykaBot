@@ -56,7 +56,7 @@ public class StreamHistorySummaryTests
     [Test]
     public void Эфир_по_категориям_совпадает_с_суммарным_эфиром()
     {
-        var sessions = new List<BroadcastRecord>
+        var sessions = new List<StreamSessionRowViewModel>
         {
             Session(0, hours: 6, ("Just Chatting", 1), ("Minecraft", 5)),
             Session(1, hours: 4, ("Minecraft", 4)),
@@ -92,7 +92,7 @@ public class StreamHistorySummaryTests
         legacySession.EnsureSegments();
         var legacy = BroadcastRecord.FromTwitchSession(legacySession);
 
-        var summary = StreamHistorySummary.Build([legacy]);
+        var summary = StreamHistorySummary.Build([new(legacy)]);
 
         using (Assert.EnterMultipleScope())
         {
@@ -175,7 +175,7 @@ public class StreamHistorySummaryTests
         Assert.That(summary.Records.Single(record => record.Kind == StreamRecordKind.Messages).Session.Title, Is.EqualTo("свежий"));
     }
 
-    private static BroadcastRecord Titled(
+    private static StreamSessionRowViewModel Titled(
         string title,
         int hours,
         long messages,
@@ -185,7 +185,7 @@ public class StreamHistorySummaryTests
     {
         var started = Start.AddDays(dayOffset);
 
-        return BroadcastRecord.FromTwitchSession(new StreamSessionRecord
+        return new(BroadcastRecord.FromTwitchSession(new StreamSessionRecord
         {
             Channel = "bobito217",
             StartedAt = started,
@@ -209,10 +209,10 @@ public class StreamHistorySummaryTests
                     AverageViewers = peak / 2,
                 },
             ],
-        });
+        }));
     }
 
-    private static BroadcastRecord Session(int index, int hours, params (string? Game, int Hours)[] segments)
+    private static StreamSessionRowViewModel Session(int index, int hours, params (string? Game, int Hours)[] segments)
     {
         var started = Start.AddDays(index);
         var session = new StreamSessionRecord
@@ -246,6 +246,6 @@ public class StreamHistorySummaryTests
             cursor = cursor.AddHours(length);
         }
 
-        return BroadcastRecord.FromTwitchSession(session);
+        return new(BroadcastRecord.FromTwitchSession(session));
     }
 }

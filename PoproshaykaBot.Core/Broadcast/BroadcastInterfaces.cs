@@ -1,4 +1,5 @@
-﻿using PoproshaykaBot.Core.Platforms;
+﻿using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Streaming;
@@ -33,7 +34,7 @@ public interface IBroadcastChannelLifecycle
 
 public interface IBroadcastOfflineStopCoordinator
 {
-    void ScheduleOfflineStop(StreamingPlatform platform, Func<CancellationToken, Task> stopAction);
+    void ScheduleOfflineStop(StreamWentOffline offline, Func<CancellationToken, Task> stopAction);
 }
 
 public interface IBroadcastDraftCoordinator

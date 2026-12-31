@@ -414,6 +414,8 @@ public class ActiveBroadcastStore
                         {
                             StartedAt = i.StartedAt,
                             EndedAt = i.EndedAt,
+                            OpenReason = i.OpenReason,
+                            CloseReason = i.CloseReason,
                         })
                         .ToList(),
                 },

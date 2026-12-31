@@ -49,7 +49,8 @@ public sealed class ChatHistoryChannelIsolationTests
         });
 
         var t0 = new DateTime(2026, 11, 21, 15, 0, 0, DateTimeKind.Utc);
-        using var manager = new ChatHistoryManager(settings, bus, channelCatalogStore: catalog);
+        var clock = new Polls.TestTimeProvider { UtcNow = new DateTimeOffset(t0.AddMinutes(1)) };
+        using var manager = new ChatHistoryManager(settings, bus, timeProvider: clock, channelCatalogStore: catalog);
 
         manager.AddMessage(MakeMessage(StreamingPlatform.Twitch, "100", "chanA", "tw-a1", t0, "A-msg"));
         manager.AddMessage(MakeMessage(StreamingPlatform.YouTube, "UC_A", "@ytA", "yt-a1", t0.AddSeconds(1), "YTA-msg", "live-a"));

@@ -57,7 +57,8 @@ public sealed class ScheduledBroadcastMessage
 
     public bool ShowInOverlay { get; set; }
     [JsonIgnore]
-    public bool CanSchedule => Enabled && !string.IsNullOrWhiteSpace(MessageTemplate);
+    public bool CanSchedule => Enabled && (!string.IsNullOrWhiteSpace(MessageTemplate)
+        || ShowInOverlay && OverlayImageStore.IsId(OverlayImageId));
 
     public Guid[] BroadcastProfileIds { get; set; } = [];
 

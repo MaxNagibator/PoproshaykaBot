@@ -49,11 +49,32 @@ public sealed class BroadcastRecord
     {
         get
         {
-            var enumerated = EnumerateChatters().Count();
-            var legacySummaryOnly = Platforms
-                .Where(static p => p.Chatters.Count == 0)
-                .Sum(static p => p.ChatterCount);
-            return enumerated + legacySummaryOnly;
+            var users = new HashSet<PlatformUserKey>();
+            var anonymous = 0;
+            var legacySummaryOnly = 0;
+            foreach (var platform in Platforms)
+            {
+                if (platform.Chatters.Count == 0)
+                {
+                    legacySummaryOnly = checked(legacySummaryOnly + platform.ChatterCount);
+                    continue;
+                }
+
+                foreach (var chatter in platform.Chatters)
+                {
+                    // Как в EnumerateChatters, участников без идентификатора нельзя склеивать.
+                    if (string.IsNullOrWhiteSpace(chatter.UserId))
+                    {
+                        anonymous++;
+                    }
+                    else
+                    {
+                        users.Add(new(platform.Platform, chatter.UserId));
+                    }
+                }
+            }
+
+            return users.Count + anonymous + legacySummaryOnly;
         }
     }
 
@@ -92,6 +113,15 @@ public sealed class BroadcastRecord
                     EndedAt)
                 .Aggregate(TimeSpan.Zero, (sum, interval) => sum + interval.Duration);
         }
+    }
+
+    internal BroadcastRecord Clone()
+    {
+        var copy = (BroadcastRecord)MemberwiseClone();
+        copy.MergedBroadcastIds = MergedBroadcastIds is null ? null : [.. MergedBroadcastIds];
+        copy.ViewerSeries = ViewerSeries is null ? null : [.. ViewerSeries];
+        copy.Platforms = Platforms.ConvertAll(static platform => platform.Clone());
+        return copy;
     }
 
     public void EnsureSegments()

@@ -24,7 +24,7 @@ public sealed record StreamHistorySummary(
 
     public static readonly StreamHistorySummary Empty = new([], []);
 
-    public static StreamHistorySummary Build(IReadOnlyList<BroadcastRecord> sessions)
+    public static StreamHistorySummary Build(IReadOnlyList<StreamSessionRowViewModel> sessions)
     {
         ArgumentNullException.ThrowIfNull(sessions);
 
@@ -36,12 +36,13 @@ public sealed record StreamHistorySummary(
         return new(BuildCategories(sessions), BuildRecords(sessions));
     }
 
-    private static List<StreamCategoryStat> BuildCategories(IReadOnlyList<BroadcastRecord> sessions)
+    private static List<StreamCategoryStat> BuildCategories(IReadOnlyList<StreamSessionRowViewModel> sessions)
     {
         var totals = new Dictionary<string, CategoryAccumulator>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var session in sessions)
+        foreach (var row in sessions)
         {
+            var session = row.Source;
             foreach (var segment in session.Segments)
             {
                 if (segment.Game is not { Length: > 0 } game)
@@ -80,7 +81,7 @@ public sealed record StreamHistorySummary(
             .ToList();
     }
 
-    private static List<StreamRecordStat> BuildRecords(IReadOnlyList<BroadcastRecord> sessions)
+    private static List<StreamRecordStat> BuildRecords(IReadOnlyList<StreamSessionRowViewModel> sessions)
     {
         if (sessions.Count < MinSessionsForRecords)
         {
@@ -96,9 +97,9 @@ public sealed record StreamHistorySummary(
 
         return records;
 
-        void Add(StreamRecordKind kind, Func<BroadcastRecord, long> value)
+        void Add(StreamRecordKind kind, Func<StreamSessionRowViewModel, long> value)
         {
-            BroadcastRecord? leader = null;
+            StreamSessionRowViewModel? leader = null;
             var leaderValue = 0L;
 
             foreach (var session in sessions)
@@ -119,7 +120,7 @@ public sealed record StreamHistorySummary(
 
             if (leader is not null)
             {
-                records.Add(new(kind, leader, leaderValue));
+                records.Add(new(kind, leader.Source, leaderValue));
             }
         }
     }

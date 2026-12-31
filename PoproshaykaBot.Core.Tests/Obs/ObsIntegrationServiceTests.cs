@@ -1,6 +1,8 @@
 ﻿using PoproshaykaBot.Core.Obs;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Obs;
+using PoproshaykaBot.Core.Diagnostics;
+using System.Net.Sockets;
 using System.Text.Json;
 
 namespace PoproshaykaBot.Core.Tests.Obs;
@@ -442,6 +444,27 @@ public sealed class ObsIntegrationServiceTests
     }
 
     [Test]
+    public async Task Повторы_подключения_OBS_считаются_до_восстановления()
+    {
+        var settings = new ObsIntegrationSettings { Enabled = true };
+        await _service.ConnectAsync(settings, CancellationToken.None);
+        var firstConnectedAt = _service.ConnectionAttempts.LastConnectedAt;
+        Assert.That(firstConnectedAt, Is.Not.Null);
+
+        _client.ConnectFailure = new SocketException((int)SocketError.ConnectionRefused);
+        await _service.ConnectAsync(settings, CancellationToken.None);
+        Assert.That(_service.ConnectionAttempts, Is.EqualTo(new ObsConnectionAttempts(firstConnectedAt, ObsConnectionFailure.Network, 0)));
+        await _service.ConnectAsync(settings, CancellationToken.None);
+        Assert.That(_service.ConnectionAttempts, Is.EqualTo(new ObsConnectionAttempts(firstConnectedAt, ObsConnectionFailure.Network, 1)));
+
+        _client.ConnectFailure = null;
+        await _service.ConnectAsync(settings, CancellationToken.None);
+        Assert.That(_service.ConnectionAttempts.LastConnectedAt, Is.GreaterThanOrEqualTo(firstConnectedAt.GetValueOrDefault()));
+        Assert.That(_service.ConnectionAttempts.Failure, Is.EqualTo(ObsConnectionFailure.None));
+        Assert.That(_service.ConnectionAttempts.RetryCount, Is.Zero);
+    }
+
+    [Test]
     public async Task Подключение_без_ответа_OBS_не_ставит_время_последнего_обмена()
     {
         var obsSettings = new ObsIntegrationSettings
@@ -510,6 +533,7 @@ public sealed class ObsIntegrationServiceTests
         public DateTimeOffset? LastEventAt { get; private set; }
 
         public int ConnectCount { get; private set; }
+        public Exception? ConnectFailure { get; set; }
 
         public List<RequestRecord> Requests { get; } = [];
 
@@ -521,6 +545,12 @@ public sealed class ObsIntegrationServiceTests
         public Task<ObsConnectionSnapshot> ConnectAsync(ObsConnectionOptions options, CancellationToken cancellationToken)
         {
             ConnectCount++;
+            if (ConnectFailure is { } failure)
+            {
+                IsConnected = false;
+                return Task.FromException<ObsConnectionSnapshot>(failure);
+            }
+
             IsConnected = true;
             return Task.FromResult(new ObsConnectionSnapshot(true, "31.0.0", "5.5.2", null));
         }

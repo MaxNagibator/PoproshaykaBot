@@ -250,6 +250,11 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
+                    <StackPanel>
+                        <TextBlock Text="{Binding ActiveChannelName, StringFormat='Активный канал: {0}'}"
+                                   Style="{StaticResource Form.Label}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
                     <ListBox ItemsSource="{Binding VisibleChannels}"
                              SelectedItem="{Binding SelectedChannel, Mode=TwoWay}"
                              ItemContainerStyle="{StaticResource ChannelListItemStyle}"
@@ -322,7 +327,7 @@
 
                                     <WrapPanel Margin="0,8,0,0">
                                         <Grid Margin="0,0,8,0">
-                                            <Button Content="Сделать активным"
+                                            <Button
                                                     Command="{Binding MakeActiveCommand}"
                                                     AutomationProperties.Name="{Binding DisplayName, StringFormat='Сделать активным – {0}'}"
                                                     MinHeight="26"
@@ -338,6 +343,8 @@
                                                         </Style.Triggers>
                                                     </Style>
                                                 </Button.Style>
+                                                <TextBlock Text="{Binding DisplayName, StringFormat='Активировать {0}'}"
+                                                           TextWrapping="Wrap" />
                                             </Button>
                                             <Border Background="{DynamicResource State.SuccessSoft}"
                                                     CornerRadius="{DynamicResource Radius.Pill}"
@@ -370,6 +377,7 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
+                    </StackPanel>
 
                     <Border BorderBrush="{DynamicResource Border.Subtle}">
                         <Border.Style>
@@ -417,7 +425,8 @@
                             <DataTemplate DataType="{x:Type vm:ChannelCatalogItemViewModel}">
                                 <StackPanel Grid.IsSharedSizeScope="True">
                                     <WrapPanel Margin="0,0,0,8" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding DisplayName}"
+                                        <TextBlock Text="{Binding DisplayName, StringFormat='Редактируете: {0}'}"
+                                                   TextWrapping="Wrap"
                                                    Style="{StaticResource Form.SectionTitle}"
                                                    FontSize="{DynamicResource Font.Size.M}"
                                                    AutomationProperties.HeadingLevel="Level2"

@@ -32,6 +32,51 @@ public class RanksSettingsSectionTests
     }
 
     [Test]
+    public void Повторная_загрузка_того_же_набора_оставляет_строки_и_подписки()
+    {
+        using var section = new RanksSettingsSectionViewModel();
+        section.Load(Saved);
+        var first = section.Entries[0];
+        var changes = 0;
+        var edits = 0;
+        section.Entries.CollectionChanged += (_, _) => changes++;
+        section.Edited += (_, _) => edits++;
+
+        section.Load(Saved.Reverse());
+        section.Load(Saved);
+        first.Name = "Король";
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(changes, Is.Zero);
+            Assert.That(edits, Is.EqualTo(1));
+            Assert.That(section.Entries[0], Is.SameAs(first));
+        }
+    }
+
+    [Test]
+    public void Перечитывание_сбрасывает_ввод_до_нормализации_и_обновляет_ступени()
+    {
+        using var section = new RanksSettingsSectionViewModel();
+        section.Load(Saved);
+        section.Entries[0].Name = " КОРОЛЬ ";
+        section.Entries[0].ThresholdText = "5 000";
+        section.Load(Saved);
+        Assert.That(section.Entries[0].Name, Is.EqualTo("КОРОЛЬ"));
+        Assert.That(section.Entries[0].ThresholdText, Is.EqualTo("5000"));
+
+        section.Load([new("♔", "КОРОЛЬ", 5000, 7)]);
+        section.Entries[0].Tier = 0;
+        section.Load([new("♔", "КОРОЛЬ", 5000)]);
+        Assert.That(section.Entries[0].TierOptions, Is.EqualTo(RankTierOption.Standard));
+
+        section.Entries[0].ThresholdText = "−1";
+        section.Load([new("♔", "ИМПЕРАТОР", 8000, 3)]);
+        Assert.That(section.BuildRanks().Single(), Is.EqualTo(new UserRank("♔", "ИМПЕРАТОР", 8000, 3)));
+        Assert.That(section.HasErrors, Is.False);
+    }
+
+    [Test]
     public void Значок_название_номер_и_порог_правятся_и_доезжают_до_списка()
     {
         var section = new RanksSettingsSectionViewModel();

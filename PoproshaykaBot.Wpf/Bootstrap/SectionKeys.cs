@@ -6,6 +6,7 @@ public static class SectionKeys
     public const string Multistream = "multistream";
     public const string Users = "users";
     public const string Streams = "streams";
+    public const string Donations = "donations";
     public const string Commands = "commands";
     public const string Bot = "bot";
     public const string BotMessages = Bot + ":messages";
@@ -84,7 +85,7 @@ public static class SectionKeys
 
     public const string FullPreset = "full";
 
-    public static IReadOnlyList<string> All { get; } = [Overview, Multistream, Users, Streams, Bot, Logs, Diagnostics, Settings];
+    public static IReadOnlyList<string> All { get; } = [Overview, Multistream, Users, Streams, Donations, Bot, Logs, Diagnostics, Settings];
 
     public static IReadOnlyList<string> SettingsSectionKeys { get; } =
     [

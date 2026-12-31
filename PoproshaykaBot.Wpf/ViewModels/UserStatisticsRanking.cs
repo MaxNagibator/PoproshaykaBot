@@ -36,11 +36,26 @@ public static class UserStatisticsRanking
     public static List<UserStatisticsRowViewModel> Arrange(
         IReadOnlyList<UserStatisticsRowViewModel> rows,
         UserStatisticsSortKey sortKey,
-        bool descending)
+        bool descending,
+        string filter = "")
     {
         ArgumentNullException.ThrowIfNull(rows);
 
-        var ordered = new List<UserStatisticsRowViewModel>(rows);
+        var ordered = new List<UserStatisticsRowViewModel>(rows.Count);
+        if (string.IsNullOrEmpty(filter))
+        {
+            ordered.AddRange(rows);
+        }
+        else
+        {
+            foreach (var row in rows)
+            {
+                if (row.MatchesQuery(filter))
+                {
+                    ordered.Add(row);
+                }
+            }
+        }
 
         ordered.Sort((left, right) => Compare(left, right, sortKey, descending));
 

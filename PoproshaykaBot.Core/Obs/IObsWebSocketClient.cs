@@ -7,6 +7,7 @@ public interface IObsWebSocketClient : IAsyncDisposable
     event EventHandler<ObsWebSocketEventArgs>? EventReceived;
 
     bool IsConnected { get; }
+    long ConnectionGeneration => 0;
 
     DateTimeOffset? LastExchangeAt { get; }
 

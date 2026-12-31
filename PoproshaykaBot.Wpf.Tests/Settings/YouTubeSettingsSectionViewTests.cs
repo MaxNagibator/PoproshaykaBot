@@ -44,8 +44,9 @@ public sealed class YouTubeSettingsSectionViewTests
         TestResources.Ensure(Dictionaries);
     }
 
-    [Test]
-    public void Блоки_транспорта_и_категорий_квоты_отрисовываются_без_обрезки_по_ширине()
+    [TestCase(YouTubeChatTransport.InnerTube, "InnerTube (без расхода квоты)")]
+    [TestCase(YouTubeChatTransport.HttpStream, "поток HTTP, 5 ед./запрос")]
+    public void Блоки_транспорта_и_категорий_квоты_отрисовываются_без_обрезки_по_ширине(YouTubeChatTransport transport, string label)
     {
         var quotaStatus = new YouTubeQuotaStatus(
             "proj-1",
@@ -70,7 +71,7 @@ public sealed class YouTubeSettingsSectionViewTests
 
         var chatStatus = new YouTubeChatStatus(
             ConnectionState.Connected,
-            YouTubeChatTransport.InnerTube,
+            transport,
             ChatReadIssue.None,
             "@streamer",
             "chat-1",
@@ -101,7 +102,7 @@ public sealed class YouTubeSettingsSectionViewTests
             TimeProvider.System,
             NullLoggerFactory.Instance,
             new StubQuotaGovernor(quotaStatus),
-            new StubChatDiagnostics(chatStatus),
+            new StubChatDiagnostics(chatStatus with { PollingInterval = TimeSpan.FromSeconds(30) }),
             new StubMonitorDiagnostics(monitorStatus));
 
         vm.Load(new YouTubeSettings { Enabled = true, ProjectId = "proj-1" }, string.Empty);
@@ -118,7 +119,8 @@ public sealed class YouTubeSettingsSectionViewTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(texts.Any(tb => tb.Text.Contains("Как сейчас работает YouTube", StringComparison.Ordinal)), Is.True);
-            Assert.That(texts.Any(tb => tb.Text.Contains("InnerTube (без расхода квоты)", StringComparison.Ordinal)), Is.True);
+            Assert.That(texts.Any(tb => tb.Text.Contains(label, StringComparison.Ordinal)), Is.True);
+            Assert.That(texts.Any(tb => tb.Text.Contains("Data API для метаданных (1 ед./запрос)", StringComparison.Ordinal)), Is.True);
             Assert.That(texts.Any(tb => tb.Text.Contains("Куда уходит квота за сегодня", StringComparison.Ordinal)), Is.True);
             Assert.That(texts.Any(tb => tb.Text == "Отправка в чат"), Is.True);
             Assert.That(texts.Any(tb => tb.Text == "60 ед."), Is.True);

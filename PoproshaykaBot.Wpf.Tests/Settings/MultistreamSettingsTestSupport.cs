@@ -57,8 +57,8 @@ internal static class MultistreamSettingsTestSupport
             YouTubeAccountsStore = new(filePath: Path.Combine(_root.FullName, "youtube-accounts.json"));
             PlatformLifecycleStore = new(filePath: Path.Combine(_root.FullName, "platform-lifecycle.json"));
 
-            TwitchLogin = new StubAccountLogin(StreamingPlatform.Twitch);
-            YouTubeLogin = new StubAccountLogin(StreamingPlatform.YouTube);
+            TwitchLogin = new StubAccountLogin(new TwitchAccountLogin(Manager, AccountsStore, null, null, TimeProvider.System));
+            YouTubeLogin = new StubAccountLogin(new YouTubeAccountLogin(YouTubeSettingsStore, YouTubeAccountsStore, null, null, TimeProvider.System));
             YouTubeAdapter = new StubChannelAdapter(StreamingPlatform.YouTube, () => YouTubeAccountsStore.ListAccounts());
             var twitchAdapter = new StubChannelAdapter(StreamingPlatform.Twitch, () => AccountsStore.ListAccounts());
 
@@ -198,9 +198,11 @@ internal static class MultistreamSettingsTestSupport
         }
     }
 
-    internal sealed class StubAccountLogin(StreamingPlatform platform) : IPlatformAccountLogin
+    internal sealed class StubAccountLogin(IPlatformAccountLogin adapter) : IPlatformAccountLogin
     {
-        public StreamingPlatform Platform => platform;
+        public StreamingPlatform Platform => adapter.Platform;
+        public RoleScopeAssessment EvaluateRoleScopes(PlatformAuthRole role, IReadOnlySet<string> grantedScopes) =>
+            adapter.EvaluateRoleScopes(role, grantedScopes);
         public bool CanAuthorize => true;
         public bool SupportsEmbeddedBrowser => false;
         public bool SupportsTokenValidation => true;
@@ -212,6 +214,10 @@ internal static class MultistreamSettingsTestSupport
 
         public Task<PlatformAccountLoginResult> AuthorizeAsync(PlatformAccountLoginRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(new PlatformAccountLoginResult("OK", StatusSeverity.Success, []));
+
+        public Task<PlatformTokenValidationResult> ValidateTokenAsync(
+            PlatformAuthRole role, string accessToken, CancellationToken ct = default) =>
+            ValidateTokenAsync(role, accessToken, resolveIdentity: false, ct);
 
         public Task<PlatformTokenValidationResult> ValidateTokenAsync(
             PlatformAuthRole role,
@@ -248,8 +254,9 @@ internal static class MultistreamSettingsTestSupport
         public Func<ChannelKey, PlatformAuthRole, string, CancellationToken, Task<ChannelAccessVerification>>? AsyncVerifyHandler { get; set; }
 
         public IReadOnlyList<PlatformAccount> ListAccounts() => listAccounts();
+        public ResolvedChannelIdentity? ResolvedChannel { get; set; }
         public Task<ResolvedChannelIdentity?> ResolveChannelIdentityAsync(string rawInput, string? preferredContextId, CancellationToken cancellationToken) =>
-            Task.FromResult<ResolvedChannelIdentity?>(null);
+            Task.FromResult(ResolvedChannel);
 
         public Task<ChannelAccessVerification> VerifyChannelAccessAsync(ChannelKey channel, PlatformAuthRole role, string contextId, CancellationToken cancellationToken) =>
             AsyncVerifyHandler is not null

@@ -1,6 +1,6 @@
 ﻿# PoproshaykaBot
 
-Twitch-чат-бот с OBS-оверлеем для Windows.
+Чат-бот для Twitch и YouTube с оверлеем OBS для Windows.
 
 [![Latest release](https://img.shields.io/github/v/release/TheVSAKeeper/PoproshaykaBot?style=flat-square&color=2ea043&label=релиз)](https://github.com/TheVSAKeeper/PoproshaykaBot/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/TheVSAKeeper/PoproshaykaBot/total?style=flat-square&color=blue&label=скачиваний)](https://github.com/TheVSAKeeper/PoproshaykaBot/releases)
@@ -46,6 +46,14 @@ Twitch-чат-бот с OBS-оверлеем для Windows.
     </tr>
   </tbody>
 </table>
+
+## Обновления
+
+Ссылки выше ведут на выпуски `TheVSAKeeper/PoproshaykaBot`. В приложении источник обновлений указан в настройках в поле «Репозиторий (owner/repo)». Если поле пустое, бот проверяет `MaxNagibator/PoproshaykaBot`. Версии в этих репозиториях могут различаться.
+
+Для сборки Framework-dependent нужны .NET 10 Desktop Runtime той же разрядности и отдельное разрешение на автообновление в настройках. В Portable среда выполнения уже включена.
+
+[Что изменилось в каждой версии](CHANGELOG.md)
 
 ## Архив WinForms
 

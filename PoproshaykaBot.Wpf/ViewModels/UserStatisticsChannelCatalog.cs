@@ -34,7 +34,7 @@ internal static class UserStatisticsChannelCatalog
         return channels
             .Select(channel =>
             {
-                var displayName = ResolveChannelName(channel, channelCatalog, settings);
+                var displayName = ResolveChannelName(channel, settings);
                 var fullLabel = $"{PlatformVisuals.GetDisplayName(channel.Platform)} · {displayName}";
                 return new KnownStatisticsChannel(channel, displayName, fullLabel);
             })
@@ -43,17 +43,8 @@ internal static class UserStatisticsChannelCatalog
             .ToArray();
     }
 
-    public static string ResolveChannelName(
-        ChannelKey channel,
-        ChannelCatalogStore? channelCatalog,
-        ChannelsSettings? catalogSettings)
+    public static string ResolveChannelName(ChannelKey channel, ChannelsSettings? catalogSettings)
     {
-        var fromCatalog = channelCatalog?.ResolveDisplayName(channel);
-        if (!string.IsNullOrWhiteSpace(fromCatalog))
-        {
-            return fromCatalog;
-        }
-
         var fromSettings = catalogSettings?.Channels.FirstOrDefault(c =>
             c.Platform == channel.Platform && string.Equals(c.ChannelId, channel.ChannelId, StringComparison.Ordinal))?.DisplayName;
         return string.IsNullOrWhiteSpace(fromSettings) ? channel.ChannelId : fromSettings;

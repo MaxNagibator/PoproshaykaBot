@@ -34,7 +34,11 @@ public sealed class SseDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher pub
             {
                 Hint = "Открытые подключения к потоку событий: браузерный источник OBS, превью оверлея",
             },
-            new("Отброшено сообщений", DiagnosticsFormat.Number(sse.DroppedMessageCount))
+            new("Потери в общей очереди", DiagnosticsFormat.Number(sse.DroppedMessageCount))
+            {
+                Hint = "Сообщения отброшены до рассылки клиентам оверлея",
+            },
+            new("Потери в очередях клиентов", DiagnosticsFormat.Number(sse.ClientDroppedMessageCount))
             {
                 Hint = "Клиент не успевал читать поток, и сообщение до него не доехало",
             },
@@ -48,6 +52,8 @@ public sealed class SseDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher pub
             return DiagnosticsCardState.Unknown;
         }
 
-        return sse.DroppedMessageCount > 0 ? DiagnosticsCardState.Warning : DiagnosticsCardState.Ok;
+        return sse.DroppedMessageCount > 0 || sse.ClientDroppedMessageCount > 0
+            ? DiagnosticsCardState.Warning
+            : DiagnosticsCardState.Ok;
     }
 }

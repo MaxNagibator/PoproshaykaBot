@@ -1,8 +1,11 @@
 ﻿using KeepShell.Bootstrap;
+using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace PoproshaykaBot.Wpf.Views;
@@ -42,6 +45,7 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
         DataContextChanged += OnDataContextChanged;
         SizeChanged += OnSizeChanged;
         RatingList.SizeChanged += OnRatingListSizeChanged;
+        IsVisibleChanged += OnIsVisibleChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -75,9 +79,28 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         }
 
+        ApplySearchWidth();
         ApplyRankColumn();
         ApplyResponsiveLayout();
         ScrollToSelected();
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible)
+        {
+            // Иначе отложенный поиск может сработать уже после TrySelect из чата или истории.
+            if (SearchBox.GetBindingExpression(TextBox.TextProperty) is { IsDirty: true } search)
+            {
+                search.UpdateSource();
+            }
+        }
+        else if (IsLoaded)
+        {
+            OuterInspectorScroll.ScrollToTop();
+            ProfileStatsScroll.ScrollToTop();
+            ScrollToSelected();
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -94,9 +117,21 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
     {
         _ = Dispatcher.BeginInvoke(() =>
         {
+            ApplySearchWidth();
             ApplyRankColumn();
             ApplyResponsiveLayout();
         });
+    }
+
+    private void ApplySearchWidth()
+    {
+        var placeholder = SearchPlaceholder;
+        var typeface = new Typeface(placeholder.FontFamily, placeholder.FontStyle, placeholder.FontWeight, placeholder.FontStretch);
+        var dpi = VisualTreeHelper.GetDpi(placeholder).PixelsPerDip;
+        var text = new FormattedText(placeholder.Text, UiCulture.Russian, placeholder.FlowDirection, typeface,
+            placeholder.FontSize, Brushes.Black, dpi);
+        SearchColumn.MinWidth = Math.Max(150, Math.Ceiling(text.WidthIncludingTrailingWhitespace)
+            + placeholder.Margin.Left + placeholder.Margin.Right + 1);
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
@@ -127,7 +162,11 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
 
         if (filterWidth > 0)
         {
-            IsCompactFilterBar = filterWidth < ToolbarWrapWidth * scale;
+            var minimumWidth = SearchColumn.MinWidth + SlicePicker.DesiredSize.Width + FilterActions.DesiredSize.Width;
+            var compact = filterWidth < Math.Max(ToolbarWrapWidth * scale, minimumWidth);
+            IsCompactFilterBar = compact;
+            SearchColumn.Width = compact ? GridLength.Auto : new(1, GridUnitType.Star);
+            Grid.SetColumnSpan(SearchField, compact ? FilterBar.ColumnDefinitions.Count : 1);
         }
 
         if (ActualHeight > 0)
@@ -167,7 +206,7 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
             return;
         }
 
-        if (e.PropertyName != nameof(UserStatisticsPageViewModel.SelectedRow))
+        if (e.PropertyName != nameof(UserStatisticsPageViewModel.SelectedRow) || _viewModel?.IsRefreshingRows == true)
         {
             return;
         }
@@ -208,11 +247,18 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
 
     private void ScrollToSelected()
     {
-        if (DataContext is not UserStatisticsPageViewModel { SelectedRow: { } row })
+        if (DataContext is not UserStatisticsPageViewModel { SelectedRow: { } row } page)
         {
             return;
         }
 
-        _ = Dispatcher.InvokeAsync(() => RatingList.ScrollIntoView(row), DispatcherPriority.Loaded);
+        var key = row.Key;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (ReferenceEquals(page, _viewModel) && page.SelectedRow is { } current && current.MatchesAccount(key))
+            {
+                RatingList.ScrollIntoView(current);
+            }
+        }, DispatcherPriority.Loaded);
     }
 }

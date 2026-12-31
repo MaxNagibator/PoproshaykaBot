@@ -7,6 +7,7 @@ public static class SettingsFileNames
     public const string YouTubeFolderName = "youtube";
     public const string SettingsFileName = "settings.json";
     public const string ChatSettingsFileName = "chat.json";
+    public const string AutomaticMessagesFileName = "automatic-messages.json";
     public const string AccountsFileName = "accounts.json";
     public const string ChannelsFileName = "channels.json";
     public const string BroadcastProfilesFileName = "broadcast-profiles.json";

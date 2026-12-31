@@ -52,6 +52,8 @@ public sealed class ChatIngestionService(
     private IReadOnlyList<string> _subscriptionIds = [];
     private long _joinedAtUtcTicks;
     private long _lastMessageAtUtcTicks;
+    private DateTimeOffset? _lastGapStartedAt;
+    private DateTimeOffset? _lastSubscriptionRestoredAt;
 
     public string Name => "Чтение сообщений чата (EventSub)";
 
@@ -66,11 +68,15 @@ public sealed class ChatIngestionService(
     public ChatConnectionStatus CaptureChatStatus(BotLifecyclePhase phase, string? channel)
     {
         DateTimeOffset? joinedAt;
+        DateTimeOffset? gapStartedAt;
+        DateTimeOffset? restoredAt;
         bool joinFailed;
         lock (_joinLock)
         {
             joinedAt = JoinedAt;
             joinFailed = _joinFailed;
+            gapStartedAt = _lastGapStartedAt;
+            restoredAt = _lastSubscriptionRestoredAt;
         }
 
         var chatIssue = phase == BotLifecyclePhase.Connected && joinFailed ? ChatReadIssue.SubscriptionFailed : ChatReadIssue.None;
@@ -83,7 +89,7 @@ public sealed class ChatIngestionService(
             _ => ConnectionState.Connecting,
         });
 
-        return new(state, channel, joinedAt, LastMessageAt, chatIssue);
+        return new(state, channel, joinedAt, LastMessageAt, chatIssue, gapStartedAt, restoredAt);
     }
 
     public Task StartAsync(IProgress<string> progress, CancellationToken cancellationToken)
@@ -132,7 +138,7 @@ public sealed class ChatIngestionService(
         logger.LogInformation("ChatIngestionService: отписка от EventSub");
 
         await _retry.CancelAndDrainAsync(cancellationToken);
-        await MarkLeftAsync(out _, out var subscriptionIds, out _);
+        await MarkLeftAsync(out _, out var subscriptionIds, out _, trackGap: false);
 
         await EventSubSubscriptions.DeleteAsync(helix, ChatMessageSubscriptionType, subscriptionIds, logger, cancellationToken);
         await _moderationSubscriptions.CloseAsync(cancellationToken);
@@ -146,7 +152,7 @@ public sealed class ChatIngestionService(
         }
 
         await _retry.CancelAndDrainAsync(cancellationToken).ConfigureAwait(false);
-        await MarkLeftAsync(out var generation, out var previousSubscriptionIds, out _).ConfigureAwait(false);
+        await MarkLeftAsync(out var generation, out var previousSubscriptionIds, out _, trackGap: false).ConfigureAwait(false);
         var moderationTransition = BeginModerationSessionAsync(generation, cancellationToken);
         await EventSubSubscriptions.DeleteAsync(helix, ChatMessageSubscriptionType, previousSubscriptionIds, logger, cancellationToken).ConfigureAwait(false);
         var moderationGeneration = await moderationTransition.ConfigureAwait(false);
@@ -600,13 +606,20 @@ public sealed class ChatIngestionService(
             {
                 return Task.CompletedTask;
             }
+
+            if (_lastGapStartedAt.HasValue && _lastSubscriptionRestoredAt is null)
+            {
+                _lastSubscriptionRestoredAt = now;
+            }
         }
 
         return eventBus.PublishAsync(new ChatIngestionStarted(StreamingPlatform.Twitch, now, broadcasterId), CancellationToken.None);
     }
 
-    private Task MarkLeftAsync(out long generation, out IReadOnlyList<string> subscriptionIds, out string? leftChannelId)
+    private Task MarkLeftAsync(out long generation, out IReadOnlyList<string> subscriptionIds, out string? leftChannelId,
+        bool trackGap = true)
     {
+        var now = timeProvider.GetUtcNow();
         long previous;
 
         lock (_joinLock)
@@ -619,12 +632,22 @@ public sealed class ChatIngestionService(
             _origin?.Close();
             _origin = null;
             previous = Interlocked.Exchange(ref _joinedAtUtcTicks, 0);
+            if (trackGap && previous != 0)
+            {
+                _lastGapStartedAt = now;
+                _lastSubscriptionRestoredAt = null;
+            }
+            else if (!trackGap)
+            {
+                _lastGapStartedAt = null;
+                _lastSubscriptionRestoredAt = null;
+            }
         }
 
         _retry.Cancel();
 
         return previous != 0
-            ? eventBus.PublishAsync(new ChatIngestionStopped(StreamingPlatform.Twitch, timeProvider.GetUtcNow(), leftChannelId), CancellationToken.None)
+            ? eventBus.PublishAsync(new ChatIngestionStopped(StreamingPlatform.Twitch, now, leftChannelId), CancellationToken.None)
             : Task.CompletedTask;
     }
 }

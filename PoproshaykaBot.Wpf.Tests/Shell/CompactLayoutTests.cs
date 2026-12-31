@@ -247,6 +247,35 @@ public class CompactLayoutTests
         });
     }
 
+    [TestCase(842, 1.0)]
+    [TestCase(842, 1.6)]
+    [TestCase(872, 1.0)]
+    [TestCase(872, 1.6)]
+    public void Поиск_пользователей_показывает_ник_и_ID_при_узком_окне(int contentWidth, double scale)
+    {
+        ApplyScale(scale);
+        using var page = CreateUsersPage(20);
+        var view = new UserStatisticsPageView
+        {
+            DataContext = page,
+            FontSize = (double)Application.Current.Resources["Font.Size.Body"],
+        };
+        using var host = VisualTestHost.Show(new Window { Content = HostWithMainWindowFont(view) }, contentWidth, 490);
+        host.Settle();
+
+        var placeholder = (TextBlock)view.FindName("SearchPlaceholder")!;
+        var actions = (StackPanel)view.FindName("FilterActions")!;
+        var natural = new TextBlock { Text = placeholder.Text, FontFamily = placeholder.FontFamily, FontSize = placeholder.FontSize };
+        natural.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(placeholder.Text, Is.EqualTo("Ник или ID"));
+            Assert.That(placeholder.ActualWidth, Is.GreaterThanOrEqualTo(natural.DesiredSize.Width - 0.5));
+            Assert.That(System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(actions), Is.Null);
+        }
+    }
+
     [Test]
     public void История_стримов_переходит_в_две_колонки_при_1216_и_держит_строки_при_1024x640_1_6()
     {

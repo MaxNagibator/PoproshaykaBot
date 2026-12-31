@@ -82,19 +82,35 @@
                        TextWrapping="Wrap"
                        Margin="0,0,12,0" />
             <Grid Width="460">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <TextBox Grid.Column="0"
-                         Text="{Binding DisplayToken, Mode=OneWay}"
                          IsReadOnly="True"
                          keepshell:McpPrivacy.IsSensitive="True"
                          FontFamily="{DynamicResource Font.Mono}"
                          FontSize="{DynamicResource Font.Size.S}"
                          AutomationProperties.AutomationId="McpAccessToken"
-                         AutomationProperties.Name="Токен доступа MCP" />
+                         AutomationProperties.Name="Токен доступа MCP">
+                    <TextBox.Style>
+                        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                            <Setter Property="Text" Value="Токен скрыт" />
+                            <Setter Property="IsTabStop" Value="False" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsChecked, ElementName=RevealMcpToken}" Value="True">
+                                    <Setter Property="Text" Value="{Binding DisplayToken, Mode=OneWay}" />
+                                    <Setter Property="IsTabStop" Value="True" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBox.Style>
+                </TextBox>
 
                 <StackPanel Grid.Column="1"
                             Orientation="Horizontal"
@@ -121,6 +137,12 @@
                                                   VerticalAlignment="Center" />
                     </Button>
                 </StackPanel>
+                <CheckBox x:Name="RevealMcpToken"
+                          Grid.Row="1"
+                          Grid.ColumnSpan="2"
+                          Margin="0,6,0,0"
+                          AutomationProperties.AutomationId="RevealMcpToken"
+                          Content="Показать токен" />
             </Grid>
         </keepshell:SettingRowPanel>
 
@@ -192,13 +214,16 @@
                        VerticalAlignment="Top"
                        Margin="0,6,12,0" />
             <Grid Width="460">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <TextBox Grid.Column="0"
-                         Text="{Binding ConnectSnippet, Mode=OneWay}"
                          IsReadOnly="True"
                          keepshell:McpPrivacy.IsSensitive="True"
                          MaxHeight="180"
@@ -206,7 +231,20 @@
                          VerticalScrollBarVisibility="Auto"
                          FontFamily="{DynamicResource Font.Mono}"
                          FontSize="{DynamicResource Font.Size.S}"
-                         AutomationProperties.Name="{Binding ConnectSnippetAutomationName}" />
+                         AutomationProperties.Name="{Binding ConnectSnippetAutomationName}">
+                    <TextBox.Style>
+                        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                            <Setter Property="Text" Value="Строка подключения скрыта" />
+                            <Setter Property="IsTabStop" Value="False" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsChecked, ElementName=RevealMcpSnippet}" Value="True">
+                                    <Setter Property="Text" Value="{Binding ConnectSnippet, Mode=OneWay}" />
+                                    <Setter Property="IsTabStop" Value="True" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBox.Style>
+                </TextBox>
 
                 <Button Grid.Column="1"
                         Style="{StaticResource Button.Icon}"
@@ -221,6 +259,12 @@
                                               HorizontalAlignment="Center"
                                               VerticalAlignment="Center" />
                 </Button>
+                <CheckBox x:Name="RevealMcpSnippet"
+                          Grid.Row="1"
+                          Grid.ColumnSpan="2"
+                          Margin="0,6,0,0"
+                          AutomationProperties.AutomationId="RevealMcpSnippet"
+                          Content="Показать строку подключения" />
             </Grid>
         </keepshell:SettingRowPanel>
     </StackPanel>

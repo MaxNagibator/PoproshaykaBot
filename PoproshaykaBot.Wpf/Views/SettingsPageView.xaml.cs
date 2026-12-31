@@ -1,12 +1,15 @@
 ﻿using PoproshaykaBot.Wpf.ViewModels;
 using KeepShell.Views.Controls;
+using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
 using PoproshaykaBot.Wpf.Views.Settings;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -21,7 +24,9 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
     private SettingsSectionList? _sections;
     private string? _blocksSectionKey;
-    private bool _railAutomationRefreshPending;
+    private bool _automationRefreshPending;
+    private bool _restoringScroll;
+    private DispatcherOperation? _revealKeyboardFocus;
 
     public SettingsPageView()
     {
@@ -29,6 +34,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         DataContextChanged += OnDataContextChanged;
         SectionsHost.ItemContainerGenerator.StatusChanged += OnItemContainersStatusChanged;
     }
@@ -57,7 +63,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
     {
         AttachSections();
         ApplyRailAutomationIds();
-        ScheduleRailAutomationIds();
+        ScheduleAutomationRefresh();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -76,7 +82,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         if (IsLoaded)
         {
             AttachSections();
-            ScheduleRailAutomationIds();
+            ScheduleAutomationRefresh();
         }
     }
 
@@ -90,6 +96,8 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
     private void ClearBlocksCache()
     {
+        _revealKeyboardFocus?.Abort();
+        _revealKeyboardFocus = null;
         _blocks.Clear();
         _blocksSectionKey = null;
     }
@@ -105,10 +113,66 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         _sections.ChildActivated += OnChildActivated;
         _sections.PropertyChanged += OnSectionsPropertyChanged;
 
-        if (_sections.SelectedChild is { } restored)
+        if (IsVisible && _sections.SelectedChild is not null)
         {
-            _ = Dispatcher.BeginInvoke(() => ScrollToBlock(restored), DispatcherPriority.Loaded);
+            RestoreScroll();
         }
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible)
+        {
+            RevealableInputs.MaskAll(this);
+            ClearBlocksCache();
+        }
+        else if (_sections is not null)
+        {
+            RestoreScroll();
+            ScheduleAutomationRefresh();
+        }
+    }
+
+    private void RestoreScroll()
+    {
+        if (_restoringScroll)
+        {
+            return;
+        }
+
+        // Первая разметка при возврате ещё показывает прежнее смещение.
+        // ScrollChanged не должен менять выбор до перехода к нужному блоку.
+        _restoringScroll = true;
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            _restoringScroll = false;
+            if (!IsVisible || _sections is null)
+            {
+                return;
+            }
+
+            if (_sections.SelectedChild is { } restored)
+            {
+                ScrollToBlock(restored);
+            }
+            else
+            {
+                VisibleSectionScroll()?.ScrollToTop();
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private ScrollViewer? VisibleSectionScroll()
+    {
+        for (var index = 0; index < SectionsHost.Items.Count; index++)
+        {
+            if (SectionsHost.ItemContainerGenerator.ContainerFromIndex(index) is ContentPresenter { IsVisible: true } item)
+            {
+                return SectionsHost.ItemTemplate.FindName("SectionScroll", item) as ScrollViewer;
+            }
+        }
+
+        return null;
     }
 
     private void DetachSections()
@@ -134,8 +198,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         if (e.PropertyName == nameof(SettingsSectionList.Selected))
         {
             ClearBlocksCache();
-            SectionScroll.ScrollToVerticalOffset(0);
-            ScheduleRailAutomationIds();
+            ScheduleAutomationRefresh();
         }
     }
 
@@ -146,21 +209,21 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
     private void ScrollToBlock(SettingsSubsection child)
     {
-        if (_sections?.Selected is not { } section)
+        if (!IsVisible || _sections?.Selected is not { } section)
         {
             return;
         }
 
-        SectionScroll.UpdateLayout();
+        SectionsHost.UpdateLayout();
 
-        if (FindBlock($"{section.Key}/{child.Key}") is not { } element)
+        if (VisibleSectionScroll() is not { } scroll || FindBlock($"{section.Key}/{child.Key}") is not { } element)
         {
             return;
         }
 
-        var top = element.TransformToAncestor(SectionScroll).Transform(default).Y + SectionScroll.VerticalOffset;
+        var top = element.TransformToAncestor(scroll).Transform(default).Y + scroll.VerticalOffset;
 
-        SectionScroll.ScrollToVerticalOffset(Math.Max(0, top - BlockTopPadding));
+        scroll.ScrollToVerticalOffset(Math.Max(0, top - BlockTopPadding));
     }
 
     private FrameworkElement? FindBlock(string key)
@@ -187,20 +250,30 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
         if (_blocks.Count == 0 && selectedKey is not null)
         {
-            Collect(SectionScroll, _blocks);
+            Collect(SectionsHost, _blocks);
         }
 
         return _blocks;
     }
 
+    private void SectionScroll_OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is ScrollViewer { IsVisible: true, VerticalOffset: > 0 } scroll)
+        {
+            scroll.ScrollToTop();
+        }
+    }
+
     private void SectionScroll_OnScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (_sections is not { Selected: { Children.Count: > 0 } section })
+        if (_restoringScroll || sender is not ScrollViewer { IsVisible: true } scroll
+            || !ReferenceEquals(scroll, e.OriginalSource)
+            || _sections is not { Selected: { Children.Count: > 0 } section })
         {
             return;
         }
 
-        var offset = SectionScroll.VerticalOffset;
+        var offset = scroll.VerticalOffset;
         var prefix = $"{section.Key}/";
         var tops = new List<(string Key, double Top)>();
 
@@ -208,11 +281,11 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         {
             if (element.IsVisible && key.StartsWith(prefix, StringComparison.Ordinal))
             {
-                tops.Add((key[prefix.Length..], element.TransformToAncestor(SectionScroll).Transform(default).Y + offset));
+                tops.Add((key[prefix.Length..], element.TransformToAncestor(scroll).Transform(default).Y + offset));
             }
         }
 
-        var atBottom = SectionScroll.ScrollableHeight > 0 && offset >= SectionScroll.ScrollableHeight - 1;
+        var atBottom = scroll.ScrollableHeight > 0 && offset >= scroll.ScrollableHeight - 1;
         var visible = SettingsBlock.VisibleAt(tops, offset, atBottom);
 
         if (section.FindChild(visible) is { } child && !ReferenceEquals(_sections.SelectedChild, child))
@@ -229,30 +302,92 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         }
     }
 
-    private void OnRailContainersStatusChanged(object? sender, EventArgs e)
+    private void SectionScroll_OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (sender is ItemContainerGenerator { Status: GeneratorStatus.ContainersGenerated })
-        {
-            ScheduleRailAutomationIds();
-        }
-    }
-
-    private void ScheduleRailAutomationIds()
-    {
-        if (_railAutomationRefreshPending)
+        _revealKeyboardFocus?.Abort();
+        _revealKeyboardFocus = null;
+        if (InputManager.Current.MostRecentInputDevice is MouseDevice
+            || sender is not ScrollViewer scroll || e.NewFocus is not FrameworkElement target)
         {
             return;
         }
 
-        _railAutomationRefreshPending = true;
+        _revealKeyboardFocus = Dispatcher.InvokeAsync(() =>
+        {
+            _revealKeyboardFocus = null;
+            if (!ReferenceEquals(target, Keyboard.FocusedElement) || !scroll.IsVisible
+                || !target.IsVisible || !scroll.IsAncestorOf(target)
+                || scroll.Template.FindName("PART_ScrollContentPresenter", scroll) is not FrameworkElement viewport)
+            {
+                return;
+            }
+
+            var reveal = target;
+            for (var parent = VisualTreeHelper.GetParent(target); parent is not null && parent != viewport;
+                 parent = VisualTreeHelper.GetParent(parent))
+            {
+                if (parent is FrameworkElement row && parent is SettingRowPanel or NumericSettingField
+                    && row.ActualHeight <= viewport.ActualHeight)
+                {
+                    reveal = row;
+                    break;
+                }
+            }
+
+            var bounds = reveal.TransformToAncestor(viewport).TransformBounds(new Rect(reveal.RenderSize));
+            var delta = bounds.Height > viewport.ActualHeight || bounds.Top < 0
+                ? bounds.Top
+                : Math.Max(0, bounds.Bottom - viewport.ActualHeight);
+            if (Math.Abs(delta) > 0.5)
+            {
+                scroll.ScrollToVerticalOffset(scroll.VerticalOffset + delta);
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void OnRailContainersStatusChanged(object? sender, EventArgs e)
+    {
+        if (sender is ItemContainerGenerator { Status: GeneratorStatus.ContainersGenerated })
+        {
+            ScheduleAutomationRefresh();
+        }
+    }
+
+    private void ScheduleAutomationRefresh()
+    {
+        if (_automationRefreshPending)
+        {
+            return;
+        }
+
+        _automationRefreshPending = true;
         _ = Dispatcher.BeginInvoke(() =>
         {
-            _railAutomationRefreshPending = false;
+            _automationRefreshPending = false;
             if (IsLoaded)
             {
                 ApplyRailAutomationIds();
+                RefreshSectionAutomation();
             }
         }, DispatcherPriority.Loaded);
+    }
+
+    private void RefreshSectionAutomation()
+    {
+        if (!IsVisible || UIElementAutomationPeer.FromElement(SectionsHost)?.GetChildren() is not { } items)
+        {
+            return;
+        }
+
+        // UI Automation могла обойти свёрнутый раздел до первого показа.
+        // У его ItemAutomationPeer тогда остался пустой список дочерних полей.
+        foreach (var item in items.OfType<ItemAutomationPeer>())
+        {
+            if (SectionsHost.ItemContainerGenerator.ContainerFromItem(item.Item) is UIElement { IsVisible: true })
+            {
+                item.ResetChildrenCache();
+            }
+        }
     }
 
     private void ApplyRailAutomationIds()

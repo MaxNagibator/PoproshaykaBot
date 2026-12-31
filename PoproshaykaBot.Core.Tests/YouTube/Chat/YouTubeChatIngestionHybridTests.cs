@@ -24,6 +24,7 @@ using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.Tests.YouTube.Fixtures;
+using PoproshaykaBot.Core.Tests.YouTube.Quota;
 using PoproshaykaBot.Core.Twitch;
 using PoproshaykaBot.Core.Twitch.GameArt;
 using PoproshaykaBot.Core.Update;
@@ -115,7 +116,7 @@ internal sealed class YouTubeChatIngestionHybridTests
         Assert.That(requests, Is.EqualTo(expectedRequests));
     }
 
-    [Test]
+    [Test, Category("YouTubeQuotaBench")]
     public async Task InnerTube_Reads_Without_Bot_OAuth_And_Never_Touches_Quota_Even_On_429()
     {
         var watchHtml = InnerTubeFixtureLoader.ReadText("watch_live_chat_selector.html");
@@ -182,6 +183,8 @@ internal sealed class YouTubeChatIngestionHybridTests
             Assert.That(gaps, Is.Empty);
         });
 
+        await YouTubeQuotaBenchTests.ReportAsync("InnerTube, чтение и 429 без авторизации", "Текущий",
+            streamCalls, _quotaGovernor.CaptureDiagnostics().CommittedUnits, received.Count, period: "Эпизод");
         authWithoutBotToken.BotToken = "bot-token";
         await ingestion.RunSingleIterationAsync(CancellationToken.None);
 
@@ -194,7 +197,59 @@ internal sealed class YouTubeChatIngestionHybridTests
         });
     }
 
-    [Test]
+    [Category("YouTubeQuotaBench")]
+    [TestCase(HttpStatusCode.TooManyRequests, true, 40)]
+    [TestCase(HttpStatusCode.Forbidden, false, 17)]
+    public async Task InnerTube_returns_after_cooldown_without_parallel_traffic(HttpStatusCode failure, bool active, int expectedStreams)
+    {
+        var start = _clock.UtcNow;
+        var watchHtml = InnerTubeFixtureLoader.ReadText("watch_live_chat_selector.html");
+        var topSwitchJson = InnerTubeFixtureLoader.ReadText("initial_mixed_with_ticker.json");
+        using var comparison = JsonDocument.Parse(InnerTubeFixtureLoader.ReadText("top_vs_live_window_comparison.json"));
+        var liveChatJson = comparison.RootElement.GetProperty("liveChatResponse").GetRawText();
+        var httpCalls = 0;
+        using var handler = new QueueHttpMessageHandler((_, _) => ++httpCalls switch
+        {
+            1 => QueueHttpMessageHandler.TextResponse(failure, "", "text/html"),
+            2 => QueueHttpMessageHandler.TextResponse(HttpStatusCode.OK, watchHtml, "text/html"),
+            3 => QueueHttpMessageHandler.TextResponse(HttpStatusCode.OK, topSwitchJson, "application/json"),
+            _ => QueueHttpMessageHandler.TextResponse(HttpStatusCode.OK, liveChatJson, "application/json"),
+        });
+        var streams = 0;
+        var streamClient = new StubStreamClient((token, _) =>
+        {
+            Assert.That(token, Is.EqualTo(streams == 0 ? null : $"cursor-{streams}"));
+            streams++;
+            _clock.UtcNow += TimeSpan.FromSeconds(10);
+            return SingleBatch(new(
+                active ? [new($"msg-{streams}", YouTubeLiveChatItemKind.TextMessage, _clock.UtcNow, "live", "live",
+                    new("UC_V", "Viewer", false, false, false, false), "textMessageEvent")] : [],
+                $"cursor-{streams}", TimeSpan.FromSeconds(5), null));
+        });
+        using var ingestion = CreateHybridService(handler, new MutableAuthService("bot-token"), streamClient);
+        while (_clock.UtcNow < start.AddMinutes(10))
+        {
+            var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+            Assert.That(delay, Is.GreaterThan(TimeSpan.Zero));
+            _clock.UtcNow += delay;
+        }
+        var before = ingestion.CaptureDiagnostics();
+        Assert.That(httpCalls, Is.EqualTo(1));
+        Assert.That(streams, Is.EqualTo(expectedStreams));
+        Assert.That(before.ReceivedMessages, Is.EqualTo(active ? streams : 0));
+        Assert.That(before.Transport, Is.EqualTo(YouTubeChatTransport.GrpcStream));
+        await YouTubeQuotaBenchTests.ReportAsync($"InnerTube, {(int)failure}, {(active ? "активный чат" : "тишина")}",
+            "Текущий", streams, streams * YouTubeQuotaCosts.ChatReadUnits, (int)before.ReceivedMessages);
+
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        var after = ingestion.CaptureDiagnostics();
+        Assert.That(after.Transport, Is.EqualTo(YouTubeChatTransport.InnerTube));
+        Assert.That(after.TransportReasons!["GrpcStream -> InnerTube"], Is.EqualTo(1));
+        Assert.That(after.GapCount, Is.EqualTo(active ? 1 : 0));
+        Assert.That(streams, Is.EqualTo(expectedStreams));
+    }
+
+    [Test, Category("YouTubeQuotaBench")]
     public async Task SharedAccount_BotEqualsBroadcaster_Skips_InnerTube_And_Uses_OfficialGrpc()
     {
         _accountsStore.SaveAll(
@@ -210,10 +265,10 @@ internal sealed class YouTubeChatIngestionHybridTests
             return new HttpResponseMessage(HttpStatusCode.OK);
         });
 
-        var grpcCalled = false;
+        var grpcCalls = 0;
         var streamClient = new StubStreamClient((_, _) =>
         {
-            grpcCalled = true;
+            grpcCalls++;
             return SingleBatch(new(
                 [new("LCC.official-1", YouTubeLiveChatItemKind.TextMessage, _clock.UtcNow.AddSeconds(1), "Viewer", "hi", new("UC_V", "Viewer", false, false, false, false), "textMessageEvent")],
                 "grpc-tok-1",
@@ -228,10 +283,13 @@ internal sealed class YouTubeChatIngestionHybridTests
         Assert.Multiple(() =>
         {
             Assert.That(innerTubeCalled, Is.False);
-            Assert.That(grpcCalled, Is.True);
+            Assert.That(grpcCalls, Is.EqualTo(1));
             Assert.That(ingestion.CaptureDiagnostics().Transport, Is.EqualTo(YouTubeChatTransport.GrpcStream));
             Assert.That(ingestion.CaptureDiagnostics().ReceivedMessages, Is.EqualTo(1));
         });
+        await YouTubeQuotaBenchTests.ReportAsync("Общий аккаунт, официальные идентификаторы", "Текущий",
+            grpcCalls, grpcCalls * YouTubeQuotaCosts.ChatReadUnits, (int)ingestion.CaptureDiagnostics().ReceivedMessages,
+            period: "Эпизод");
     }
 
     [Test]
@@ -306,8 +364,8 @@ internal sealed class YouTubeChatIngestionHybridTests
         Assert.That(requestCancelled.Task.IsCompletedSuccessfully, Is.True);
     }
 
-    [Test]
-    public async Task Repeated_InnerTube_Ended_Still_Signals_Stopped_And_Failed_Probe_Preserves_Official_Cursor()
+    [Test, Category("YouTubeQuotaBench")]
+    public async Task Repeated_InnerTube_Ended_Refreshes_Once_And_Failed_Probe_Preserves_Official_Cursor()
     {
         var watchHtml = InnerTubeFixtureLoader.ReadText("watch_live_chat_selector.html");
         using var endedDoc = JsonDocument.Parse(InnerTubeFixtureLoader.ReadText("reload_and_ended.json"));
@@ -345,12 +403,17 @@ internal sealed class YouTubeChatIngestionHybridTests
         using var ingestion = CreateHybridService(handler, new MutableAuthService("bot-token"), streamClient);
 
         var delay1 = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        _clock.UtcNow += delay1;
         var delay2 = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        _clock.UtcNow += delay2;
 
         Assert.Multiple(() =>
         {
-            Assert.That(delay1, Is.EqualTo(TimeSpan.FromSeconds(2)));
-            Assert.That(delay2, Is.EqualTo(TimeSpan.FromSeconds(2)));
+            Assert.That(delay1, Is.EqualTo(TimeSpan.FromSeconds(30)));
+            Assert.That(delay2, Is.EqualTo(TimeSpan.FromSeconds(30)));
+            Assert.That(httpCall, Is.EqualTo(4));
+            Assert.That(_broadcastSource.Refreshes, Is.EqualTo(1));
+            Assert.That(ingestion.CaptureDiagnostics().State, Is.Not.EqualTo(ConnectionState.Connected));
             Assert.That(gaps, Is.Empty);
         });
 
@@ -418,7 +481,7 @@ internal sealed class YouTubeChatIngestionHybridTests
         var innerTube = new InnerTubeYouTubeLiveChatReader(
             new InnerTubeLiveChatClient(new SingleHandlerHttpClientFactory(innerTubeHandler)),
             timeProvider: _clock);
-        var grpc = new OfficialGrpcYouTubeLiveChatReader(streamClient);
+        var grpc = new OfficialYouTubeLiveChatStreamReader(streamClient);
         var rest = new OfficialRestYouTubeLiveChatReader(new StubPollingClient(), _clock);
         var composite = new CompositeYouTubeLiveChatReader(innerTube, grpc, rest, _clock);
 
@@ -479,7 +542,13 @@ internal sealed class YouTubeChatIngestionHybridTests
     {
         public YouTubeBroadcastSummary? CurrentBroadcast { get; set; }
 
-        public Task RefreshLiveSnapshotAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public int Refreshes { get; private set; }
+
+        public Task RefreshLiveSnapshotAsync(CancellationToken cancellationToken)
+        {
+            Refreshes++;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class MutableAuthService(string? botToken) : IPlatformAuthService

@@ -21,6 +21,7 @@ internal sealed class YouTubeStreamMonitor
 {
     private static readonly TimeSpan DisabledCheckInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan OfflinePollInterval = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan IdleBroadcastPollInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan OnlinePollInterval = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan QuotaWaitCheckCap = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan[] TransientBackoffSteps =
@@ -49,7 +50,6 @@ internal sealed class YouTubeStreamMonitor
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly Lock _sync = new();
     private readonly Dictionary<string, YouTubeChannelSlot> _slots = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, DateTimeOffset> _lastDiscoveryByContext = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _lastPublicDiscoveryByChannel = new(StringComparer.Ordinal);
 
     private CancellationTokenSource? _runCts;
@@ -59,6 +59,17 @@ internal sealed class YouTubeStreamMonitor
     private IDisposable? _activeChannelSubscription;
 
     private long _settingsRevision;
+    private long _activeChannelRevision;
+    private long _liveSampleRevision;
+    private int _reusedViewerSamples;
+    private int _batchedVideoRequests;
+    private int _batchedVideoIds;
+    private int _retryAfterResponses;
+    private int _joinedRefreshes;
+    private int _obsDiscoveryRequests;
+    private string? _pendingObsChannel;
+    private bool _stopped;
+    private bool _resetDiscovery;
     private bool _enabled;
     private YouTubeMonitorIssue _issue;
     private string? _targetChannelId;
@@ -70,6 +81,7 @@ internal sealed class YouTubeStreamMonitor
     private IReadOnlyList<YouTubeBroadcastSummary> _activeCandidates = [];
     private string? _lastLoggedMultiSetKey;
     private DateTimeOffset? _lastPollAt;
+    private (long SettingsRevision, DateTimeOffset RetryAtUtc)? _singleChannelRetry;
     private int _consecutiveFailures;
     private bool _wakeSubscriptionsAttached;
     private bool _wakePending;
@@ -111,6 +123,10 @@ internal sealed class YouTubeStreamMonitor
         this.publicDiscovery = publicDiscovery;
         _stateMachine = new(timeProvider);
         this.settingsStore.Changed += OnSettingsChanged;
+        if (channelCatalogStore is not null)
+        {
+            channelCatalogStore.Changed += OnCatalogChanged;
+        }
     }
 
     public StreamingPlatform Platform => StreamingPlatform.YouTube;
@@ -175,16 +191,7 @@ internal sealed class YouTubeStreamMonitor
 
             if (string.Equals(_targetChannelId, channel.ChannelId, StringComparison.Ordinal))
             {
-                return new(
-                    channel,
-                    channel.ChannelId,
-                    _issue == YouTubeMonitorIssue.None ? ChannelMonitoringAvailability.Active : ChannelMonitoringAvailability.Unavailable,
-                    MapIssueToReason(_issue),
-                    null,
-                    _stateMachine.CurrentStatus,
-                    _stateMachine.CurrentStream,
-                    _lastPollAt,
-                    _initialStatusResolved);
+                return GetSingleChannelSnapshotLocked(channel);
             }
         }
 
@@ -213,46 +220,45 @@ internal sealed class YouTubeStreamMonitor
             if (!string.IsNullOrWhiteSpace(_targetChannelId))
             {
                 var channel = new ChannelKey(StreamingPlatform.YouTube, _targetChannelId);
-                return
-                [
-                    new(
-                        channel,
-                        _targetChannelId,
-                        _issue == YouTubeMonitorIssue.None ? ChannelMonitoringAvailability.Active : ChannelMonitoringAvailability.Unavailable,
-                        MapIssueToReason(_issue),
-                        null,
-                        _stateMachine.CurrentStatus,
-                        _stateMachine.CurrentStream,
-                        _lastPollAt,
-                        _initialStatusResolved),
-                ];
+                return [GetSingleChannelSnapshotLocked(channel)];
             }
 
             return [];
         }
     }
 
+    private ChannelMonitoringSnapshot GetSingleChannelSnapshotLocked(ChannelKey channel)
+    {
+        var stream = _stateMachine.GetSnapshot();
+        return new(
+            channel,
+            channel.ChannelId,
+            _issue == YouTubeMonitorIssue.None ? ChannelMonitoringAvailability.Active : ChannelMonitoringAvailability.Unavailable,
+            MapIssueToReason(_issue),
+            null,
+            stream.Status,
+            stream.Stream,
+            _lastPollAt,
+            _initialStatusResolved);
+    }
+
     public Task StartAsync(IProgress<string> progress, CancellationToken cancellationToken)
     {
         lock (_sync)
         {
-            if (_loopTask is not null)
+            if (_disposed || _loopTask is not null)
             {
                 return Task.CompletedTask;
             }
 
+            _stopped = false;
             _runCts = new();
             _wakePending = false;
             _authSubscription ??= eventBus.Subscribe<PlatformAuthorizationRefreshed>(OnAuthorizationRefreshed);
-            _activeChannelSubscription ??= eventBus.Subscribe<ActiveChannelChanged>(OnActiveChannelChanged);
+            _activeChannelSubscription ??= eventBus.Subscribe<ActiveChannelChanged>(OnActiveChannelChangedAsync);
             if (!_wakeSubscriptionsAttached)
             {
                 selectionStore.SelectionChanged += Wake;
-                if (channelCatalogStore is not null)
-                {
-                    channelCatalogStore.Changed += Wake;
-                }
-
                 _wakeSubscriptionsAttached = true;
             }
 
@@ -272,6 +278,8 @@ internal sealed class YouTubeStreamMonitor
 
         lock (_sync)
         {
+            _stopped = true;
+            Interlocked.Increment(ref _settingsRevision);
             runCts = _runCts;
             _runCts = null;
             loopTask = _loopTask;
@@ -290,10 +298,6 @@ internal sealed class YouTubeStreamMonitor
         if (detachWake)
         {
             selectionStore.SelectionChanged -= Wake;
-            if (channelCatalogStore is not null)
-            {
-                channelCatalogStore.Changed -= Wake;
-            }
         }
 
         authSub?.Dispose();
@@ -344,19 +348,23 @@ internal sealed class YouTubeStreamMonitor
             return;
         }
 
-        await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await PollOnceAsync(forceActiveSample: true, cancellationToken).ConfigureAwait(false);
+    }
 
-        try
+    public void OnObsOutputStarted(string channelId)
+    {
+        lock (_sync)
         {
-            await PollOnceAsync(forceActiveSample: true, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            if (!_disposed)
+            if (_disposed || _stopped || !_enabled || _activeBroadcast is not null
+                || _pendingObsChannel is not null || !string.Equals(channelId, _targetChannelId, StringComparison.Ordinal))
             {
-                _refreshGate.Release();
+                return;
             }
+
+            _pendingObsChannel = channelId;
         }
+
+        Wake();
     }
 
     public YouTubeMonitoringStatus CaptureDiagnostics()
@@ -374,7 +382,9 @@ internal sealed class YouTubeStreamMonitor
                 _lastPollAt,
                 _consecutiveFailures,
                 _transport,
-                _transport == YouTubeMonitoringTransport.None ? null : _pollingInterval);
+                _transport == YouTubeMonitoringTransport.None ? null : _pollingInterval,
+                _reusedViewerSamples, _joinedRefreshes, _obsDiscoveryRequests, _batchedVideoRequests, _batchedVideoIds,
+                _retryAfterResponses);
         }
     }
 
@@ -409,14 +419,14 @@ internal sealed class YouTubeStreamMonitor
         }
 
         settingsStore.Changed -= OnSettingsChanged;
+        if (channelCatalogStore is not null)
+        {
+            channelCatalogStore.Changed -= OnCatalogChanged;
+        }
 
         if (detachWake)
         {
             selectionStore.SelectionChanged -= Wake;
-            if (channelCatalogStore is not null)
-            {
-                channelCatalogStore.Changed -= Wake;
-            }
         }
 
         authSub?.Dispose();
@@ -433,24 +443,7 @@ internal sealed class YouTubeStreamMonitor
 
             try
             {
-                await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
-
-                try
-                {
-                    lock (_sync)
-                    {
-                        _wakePending = false;
-                    }
-
-                    nextDelay = await PollOnceAsync(forceActiveSample: false, ct).ConfigureAwait(false);
-                }
-                finally
-                {
-                    if (!_disposed)
-                    {
-                        _refreshGate.Release();
-                    }
-                }
+                nextDelay = await PollOnceAsync(forceActiveSample: false, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested || _disposed)
             {
@@ -470,27 +463,106 @@ internal sealed class YouTubeStreamMonitor
         }
     }
 
-    private async Task<TimeSpan> PollOnceAsync(bool forceActiveSample, CancellationToken ct)
+    internal async Task<TimeSpan> PollOnceAsync(bool forceActiveSample, CancellationToken ct)
     {
-        var delay = await PollOnceCoreAsync(forceActiveSample, ct).ConfigureAwait(false);
-        lock (_sync)
+        var sampleRevision = Volatile.Read(ref _liveSampleRevision);
+        var settingsRevision = Volatile.Read(ref _settingsRevision);
+        var channelRevision = Volatile.Read(ref _activeChannelRevision);
+        await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            if (!_enabled || _transport == YouTubeMonitoringTransport.None)
+            bool waitingForBroadcast;
+            lock (_sync)
             {
-                _pollingInterval = null;
+                // Две плитки могут одновременно обновлять один эфир. Учитываем только
+                // успешный ответ, полученный уже после постановки запроса в очередь.
+                if (forceActiveSample && _liveSampleRevision != sampleRevision
+                    && _activeChannelRevision == channelRevision && IsCurrentSettings(settingsRevision)
+                    && _activeBroadcast is { } active
+                    && string.Equals(_activeSelectionVideoId,
+                        NormalizeSelectedVideoId(selectionStore.GetSelectedVideoId(active.ChannelId)), StringComparison.Ordinal))
+                {
+                    _joinedRefreshes++;
+                    return _pollingInterval ?? OnlinePollInterval;
+                }
+
+                waitingForBroadcast = forceActiveSample && _loopTask is not null && _activeBroadcast is null;
+                if (!forceActiveSample)
+                {
+                    _wakePending = false;
+                }
             }
-            else if (delay > TimeSpan.Zero)
+
+            var delay = await PollOnceCoreAsync(forceActiveSample, ct).ConfigureAwait(false);
+            lock (_sync)
             {
-                _pollingInterval = delay;
+                if (!_enabled || _transport == YouTubeMonitoringTransport.None)
+                {
+                    _pollingInterval = null;
+                }
+                else if (delay > TimeSpan.Zero)
+                {
+                    _pollingInterval = delay;
+                }
+            }
+
+            if (waitingForBroadcast && CurrentBroadcast is not null)
+            {
+                // Ручная проверка нашла эфир во время длинной паузы фонового цикла.
+                Wake();
+            }
+
+            return delay;
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                _refreshGate.Release();
             }
         }
-
-        return delay;
     }
 
     private async Task<TimeSpan> PollOnceCoreAsync(bool forceActiveSample, CancellationToken ct)
     {
-        var settingsRevision = Volatile.Read(ref _settingsRevision);
+        long settingsRevision;
+        lock (_sync)
+        {
+            if (_disposed || _stopped)
+            {
+                return DisabledCheckInterval;
+            }
+
+            settingsRevision = Volatile.Read(ref _settingsRevision);
+            if (_pendingObsChannel is { } channelId)
+            {
+                _pendingObsChannel = null;
+                if (_activeBroadcast is null && string.Equals(channelId, _targetChannelId, StringComparison.Ordinal))
+                {
+                    _obsDiscoveryRequests++;
+                    _lastPublicDiscoveryByChannel.Remove(channelId);
+                    if (_slots.TryGetValue(channelId, out var idleSlot))
+                    {
+                        idleSlot.LastDiscoveryAtUtc = null;
+                    }
+                }
+            }
+            if (_resetDiscovery)
+            {
+                _resetDiscovery = false;
+                _lastPublicDiscoveryByChannel.Clear();
+                foreach (var slot in _slots.Values)
+                {
+                    if (slot.ActiveBroadcast is null || slot.Availability != ChannelMonitoringAvailability.Active)
+                    {
+                        slot.LastDiscoveryAtUtc = null;
+                        slot.NextRetryAtUtc = null;
+                        slot.ConsecutiveFailures = 0;
+                    }
+                }
+            }
+        }
+
         var settings = settingsStore.Load();
 
         if (!settings.Enabled)
@@ -507,8 +579,19 @@ internal sealed class YouTubeStreamMonitor
         var monitoredEntries = channelCatalogStore?.GetMonitoredChannels(StreamingPlatform.YouTube) ?? [];
         if (monitoredEntries.Count > 0)
         {
+            _singleChannelRetry = null;
             return await PollMultiChannelAsync(settings, monitoredEntries, forceActiveSample, settingsRevision, ct).ConfigureAwait(false);
         }
+
+        if (!forceActiveSample && _singleChannelRetry is { } retry && retry.SettingsRevision == settingsRevision)
+        {
+            var remaining = retry.RetryAtUtc - timeProvider.GetUtcNow();
+            if (remaining > TimeSpan.Zero)
+            {
+                return remaining > QuotaWaitCheckCap ? QuotaWaitCheckCap : remaining;
+            }
+        }
+        _singleChannelRetry = null;
 
         lock (_sync)
         {
@@ -677,11 +760,16 @@ internal sealed class YouTubeStreamMonitor
             }
 
             var retryDelay = HandleTransientFailure(ex, YouTubeMonitorIssue.TransientError);
+            var now = timeProvider.GetUtcNow();
+            if (RecordRetryAfter(ex, now))
+            {
+                _singleChannelRetry = (settingsRevision, now + retryDelay);
+            }
             await PublishMonitoringStatusIfChangedAsync(
                 StreamMonitoringStatus.Reconnecting,
                 "повтор после ошибки API",
                 activeRole).ConfigureAwait(false);
-            return retryDelay;
+            return retryDelay > QuotaWaitCheckCap ? QuotaWaitCheckCap : retryDelay;
         }
     }
 
@@ -855,10 +943,11 @@ internal sealed class YouTubeStreamMonitor
             return DisabledCheckInterval;
         }
 
-        var offlineInterval = broadcasterGroups.Count > 0
+        var discoveryInterval = broadcasterGroups.Count > 0
             ? ComputeEffectiveOfflineInterval(broadcasterGroups.Count, settings.DailyQuotaBudget)
             : OfflinePollInterval;
-        var nextDelay = offlineInterval;
+        var idleInterval = discoveryInterval > IdleBroadcastPollInterval ? discoveryInterval : IdleBroadcastPollInterval;
+        var nextDelay = botOnlySlots.Count > 0 ? OfflinePollInterval : idleInterval;
         var quotaHit = false;
         PlatformAuthRole? activeQuotaRole = null;
         var quotaDelay = QuotaWaitCheckCap;
@@ -878,6 +967,10 @@ internal sealed class YouTubeStreamMonitor
                 var now = timeProvider.GetUtcNow();
                 var currentActiveId = ResolveActiveChannelId(routing, entries);
                 var activeSlot = contextSlots.FirstOrDefault(s => string.Equals(s.ChannelId, currentActiveId, StringComparison.Ordinal));
+                // Один запрос охватывает весь аккаунт. Пока есть эфиры, сохраняем прежний ритм проверки.
+                var offlineInterval = contextSlots.Any(static slot => slot.ActiveCandidates.Count > 0)
+                    ? discoveryInterval
+                    : idleInterval;
                 var backgroundDue = false;
                 foreach (var bgSlot in contextSlots)
                 {
@@ -897,8 +990,10 @@ internal sealed class YouTubeStreamMonitor
                         continue;
                     }
 
-                    var lastBgDiscovery = bgSlot.LastDiscoveryAtUtc
-                        ?? (_lastDiscoveryByContext.TryGetValue(contextId, out var ctxDiscAt) ? ctxDiscAt : (DateTimeOffset?)null);
+                    var lastBgDiscovery = bgSlot.ActiveDiscoveryRole == PlatformAuthRole.Broadcaster
+                        && string.Equals(bgSlot.ActiveDiscoveryContextId, contextId, StringComparison.Ordinal)
+                        ? bgSlot.LastDiscoveryAtUtc
+                        : null;
                     if (lastBgDiscovery is null || now - lastBgDiscovery.Value >= offlineInterval)
                     {
                         backgroundDue = true;
@@ -970,7 +1065,6 @@ internal sealed class YouTubeStreamMonitor
                     }
 
                     var discoveryCompletedAt = timeProvider.GetUtcNow();
-                    _lastDiscoveryByContext[contextId] = discoveryCompletedAt;
                     foreach (var discoveredSlot in contextSlots)
                     {
                         discoveredSlot.LastDiscoveryAtUtc = discoveryCompletedAt;
@@ -1081,6 +1175,11 @@ internal sealed class YouTubeStreamMonitor
                         settingsRevision,
                         ct).ConfigureAwait(false);
 
+                    if (matches.Length > 0 && discoveryInterval < nextDelay)
+                    {
+                        nextDelay = discoveryInterval;
+                    }
+
                     if (string.Equals(slot.ChannelId, ResolveActiveChannelId(routing, entries), StringComparison.Ordinal))
                     {
                         anyActiveHealthy = true;
@@ -1178,11 +1277,12 @@ internal sealed class YouTubeStreamMonitor
                 var affectsActive = contextSlots.Any(s => string.Equals(s.ChannelId, currentActiveId, StringComparison.Ordinal));
                 var nowFailure = timeProvider.GetUtcNow();
                 var maxGroupDelay = TransientBackoffSteps[0];
+                RecordRetryAfter(ex, nowFailure);
 
                 foreach (var slot in contextSlots)
                 {
                     slot.ConsecutiveFailures++;
-                    var slotDelay = TransientBackoffSteps[Math.Clamp(slot.ConsecutiveFailures - 1, 0, TransientBackoffSteps.Length - 1)];
+                    var slotDelay = GetTransientDelay(ex, slot.ConsecutiveFailures, nowFailure);
                     slot.NextRetryAtUtc = nowFailure + slotDelay;
                     if (slotDelay > maxGroupDelay)
                     {
@@ -1213,8 +1313,13 @@ internal sealed class YouTubeStreamMonitor
             }
         }
 
-        foreach (var (slot, botContextId) in botOnlySlots)
+        // Активный канал обрабатываем сразу. Фоновые видео возвращаем в очередь после публичного поиска.
+        var batches = new Dictionary<string, YouTubeBackgroundVideoBatch>(StringComparer.Ordinal);
+        var pending = new Queue<BotChannelPoll>(botOnlySlots.Select(static pair => new BotChannelPoll(pair.Slot, pair.BotContextId)));
+        while (pending.TryDequeue(out var poll))
         {
+            var (slot, botContextId, pendingVideo, pendingBatch) = poll;
+            var sharedResponse = pendingBatch?.HasStarted == true;
             if (!IsCurrentSettings(settingsRevision))
             {
                 return TimeSpan.Zero;
@@ -1343,7 +1448,7 @@ internal sealed class YouTubeStreamMonitor
                     continue;
                 }
 
-                var discovered = await publicDiscovery!.FindActiveLiveVideoAsync(slot.ChannelId, ct).ConfigureAwait(false);
+                var discovered = pendingVideo ?? await publicDiscovery!.FindActiveLiveVideoAsync(slot.ChannelId, ct).ConfigureAwait(false);
                 if (!IsCurrentSettings(settingsRevision))
                 {
                     return TimeSpan.Zero;
@@ -1362,11 +1467,36 @@ internal sealed class YouTubeStreamMonitor
 
                 if (discovered is not null)
                 {
-                    initialSample = await GetVideoLiveSampleForRoleAsync(
-                        discovered.VideoId,
-                        PlatformAuthRole.Bot,
-                        botContextId,
-                        ct).ConfigureAwait(false);
+                    if (pendingBatch is null && !isActive && botOnlySlots.Count > 1
+                        && !string.IsNullOrWhiteSpace(discovered.VideoId) && !discovered.VideoId.Contains(','))
+                    {
+                        if (!batches.TryGetValue(botContextId, out var batch) || batch.Count >= IYouTubeLiveBroadcastClient.MaxVideosPerRequest)
+                        {
+                            batches[botContextId] = batch = new(broadcastClient, botContextId);
+                        }
+                        batch.Add(discovered.VideoId);
+                        pending.Enqueue(new(slot, botContextId, discovered, batch));
+                        continue;
+                    }
+
+                    if (pendingBatch is not null)
+                    {
+                        var result = await pendingBatch.ReadAsync(discovered.VideoId, ct).ConfigureAwait(false);
+                        initialSample = result.Sample;
+                        if (result.FirstRead)
+                        {
+                            lock (_sync)
+                            {
+                                _batchedVideoRequests++;
+                                _batchedVideoIds += pendingBatch.Count;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        initialSample = await GetVideoLiveSampleForRoleAsync(
+                            discovered.VideoId, PlatformAuthRole.Bot, botContextId, ct).ConfigureAwait(false);
+                    }
                     if (!IsCurrentSettings(settingsRevision))
                     {
                         return TimeSpan.Zero;
@@ -1507,8 +1637,13 @@ internal sealed class YouTubeStreamMonitor
             catch (Exception ex) when (ex is YouTubeApiException or HttpRequestException)
             {
                 slot.ConsecutiveFailures++;
-                var slotDelay = TransientBackoffSteps[Math.Clamp(slot.ConsecutiveFailures - 1, 0, TransientBackoffSteps.Length - 1)];
-                slot.NextRetryAtUtc = timeProvider.GetUtcNow() + slotDelay;
+                var nowFailure = timeProvider.GetUtcNow();
+                var slotDelay = GetTransientDelay(ex, slot.ConsecutiveFailures, nowFailure);
+                if (!sharedResponse)
+                {
+                    RecordRetryAfter(ex, nowFailure);
+                }
+                slot.NextRetryAtUtc = nowFailure + slotDelay;
 
                 await MarkSlotTransientUnavailableAsync(slot).ConfigureAwait(false);
 
@@ -1530,7 +1665,7 @@ internal sealed class YouTubeStreamMonitor
                         "YouTubeStreamMonitor: сбой фонового опроса канала {ChannelId} (попытка #{Failures}), повтор через {DelaySeconds} с",
                         slot.ChannelId,
                         slot.ConsecutiveFailures,
-                        (int)slotDelay.TotalSeconds);
+                        (long)slotDelay.TotalSeconds);
                     if (slotDelay < nextDelay)
                     {
                         nextDelay = slotDelay;
@@ -1621,7 +1756,6 @@ internal sealed class YouTubeStreamMonitor
 
         var previousSnapshot = slot.ToMonitoringSnapshot();
         var nowUtc = timeProvider.GetUtcNow();
-        slot.LastPollAt = nowUtc;
         isActive = isActive && IsStillActiveChannel(slot.ChannelId, routing, entries);
 
         lock (_sync)
@@ -1633,55 +1767,33 @@ internal sealed class YouTubeStreamMonitor
             }
         }
 
+        var selectedVideoId = NormalizeSelectedVideoId(selectionStore.GetSelectedVideoId(slot.ChannelId));
         if (matches.Length == 0)
         {
-            var transition = slot.StateMachine.ApplyOffline();
-            var previousActive = slot.ActiveBroadcast;
-            slot.ActiveBroadcast = null;
-            slot.ActiveSelectionVideoId = null;
-            slot.ActiveDiscoveryRole = null;
-            slot.ActiveDiscoveryContextId = null;
-            slot.LastSampleAtUtc = null;
-            slot.ActiveCandidates = [];
-            slot.Availability = ChannelMonitoringAvailability.Active;
-            slot.Reason = MonitoringUnavailableReason.None;
-            slot.Detail = null;
-            var isBaseline = !slot.BaselinePublished;
-            slot.BaselinePublished = true;
-
-            if (isActive && IsStillActiveChannel(slot.ChannelId, routing, entries))
+            StatusTransition transition;
+            YouTubeBroadcastSummary? previousActive;
+            lock (_sync)
             {
-                var activeTransition = _stateMachine.ApplyOffline();
-                bool stillActiveLocked;
-                lock (_sync)
-                {
-                    stillActiveLocked = IsStillActiveChannelLocked(slot.ChannelId, routing, entries);
-                    if (stillActiveLocked)
-                    {
-                        _activeBroadcast = null;
-                        _activeSelectionVideoId = null;
-                        _activeDiscoveryRole = null;
-                        _activeCandidates = [];
-                        _issue = YouTubeMonitorIssue.None;
-                        _transport = ResolveMonitoringTransport(role, isActiveBroadcast: false);
-                        _lastLoggedMultiSetKey = null;
-                    }
-                }
-
-                if (stillActiveLocked)
-                {
-                    if (previousActive is not null)
-                    {
-                        await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(null), CancellationToken.None).ConfigureAwait(false);
-                    }
-
-                    await PublishOfflineIfNeededAsync(activeTransition, slot.ChannelId).ConfigureAwait(false);
-                }
+                previousActive = slot.ActiveBroadcast;
+                transition = slot.ApplyOffline(nowUtc);
+                // Пустой ответ тоже относится к конкретному аккаунту и выбору эфира.
+                slot.ActiveSelectionVideoId = selectedVideoId;
+                slot.ActiveDiscoveryRole = role;
+                slot.ActiveDiscoveryContextId = contextId;
+            }
+            if (isActive)
+            {
+                await HandleNoActiveBroadcastsAsync(slot.ChannelId, previousActive, role, settingsRevision, routing, entries).ConfigureAwait(false);
             }
 
-            if (transition.Transitioned || isBaseline || previousSnapshot.Availability != ChannelMonitoringAvailability.Active)
+            if (!IsCurrentSettings(settingsRevision))
             {
-                await PublishSlotObservedAsync(previousSnapshot, slot.ToMonitoringSnapshot(isBaseline), isCatchUp: isBaseline).ConfigureAwait(false);
+                return;
+            }
+
+            if (transition.Transitioned || !slot.BaselinePublished || previousSnapshot.Availability != ChannelMonitoringAvailability.Active)
+            {
+                await PublishSlotObservedAsync(slot, previousSnapshot).ConfigureAwait(false);
             }
 
             if (previousSnapshot.Availability != slot.Availability || previousSnapshot.Reason != slot.Reason)
@@ -1692,22 +1804,26 @@ internal sealed class YouTubeStreamMonitor
             return;
         }
 
-        var selectedVideoId = NormalizeSelectedVideoId(selectionStore.GetSelectedVideoId(slot.ChannelId));
         var selected = SelectBroadcast(selectedVideoId, matches);
 
         if (selected is null)
         {
-            slot.StateMachine.ResetToUnknown();
-            var previousActive = slot.ActiveBroadcast;
-            slot.ActiveBroadcast = null;
-            slot.ActiveSelectionVideoId = null;
-            slot.ActiveDiscoveryRole = null;
-            slot.ActiveDiscoveryContextId = null;
-            slot.LastSampleAtUtc = null;
-            slot.ActiveCandidates = matches;
-            slot.Availability = ChannelMonitoringAvailability.Degraded;
-            slot.Reason = MonitoringUnavailableReason.MultipleActiveBroadcasts;
-            slot.Detail = "несколько активных эфиров";
+            YouTubeBroadcastSummary? previousActive;
+            lock (_sync)
+            {
+                slot.LastPollAt = nowUtc;
+                slot.StateMachine.ResetToUnknown();
+                previousActive = slot.ActiveBroadcast;
+                slot.ActiveBroadcast = null;
+                slot.ActiveSelectionVideoId = selectedVideoId;
+                slot.ActiveDiscoveryRole = role;
+                slot.ActiveDiscoveryContextId = contextId;
+                slot.LastSampleAtUtc = null;
+                slot.ActiveCandidates = matches;
+                slot.Availability = ChannelMonitoringAvailability.Degraded;
+                slot.Reason = MonitoringUnavailableReason.MultipleActiveBroadcasts;
+                slot.Detail = "несколько активных эфиров";
+            }
 
             if (isActive && IsStillActiveChannel(slot.ChannelId, routing, entries))
             {
@@ -1718,24 +1834,44 @@ internal sealed class YouTubeStreamMonitor
             return;
         }
 
-        slot.ActiveBroadcast = selected;
-        slot.ActiveSelectionVideoId = selectedVideoId;
-        slot.ActiveDiscoveryRole = role;
-        slot.ActiveDiscoveryContextId = contextId;
-        slot.ActiveCandidates = matches;
-        slot.Availability = ChannelMonitoringAvailability.Active;
-        slot.Reason = MonitoringUnavailableReason.None;
-        slot.Detail = null;
+        // У скрытого счётчика liveBroadcasts возвращает 0. В этом случае уточняем данные через videos.list.
+        if (isActive && role == PlatformAuthRole.Broadcaster && initialSample is null
+            && selected.DiscoveredViewers is > 0 && !selected.IsChatDisabled
+            && !string.IsNullOrWhiteSpace(selected.LiveChatId) && CurrentBroadcast is null)
+        {
+            initialSample = new(selected.VideoId, selected.Title, selected.StartedAtUtc, null,
+                selected.DiscoveredViewers, selected.ChannelId, selected.ChannelTitle, selected.LiveChatId, true);
+        }
 
         var initialTitle = !string.IsNullOrWhiteSpace(initialSample?.Title) ? initialSample.Title : selected.Title;
         var initialStartedAt = (initialSample?.ActualStartTimeUtc ?? selected.StartedAtUtc).UtcDateTime;
         var initialViewers = initialSample?.ConcurrentViewers ?? 0;
         var streamInfo = BuildStreamInfo(selected, slot.ChannelId, initialTitle, initialStartedAt, initialViewers);
-        var slotTransition = initialSample?.ConcurrentViewers.HasValue == true
-            ? slot.StateMachine.ApplyOnlineSnapshot(streamInfo)
-            : slot.StateMachine.ApplyOnlineWithoutViewerSample(streamInfo);
-        var isInitial = !slot.BaselinePublished;
-        slot.BaselinePublished = true;
+        StatusTransition slotTransition;
+        lock (_sync)
+        {
+            slot.LastPollAt = nowUtc;
+            if (initialSample is not null)
+            {
+                slot.LastSampleAtUtc = nowUtc;
+                if (role == PlatformAuthRole.Broadcaster)
+                {
+                    _reusedViewerSamples++;
+                }
+            }
+            slot.ActiveBroadcast = selected;
+            slot.ActiveSelectionVideoId = selectedVideoId;
+            slot.ActiveDiscoveryRole = role;
+            slot.ActiveDiscoveryContextId = contextId;
+            slot.ActiveCandidates = matches;
+            slot.Availability = ChannelMonitoringAvailability.Active;
+            slot.Reason = MonitoringUnavailableReason.None;
+            slot.Detail = null;
+            slotTransition = initialSample?.ConcurrentViewers.HasValue == true
+                ? slot.StateMachine.ApplyOnlineSnapshot(streamInfo)
+                : slot.StateMachine.ApplyOnlineWithoutViewerSample(streamInfo);
+        }
+        var wasInitial = !slot.BaselinePublished;
 
         if (isActive && IsStillActiveChannel(slot.ChannelId, routing, entries))
         {
@@ -1765,9 +1901,10 @@ internal sealed class YouTubeStreamMonitor
             return;
         }
 
-        if (slotTransition.Transitioned || slotTransition.SnapshotChanged || isInitial || previousSnapshot.Availability != ChannelMonitoringAvailability.Active)
+        if (!(wasInitial && slot.BaselinePublished)
+            && (slotTransition.Transitioned || slotTransition.SnapshotChanged || !slot.BaselinePublished || previousSnapshot.Availability != ChannelMonitoringAvailability.Active))
         {
-            await PublishSlotObservedAsync(previousSnapshot, slot.ToMonitoringSnapshot(isInitial), isCatchUp: isInitial).ConfigureAwait(false);
+            await PublishSlotObservedAsync(slot, previousSnapshot).ConfigureAwait(false);
         }
 
         if (previousSnapshot.Availability != slot.Availability || previousSnapshot.Reason != slot.Reason)
@@ -1794,7 +1931,6 @@ internal sealed class YouTubeStreamMonitor
         }
 
         var nowUtc = timeProvider.GetUtcNow();
-        slot.LastPollAt = nowUtc;
         slot.LastSampleAtUtc = nowUtc;
         slot.ConsecutiveFailures = 0;
         slot.NextRetryAtUtc = null;
@@ -1812,50 +1948,19 @@ internal sealed class YouTubeStreamMonitor
 
         if (sample is null || sample.ActualEndTimeUtc is not null)
         {
-            var slotTransition = slot.StateMachine.ApplyOffline();
-            slot.ActiveBroadcast = null;
-            slot.ActiveSelectionVideoId = null;
-            slot.ActiveDiscoveryRole = null;
-            slot.ActiveDiscoveryContextId = null;
-            slot.LastSampleAtUtc = null;
-            slot.ActiveCandidates = [];
-            slot.Availability = ChannelMonitoringAvailability.Active;
-            slot.Reason = MonitoringUnavailableReason.None;
-            slot.Detail = null;
-            slot.BaselinePublished = true;
-
+            StatusTransition slotTransition;
+            lock (_sync)
+            {
+                slotTransition = slot.ApplyOffline(nowUtc);
+            }
             if (isActive)
             {
-                bool stillActiveLocked;
-                lock (_sync)
-                {
-                    stillActiveLocked = IsStillActiveChannelLocked(slot.ChannelId, routing, entries);
-                    if (stillActiveLocked)
-                    {
-                        _activeBroadcast = null;
-                        _activeSelectionVideoId = null;
-                        _activeDiscoveryRole = null;
-                        _activeCandidates = [];
-                        _issue = YouTubeMonitorIssue.None;
-                        _transport = ResolveMonitoringTransport(role, isActiveBroadcast: false);
-                        _lastLoggedMultiSetKey = null;
-                    }
-                }
-
-                if (stillActiveLocked)
-                {
-                    var activeTransition = _stateMachine.ApplyOffline();
-                    await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(null), CancellationToken.None).ConfigureAwait(false);
-                    if (IsCurrentSettings(settingsRevision))
-                    {
-                        await PublishOfflineIfNeededAsync(activeTransition, slot.ChannelId).ConfigureAwait(false);
-                    }
-                }
+                await HandleNoActiveBroadcastsAsync(slot.ChannelId, active, role, settingsRevision, routing, entries).ConfigureAwait(false);
             }
 
-            if (IsCurrentSettings(settingsRevision) && slotTransition.Transitioned)
+            if (IsCurrentSettings(settingsRevision) && (slotTransition.Transitioned || !slot.BaselinePublished))
             {
-                await PublishSlotObservedAsync(previousSnapshot, slot.ToMonitoringSnapshot(), isCatchUp: false).ConfigureAwait(false);
+                await PublishSlotObservedAsync(slot, previousSnapshot).ConfigureAwait(false);
             }
 
             if (IsCurrentSettings(settingsRevision)
@@ -1868,39 +1973,17 @@ internal sealed class YouTubeStreamMonitor
         }
 
         var effectiveBroadcast = ApplyChatSample(active, sample);
-        var chatChanged = !ReferenceEquals(effectiveBroadcast, active);
-        if (chatChanged)
+        if (!ReferenceEquals(effectiveBroadcast, active))
         {
-            slot.ActiveBroadcast = effectiveBroadcast;
-        }
-
-        if (chatChanged && isActive)
-        {
-            bool stillActiveLocked;
             lock (_sync)
             {
-                stillActiveLocked = IsStillActiveChannelLocked(slot.ChannelId, routing, entries);
-                if (stillActiveLocked)
-                {
-                    _activeBroadcast = effectiveBroadcast;
-                }
+                slot.ActiveBroadcast = effectiveBroadcast;
             }
 
-            if (stillActiveLocked)
+            if (isActive)
             {
-                if (!active.IsChatDisabled && effectiveBroadcast.IsChatDisabled)
-                {
-                    CoreLog.YouTubeChatDisabledOnBroadcast(logger, effectiveBroadcast.VideoId, slot.ChannelId);
-                }
-
-                await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(effectiveBroadcast), CancellationToken.None).ConfigureAwait(false);
-                if (IsCurrentSettings(settingsRevision)
-                    && (sample.HasLiveStreamingDetails || string.IsNullOrWhiteSpace(active.LiveChatId)))
-                {
-                    await eventBus.PublishAsync(
-                        new PlatformChatAvailabilityChanged(StreamingPlatform.YouTube, !effectiveBroadcast.IsChatDisabled),
-                        CancellationToken.None).ConfigureAwait(false);
-                }
+                await UpdateActiveChatAsync(slot.ChannelId, active, effectiveBroadcast, sample, settingsRevision, routing, entries)
+                    .ConfigureAwait(false);
             }
         }
 
@@ -1914,62 +1997,54 @@ internal sealed class YouTubeStreamMonitor
         var streamInfo = BuildStreamInfo(effectiveBroadcast, slot.ChannelId, title, startedAtUtc, sample.ConcurrentViewers ?? 0);
 
         StatusTransition slotOnlineTransition;
-        if (sample.ConcurrentViewers.HasValue)
+        lock (_sync)
         {
-            slotOnlineTransition = slot.StateMachine.ApplyOnlineSnapshot(streamInfo);
+            slot.LastPollAt = nowUtc;
+            slotOnlineTransition = sample.ConcurrentViewers.HasValue
+                ? slot.StateMachine.ApplyOnlineSnapshot(streamInfo)
+                : slot.StateMachine.ApplyOnlineWithoutViewerSample(streamInfo);
+            slot.Availability = ChannelMonitoringAvailability.Active;
+            slot.Reason = MonitoringUnavailableReason.None;
+            slot.Detail = null;
         }
-        else
-        {
-            slotOnlineTransition = slot.StateMachine.ApplyOnlineWithoutViewerSample(streamInfo);
-        }
-
-        slot.Availability = ChannelMonitoringAvailability.Active;
-        slot.Reason = MonitoringUnavailableReason.None;
-        slot.Detail = null;
-        var isBaseline = !slot.BaselinePublished;
-        slot.BaselinePublished = true;
 
         if (isActive)
         {
-            bool stillActiveLocked;
+            StatusTransition activeTransition;
             lock (_sync)
             {
-                stillActiveLocked = IsStillActiveChannelLocked(slot.ChannelId, routing, entries);
-                if (stillActiveLocked)
+                if (CanMutateActiveChannelLocked(slot.ChannelId, routing, entries, settingsRevision))
                 {
                     _issue = YouTubeMonitorIssue.None;
                     _transport = ResolveMonitoringTransport(role, isActiveBroadcast: true);
-                }
-            }
-
-            if (stillActiveLocked)
-            {
-                StatusTransition activeTransition;
-                if (sample.ConcurrentViewers.HasValue)
-                {
-                    activeTransition = _stateMachine.ApplyOnlineSnapshot(streamInfo);
-                    await eventBus.PublishAsync(
-                        new ViewerSampleObserved(
-                            StreamingPlatform.YouTube,
-                            slot.ChannelId,
-                            sample.ConcurrentViewers.Value,
-                            nowUtc,
-                            effectiveBroadcast.VideoId,
-                            slot.ChannelId),
-                        CancellationToken.None).ConfigureAwait(false);
+                    activeTransition = sample.ConcurrentViewers.HasValue
+                        ? _stateMachine.ApplyOnlineSnapshot(streamInfo)
+                        : _stateMachine.ApplyOnlineWithoutViewerSample(streamInfo);
+                    Interlocked.Increment(ref _liveSampleRevision);
                 }
                 else
                 {
-                    activeTransition = _stateMachine.ApplyOnlineWithoutViewerSample(streamInfo);
+                    isActive = false;
+                    activeTransition = default;
+                }
+            }
+
+            if (isActive)
+            {
+                if (sample.ConcurrentViewers is int viewers)
+                {
+                    await eventBus.PublishAsync(
+                        new ViewerSampleObserved(StreamingPlatform.YouTube, slot.ChannelId, viewers, nowUtc, effectiveBroadcast.VideoId, slot.ChannelId),
+                        CancellationToken.None).ConfigureAwait(false);
                 }
 
                 await PublishOnlineOrMetadataAsync(activeTransition, slot.ChannelId, streamInfo, routing, entries, settingsRevision).ConfigureAwait(false);
             }
         }
 
-        if (IsCurrentSettings(settingsRevision) && (slotOnlineTransition.Transitioned || slotOnlineTransition.SnapshotChanged || isBaseline))
+        if (IsCurrentSettings(settingsRevision) && (slotOnlineTransition.Transitioned || slotOnlineTransition.SnapshotChanged || !slot.BaselinePublished))
         {
-            await PublishSlotObservedAsync(previousSnapshot, slot.ToMonitoringSnapshot(isBaseline), isCatchUp: isBaseline).ConfigureAwait(false);
+            await PublishSlotObservedAsync(slot, previousSnapshot).ConfigureAwait(false);
         }
 
         if (IsCurrentSettings(settingsRevision)
@@ -1987,27 +2062,28 @@ internal sealed class YouTubeStreamMonitor
         string detail,
         bool isActive)
     {
-        var previous = slot.ToMonitoringSnapshot();
-        slot.StateMachine.ResetToUnknown();
-        slot.ActiveBroadcast = null;
-        slot.ActiveSelectionVideoId = null;
-        slot.ActiveDiscoveryRole = null;
-        slot.ActiveDiscoveryContextId = null;
-        slot.LastSampleAtUtc = null;
-        slot.LastDiscoveryAtUtc = null;
-        slot.NextRetryAtUtc = null;
-        slot.ConsecutiveFailures = 0;
-        slot.ActiveCandidates = [];
-        slot.Availability = ChannelMonitoringAvailability.Unavailable;
-        slot.Reason = reason;
-        slot.Detail = detail;
-
-        if (isActive)
+        ChannelMonitoringSnapshot previous;
+        YouTubeBroadcastSummary? previousActive = null;
+        lock (_sync)
         {
-            _stateMachine.ResetToUnknown();
-            YouTubeBroadcastSummary? previousActive;
-            lock (_sync)
+            previous = slot.ToMonitoringSnapshot();
+            slot.StateMachine.ResetToUnknown();
+            slot.ActiveBroadcast = null;
+            slot.ActiveSelectionVideoId = null;
+            slot.ActiveDiscoveryRole = null;
+            slot.ActiveDiscoveryContextId = null;
+            slot.LastSampleAtUtc = null;
+            slot.LastDiscoveryAtUtc = null;
+            slot.NextRetryAtUtc = null;
+            slot.ConsecutiveFailures = 0;
+            slot.ActiveCandidates = [];
+            slot.Availability = ChannelMonitoringAvailability.Unavailable;
+            slot.Reason = reason;
+            slot.Detail = detail;
+
+            if (isActive && CanMutateActiveChannelLocked(slot.ChannelId))
             {
+                _stateMachine.ResetToUnknown();
                 _issue = reason switch
                 {
                     MonitoringUnavailableReason.QuotaExhausted => YouTubeMonitorIssue.QuotaExhausted,
@@ -2023,11 +2099,11 @@ internal sealed class YouTubeStreamMonitor
                 _transport = YouTubeMonitoringTransport.None;
                 _lastLoggedMultiSetKey = null;
             }
+        }
 
-            if (previousActive is not null)
-            {
-                await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(null), CancellationToken.None).ConfigureAwait(false);
-            }
+        if (previousActive is not null)
+        {
+            await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(null), CancellationToken.None).ConfigureAwait(false);
         }
 
         if (previous.Availability != slot.Availability
@@ -2044,9 +2120,12 @@ internal sealed class YouTubeStreamMonitor
             || slot.Reason != MonitoringUnavailableReason.TransportDisconnected
             || !string.Equals(slot.Detail, "ошибка опроса", StringComparison.Ordinal);
 
-        slot.Availability = ChannelMonitoringAvailability.Unavailable;
-        slot.Reason = MonitoringUnavailableReason.TransportDisconnected;
-        slot.Detail = "ошибка опроса";
+        lock (_sync)
+        {
+            slot.Availability = ChannelMonitoringAvailability.Unavailable;
+            slot.Reason = MonitoringUnavailableReason.TransportDisconnected;
+            slot.Detail = "ошибка опроса";
+        }
 
         if (changed)
         {
@@ -2121,9 +2200,12 @@ internal sealed class YouTubeStreamMonitor
         return TimeSpan.FromSeconds(Math.Clamp(secondsPerCheck, (int)OfflinePollInterval.TotalSeconds, (int)QuotaWaitCheckCap.TotalSeconds));
     }
 
-    private Task PublishSlotObservedAsync(ChannelMonitoringSnapshot previous, ChannelMonitoringSnapshot current, bool isCatchUp)
+    private Task PublishSlotObservedAsync(YouTubeChannelSlot slot, ChannelMonitoringSnapshot previous)
     {
-        return eventBus.PublishAsync(new ChannelStreamObserved(previous, current, isCatchUp), CancellationToken.None);
+        var isInitial = !slot.BaselinePublished;
+        var current = slot.ToMonitoringSnapshot(isInitial);
+        slot.BaselinePublished = true;
+        return eventBus.PublishAsync(new ChannelStreamObserved(previous, current, isInitial), CancellationToken.None);
     }
 
     private Task PublishSlotStateChangedAsync(YouTubeChannelSlot slot)
@@ -2152,33 +2234,46 @@ internal sealed class YouTubeStreamMonitor
         }
     }
 
-    private void OnActiveChannelChanged(ActiveChannelChanged @event)
+    private async Task OnActiveChannelChangedAsync(ActiveChannelChanged change, CancellationToken cancellationToken)
     {
-        if (@event.Platform != StreamingPlatform.YouTube)
+        if (change.Platform != StreamingPlatform.YouTube)
         {
             return;
         }
 
+        YouTubeBroadcastSummary? broadcast;
         lock (_sync)
         {
-            _targetChannelId = @event.NewChannel.ChannelId;
-            _activeBroadcast = _slots.TryGetValue(@event.NewChannel.ChannelId, out var slot)
-                ? slot.ActiveBroadcast
-                : null;
+            if (_disposed || _activeChannelSubscription is null)
+            {
+                return;
+            }
+
+            _activeChannelRevision++;
+            _targetChannelId = change.NewChannel.ChannelId;
+            _slots.TryGetValue(_targetChannelId, out var slot);
+            broadcast = slot?.ActiveBroadcast;
+            if (slot is not null && broadcast is null)
+            {
+                slot.LastDiscoveryAtUtc = null;
+                _lastPublicDiscoveryByChannel.Remove(slot.ChannelId);
+            }
+            _activeBroadcast = broadcast;
+            _activeSelectionVideoId = slot?.ActiveSelectionVideoId;
+            _activeCandidates = slot?.ActiveCandidates ?? [];
+            _activeDiscoveryRole = slot?.ActiveDiscoveryRole;
             _stateMachine.ResetToUnknown();
-            if (_slots.TryGetValue(@event.NewChannel.ChannelId, out var newSlot) && newSlot.StateMachine.CurrentStream is { } stream)
+            if (slot?.StateMachine.CurrentStream is { } stream)
             {
                 _stateMachine.ApplyOnlineWithoutViewerSample(stream);
-                _publishedOnline = true;
-                _lastPublishedChannelId = @event.NewChannel.ChannelId;
             }
-            else
-            {
-                _publishedOnline = false;
-                _lastPublishedChannelId = null;
-            }
+
+            _publishedOnline = _stateMachine.CurrentStatus == StreamStatus.Online;
+            _lastPublishedChannelId = _publishedOnline ? _targetChannelId : null;
+            _initialStatusResolved = _publishedOnline;
         }
 
+        await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(broadcast), CancellationToken.None).ConfigureAwait(false);
         Wake();
     }
 
@@ -2213,7 +2308,7 @@ internal sealed class YouTubeStreamMonitor
                 previousActive,
                 PlatformAuthRole.Broadcaster,
                 expectedSettingsRevision).ConfigureAwait(false);
-            return OfflinePollInterval;
+            return IdleBroadcastPollInterval;
         }
 
         var selectedVideoId = NormalizeSelectedVideoId(selectionStore.GetSelectedVideoId(targetChannelId));
@@ -2366,67 +2461,17 @@ internal sealed class YouTubeStreamMonitor
 
         if (sample is null || sample.ActualEndTimeUtc is not null)
         {
-            StatusTransition transition;
-            lock (_sync)
-            {
-                if (!CanMutateActiveChannelLocked(targetChannelId, expectedSettingsRevision: expectedSettingsRevision))
-                {
-                    return TimeSpan.Zero;
-                }
-
-                transition = _stateMachine.ApplyOffline();
-                _activeBroadcast = null;
-                _activeSelectionVideoId = null;
-                _activeDiscoveryRole = null;
-                _activeCandidates = [];
-                _issue = YouTubeMonitorIssue.None;
-                _transport = ResolveMonitoringTransport(role, isActiveBroadcast: false);
-                _pollingInterval = OfflinePollInterval;
-                _lastLoggedMultiSetKey = null;
-            }
-
-            await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(null), CancellationToken.None).ConfigureAwait(false);
-
-            if (Volatile.Read(ref _settingsRevision) != expectedSettingsRevision)
-            {
-                return TimeSpan.Zero;
-            }
-
-            await PublishOfflineIfNeededAsync(transition, targetChannelId).ConfigureAwait(false);
-            await PublishMonitoringStatusIfChangedAsync(StreamMonitoringStatus.Connected, null, role).ConfigureAwait(false);
-
+            await HandleNoActiveBroadcastsAsync(targetChannelId, active, role, expectedSettingsRevision).ConfigureAwait(false);
             return OfflinePollInterval;
         }
 
         var effectiveBroadcast = ApplyChatSample(active, sample);
         if (!ReferenceEquals(effectiveBroadcast, active))
         {
-            lock (_sync)
-            {
-                if (!CanMutateActiveChannelLocked(targetChannelId, expectedSettingsRevision: expectedSettingsRevision))
-                {
-                    return TimeSpan.Zero;
-                }
-
-                _activeBroadcast = effectiveBroadcast;
-            }
-
-            if (!active.IsChatDisabled && effectiveBroadcast.IsChatDisabled)
-            {
-                CoreLog.YouTubeChatDisabledOnBroadcast(logger, effectiveBroadcast.VideoId, targetChannelId);
-            }
-
-            await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(effectiveBroadcast), CancellationToken.None).ConfigureAwait(false);
+            await UpdateActiveChatAsync(targetChannelId, active, effectiveBroadcast, sample, expectedSettingsRevision).ConfigureAwait(false);
             if (!IsCurrentSettings(expectedSettingsRevision))
             {
                 return TimeSpan.Zero;
-            }
-
-            if (sample.HasLiveStreamingDetails || string.IsNullOrWhiteSpace(active.LiveChatId))
-            {
-                await eventBus.PublishAsync(
-                    new PlatformChatAvailabilityChanged(StreamingPlatform.YouTube, !effectiveBroadcast.IsChatDisabled),
-                    CancellationToken.None).ConfigureAwait(false);
             }
         }
 
@@ -2448,6 +2493,7 @@ internal sealed class YouTubeStreamMonitor
             onlineTransition = sample.ConcurrentViewers.HasValue
                 ? _stateMachine.ApplyOnlineSnapshot(streamInfo)
                 : _stateMachine.ApplyOnlineWithoutViewerSample(streamInfo);
+            Interlocked.Increment(ref _liveSampleRevision);
         }
 
         if (sample.ConcurrentViewers.HasValue)
@@ -2499,6 +2545,49 @@ internal sealed class YouTubeStreamMonitor
     private static string? NormalizeSelectedVideoId(string? videoId)
     {
         return string.IsNullOrWhiteSpace(videoId) ? null : videoId.Trim();
+    }
+
+    private async Task UpdateActiveChatAsync(
+        string channelId,
+        YouTubeBroadcastSummary previous,
+        YouTubeBroadcastSummary current,
+        YouTubeVideoLiveSample sample,
+        long settingsRevision,
+        PlatformChannelRoutingSettings? routing = null,
+        IReadOnlyList<ChannelCatalogEntry>? entries = null)
+    {
+        long channelRevision;
+        lock (_sync)
+        {
+            if (!CanMutateActiveChannelLocked(channelId, routing, entries, settingsRevision))
+            {
+                return;
+            }
+
+            channelRevision = _activeChannelRevision;
+            _activeBroadcast = current;
+        }
+
+        if (!previous.IsChatDisabled && current.IsChatDisabled)
+        {
+            CoreLog.YouTubeChatDisabledOnBroadcast(logger, current.VideoId, channelId);
+        }
+
+        await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(current), CancellationToken.None).ConfigureAwait(false);
+        lock (_sync)
+        {
+            if (_activeChannelRevision != channelRevision || !CanMutateActiveChannelLocked(channelId, routing, entries, settingsRevision))
+            {
+                return;
+            }
+        }
+
+        if (sample.HasLiveStreamingDetails || string.IsNullOrWhiteSpace(previous.LiveChatId))
+        {
+            await eventBus.PublishAsync(
+                new PlatformChatAvailabilityChanged(StreamingPlatform.YouTube, !current.IsChatDisabled),
+                CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     private static YouTubeBroadcastSummary ApplyChatSample(YouTubeBroadcastSummary broadcast, YouTubeVideoLiveSample sample)
@@ -2647,6 +2736,7 @@ internal sealed class YouTubeStreamMonitor
                 {
                     return;
                 }
+                Interlocked.Increment(ref _liveSampleRevision);
             }
 
             await eventBus.PublishAsync(
@@ -2694,17 +2784,21 @@ internal sealed class YouTubeStreamMonitor
     private async Task HandleNoActiveBroadcastsAsync(
         string targetChannelId,
         YouTubeBroadcastSummary? previousActive,
-        PlatformAuthRole statusRole = PlatformAuthRole.Broadcaster,
-        long? expectedSettingsRevision = null)
+        PlatformAuthRole statusRole,
+        long expectedSettingsRevision,
+        PlatformChannelRoutingSettings? routing = null,
+        IReadOnlyList<ChannelCatalogEntry>? entries = null)
     {
         StatusTransition transition;
+        long channelRevision;
         lock (_sync)
         {
-            if (_disposed || (expectedSettingsRevision is { } rev && Volatile.Read(ref _settingsRevision) != rev))
+            if (!CanMutateActiveChannelLocked(targetChannelId, routing, entries, expectedSettingsRevision))
             {
                 return;
             }
 
+            channelRevision = _activeChannelRevision;
             transition = _stateMachine.ApplyOffline();
             _activeBroadcast = null;
             _activeSelectionVideoId = null;
@@ -2712,7 +2806,12 @@ internal sealed class YouTubeStreamMonitor
             _activeCandidates = [];
             _issue = YouTubeMonitorIssue.None;
             _transport = ResolveMonitoringTransport(statusRole, isActiveBroadcast: false);
-            _pollingInterval = OfflinePollInterval;
+            if (routing is null)
+            {
+                _pollingInterval = statusRole == PlatformAuthRole.Broadcaster && previousActive is null
+                    ? IdleBroadcastPollInterval
+                    : OfflinePollInterval;
+            }
             _lastLoggedMultiSetKey = null;
         }
 
@@ -2721,13 +2820,36 @@ internal sealed class YouTubeStreamMonitor
             await eventBus.PublishAsync(new YouTubeActiveBroadcastChanged(null), CancellationToken.None).ConfigureAwait(false);
         }
 
-        if (expectedSettingsRevision is { } revAfter && Volatile.Read(ref _settingsRevision) != revAfter)
+        bool shouldPublish;
+        lock (_sync)
         {
-            return;
+            if (channelRevision != _activeChannelRevision
+                || !CanMutateActiveChannelLocked(targetChannelId, routing, entries, expectedSettingsRevision))
+            {
+                return;
+            }
+
+            shouldPublish = transition.Transitioned
+                && (transition.Previous == StreamStatus.Online || _publishedOnline || !_initialStatusResolved);
+            _initialStatusResolved = true;
+            if (shouldPublish)
+            {
+                _publishedOnline = false;
+                _lastPublishedChannelId = null;
+            }
         }
 
-        await PublishOfflineIfNeededAsync(transition, targetChannelId).ConfigureAwait(false);
-        await PublishMonitoringStatusIfChangedAsync(StreamMonitoringStatus.Connected, null, statusRole).ConfigureAwait(false);
+        if (shouldPublish)
+        {
+            await eventBus.PublishAsync(
+                new StreamWentOffline(StreamingPlatform.YouTube, targetChannelId, IsCatchUp: transition.Previous == StreamStatus.Unknown, ChannelId: targetChannelId),
+                CancellationToken.None).ConfigureAwait(false);
+        }
+
+        if (routing is null)
+        {
+            await PublishMonitoringStatusIfChangedAsync(StreamMonitoringStatus.Connected, null, statusRole).ConfigureAwait(false);
+        }
     }
 
     private async Task HandleAmbiguousBroadcastsAsync(
@@ -2797,8 +2919,7 @@ internal sealed class YouTubeStreamMonitor
 
     private async Task TransitionToDisabledAsync()
     {
-        var previousStatus = _stateMachine.CurrentStatus;
-        _stateMachine.ResetToUnknown();
+        StreamStatus previousStatus;
         YouTubeBroadcastSummary? previousActive;
         bool wasPublishedOnline;
         string offlineChannelId;
@@ -2806,6 +2927,8 @@ internal sealed class YouTubeStreamMonitor
 
         lock (_sync)
         {
+            previousStatus = _stateMachine.CurrentStatus;
+            _stateMachine.ResetToUnknown();
             _enabled = false;
             _issue = YouTubeMonitorIssue.None;
             _transport = YouTubeMonitoringTransport.None;
@@ -2941,17 +3064,15 @@ internal sealed class YouTubeStreamMonitor
             quotaGovernor.MarkExhaustedFromServer(role);
         }
 
-        if (Volatile.Read(ref _settingsRevision) != expectedSettingsRevision)
-        {
-            return TimeSpan.Zero;
-        }
-
-        _stateMachine.ResetToUnknown();
-
         YouTubeBroadcastSummary? previousActive;
-
         lock (_sync)
         {
+            if (!IsCurrentSettings(expectedSettingsRevision))
+            {
+                return TimeSpan.Zero;
+            }
+
+            _stateMachine.ResetToUnknown();
             _issue = YouTubeMonitorIssue.QuotaExhausted;
             _transport = YouTubeMonitoringTransport.None;
             previousActive = _activeBroadcast;
@@ -3024,29 +3145,26 @@ internal sealed class YouTubeStreamMonitor
         }
     }
 
-    private async Task PublishOfflineIfNeededAsync(StatusTransition transition, string targetChannelId)
+    private bool RecordRetryAfter(Exception exception, DateTimeOffset now)
     {
-        var isCatchUp = transition.Previous == StreamStatus.Unknown;
-        bool shouldPublish;
+        if (exception is not YouTubeApiException apiError || apiError.RetryDelay(now) <= TimeSpan.Zero)
+        {
+            return false;
+        }
 
         lock (_sync)
         {
-            shouldPublish = transition.Transitioned
-                && (transition.Previous == StreamStatus.Online || _publishedOnline || !_initialStatusResolved);
-            _initialStatusResolved = true;
-            if (shouldPublish)
-            {
-                _publishedOnline = false;
-                _lastPublishedChannelId = null;
-            }
+            _retryAfterResponses++;
         }
+        return true;
+    }
 
-        if (shouldPublish)
-        {
-            await eventBus.PublishAsync(
-                new StreamWentOffline(StreamingPlatform.YouTube, targetChannelId, IsCatchUp: isCatchUp, ChannelId: targetChannelId),
-                CancellationToken.None).ConfigureAwait(false);
-        }
+    private static TimeSpan GetTransientDelay(Exception exception, int failures, DateTimeOffset now)
+    {
+        var index = Math.Clamp(failures - 1, 0, TransientBackoffSteps.Length - 1);
+        var delay = TransientBackoffSteps[index];
+        var requested = (exception as YouTubeApiException)?.RetryDelay(now) ?? TimeSpan.Zero;
+        return requested > delay ? requested : delay;
     }
 
     private TimeSpan HandleTransientFailure(Exception exception, YouTubeMonitorIssue issue)
@@ -3060,15 +3178,14 @@ internal sealed class YouTubeStreamMonitor
             _issue = issue;
         }
 
-        var index = Math.Clamp(failures - 1, 0, TransientBackoffSteps.Length - 1);
-        var delay = TransientBackoffSteps[index];
+        var delay = GetTransientDelay(exception, failures, timeProvider.GetUtcNow());
 
         logger.LogWarning(
             exception,
             "YouTubeStreamMonitor: сбой опроса ({Issue}, попытка #{Failures}), повтор через {DelaySeconds} с",
             issue,
             failures,
-            (int)delay.TotalSeconds);
+            (long)delay.TotalSeconds);
 
         return delay;
     }
@@ -3079,17 +3196,8 @@ internal sealed class YouTubeStreamMonitor
         {
             lock (_sync)
             {
-                _lastDiscoveryByContext.Clear();
-                _lastPublicDiscoveryByChannel.Clear();
-                foreach (var slot in _slots.Values)
-                {
-                    if (slot.ActiveBroadcast is null || slot.Availability != ChannelMonitoringAvailability.Active)
-                    {
-                        slot.LastDiscoveryAtUtc = null;
-                        slot.NextRetryAtUtc = null;
-                        slot.ConsecutiveFailures = 0;
-                    }
-                }
+                _resetDiscovery = true;
+                Interlocked.Increment(ref _settingsRevision);
             }
 
             Wake();
@@ -3113,9 +3221,35 @@ internal sealed class YouTubeStreamMonitor
 
     private bool IsCurrentSettings(long revision) => !_disposed && Volatile.Read(ref _settingsRevision) == revision;
 
-    private void Wake(object? sender, EventArgs e)
+    private void OnCatalogChanged(object? sender, EventArgs e)
     {
+        var monitored = channelCatalogStore!.GetMonitoredChannels(StreamingPlatform.YouTube);
+        lock (_sync)
+        {
+            if (monitored.Count != _slots.Count || monitored.Any(entry =>
+                !_slots.TryGetValue(entry.ChannelId, out var slot)
+                || !HasSameAssignment(slot.Entry, entry, PlatformAuthRole.Bot)
+                || !HasSameAssignment(slot.Entry, entry, PlatformAuthRole.Broadcaster)))
+            {
+                Interlocked.Increment(ref _settingsRevision);
+            }
+        }
+
         Wake();
+    }
+
+    private static bool HasSameAssignment(ChannelCatalogEntry previous, ChannelCatalogEntry current, PlatformAuthRole role)
+    {
+        var before = previous.GetAccountAssignment(role);
+        var after = current.GetAccountAssignment(role);
+        if (before is not null || after is not null)
+        {
+            return before == after;
+        }
+
+        return role == PlatformAuthRole.Bot
+            ? AuthContextIds.Normalize(previous.BotContextId) == AuthContextIds.Normalize(current.BotContextId)
+            : AuthContextIds.Normalize(previous.BroadcasterContextId) == AuthContextIds.Normalize(current.BroadcasterContextId);
     }
 
     private void Wake()
@@ -3204,7 +3338,7 @@ internal sealed class YouTubeStreamMonitor
 
         lock (_sync)
         {
-            if (_disposed)
+            if (_disposed || (_stopped && status != StreamMonitoringStatus.Disconnected))
             {
                 return;
             }
@@ -3323,6 +3457,9 @@ internal sealed class YouTubeStreamMonitor
         };
     }
 
+    private readonly record struct BotChannelPoll(YouTubeChannelSlot Slot, string BotContextId,
+        YouTubePublicLiveVideo? Video = null, YouTubeBackgroundVideoBatch? Batch = null);
+
     private sealed class YouTubeChannelSlot(ChannelCatalogEntry entry, TimeProvider timeProvider)
     {
         public string ChannelId { get; } = entry.ChannelId;
@@ -3359,6 +3496,21 @@ internal sealed class YouTubeStreamMonitor
 
         public bool BaselinePublished { get; set; }
 
+        public StatusTransition ApplyOffline(DateTimeOffset now)
+        {
+            LastPollAt = now;
+            ActiveBroadcast = null;
+            ActiveSelectionVideoId = null;
+            ActiveDiscoveryRole = null;
+            ActiveDiscoveryContextId = null;
+            LastSampleAtUtc = null;
+            ActiveCandidates = [];
+            Availability = ChannelMonitoringAvailability.Active;
+            Reason = MonitoringUnavailableReason.None;
+            Detail = null;
+            return StateMachine.ApplyOffline();
+        }
+
         public void UpdateMetadata(ChannelCatalogEntry entry)
         {
             Entry = entry;
@@ -3370,14 +3522,15 @@ internal sealed class YouTubeStreamMonitor
                 ? Entry.DisplayName
                 : (!string.IsNullOrWhiteSpace(Entry.Handle) ? Entry.Handle : ChannelId);
 
+            var stream = StateMachine.GetSnapshot();
             return new(
                 new ChannelKey(StreamingPlatform.YouTube, ChannelId),
                 label,
                 Availability,
                 Reason,
                 Detail,
-                StateMachine.CurrentStatus,
-                StateMachine.CurrentStream,
+                stream.Status,
+                stream.Stream,
                 LastPollAt,
                 isInitialBaseline);
         }
@@ -3397,16 +3550,6 @@ internal sealed class YouTubeStreamMonitor
         {
             return !_disposed && string.Equals(_targetChannelId, channelId, StringComparison.Ordinal);
         }
-    }
-
-    private bool IsStillActiveChannelLocked(
-        string channelId,
-        PlatformChannelRoutingSettings routing,
-        IReadOnlyList<ChannelCatalogEntry> entries)
-    {
-        return !_disposed
-            && string.Equals(_targetChannelId, channelId, StringComparison.Ordinal)
-            && string.Equals(ResolveActiveChannelId(routing, entries), channelId, StringComparison.Ordinal);
     }
 
     private bool CanMutateActiveChannelLocked(

@@ -1,7 +1,6 @@
 ﻿using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
-using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -13,7 +12,8 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     YouTubeChatReaderOptions? readerOptions = null)
     : IYouTubeLiveChatPollingClient
 {
-    private const int DefaultPageSize = 200;
+    private const int InitialPageSize = 200;
+    private const int ContinuationPageSize = 2000;
     private const int MinimumRestPollingMs = 5_000;
 
     private readonly bool _retainRawPayloads = readerOptions?.RetainRawPayloads == true;
@@ -36,58 +36,17 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
         using (lease)
         using (var client = httpClientFactory.CreateClient(YouTubeEndpoints.BotApiHttpClient))
         {
-            var uri = $"youtube/v3/liveChat/messages?liveChatId={Uri.EscapeDataString(liveChatId)}&part=id,snippet,authorDetails&maxResults={DefaultPageSize}";
+            var pageSize = string.IsNullOrEmpty(pageToken) ? InitialPageSize : ContinuationPageSize;
+            var uri = $"youtube/v3/liveChat/messages?liveChatId={Uri.EscapeDataString(liveChatId)}&part=id,snippet,authorDetails&maxResults={pageSize}";
 
             if (!string.IsNullOrEmpty(pageToken))
             {
                 uri += $"&pageToken={Uri.EscapeDataString(pageToken)}";
             }
 
-            HttpResponseMessage response;
-
-            try
-            {
-                response = await client.GetAsync(uri, cancellationToken).ConfigureAwait(false);
-            }
-            catch (HttpRequestException ex)
-            {
-                throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
-            }
-
-            using (response)
-            {
-                string body;
-
-                try
-                {
-                    body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (HttpRequestException ex)
-                {
-                    throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
-                }
-                catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
-                }
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    if (response.StatusCode != HttpStatusCode.Unauthorized)
-                    {
-                        lease.Commit();
-                    }
-
-                    throw YouTubeErrorClassifier.FromHttpResponse(response.StatusCode, body, "liveChatMessages.list");
-                }
-
-                lease.Commit();
-                return MapResponse(body, _retainRawPayloads);
-            }
+            var body = await YouTubeApiRead.GetStringAsync(client, uri, "liveChatMessages.list", lease, cancellationToken)
+                .ConfigureAwait(false);
+            return MapResponse(body, _retainRawPayloads);
         }
     }
 
@@ -104,6 +63,12 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
             throw YouTubeErrorClassifier.FromTransportException(ex, "liveChatMessages.list");
         }
 
+        return MapBatch(dto, YouTubeChatTransportKind.OfficialRest, retainRawPayloads);
+    }
+
+    internal static YouTubeLiveChatBatch MapBatch(
+        LiveChatMessagesListResponseDto? dto, YouTubeChatTransportKind transport, bool retainRawPayloads)
+    {
         var items = new List<YouTubeLiveChatItem>(dto?.Items?.Count ?? 0);
 
         if (dto is not null)
@@ -121,7 +86,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
         var nextPageToken = string.IsNullOrWhiteSpace(dto?.NextPageToken) ? null : dto.NextPageToken;
         var nextCursor = nextPageToken is null
             ? null
-            : new YouTubeChatCursorToken(YouTubeChatTransportKind.OfficialRest, YouTubeChatMode.LiveChat, nextPageToken);
+            : new YouTubeChatCursorToken(transport, YouTubeChatMode.LiveChat, nextPageToken);
 
         return new(
             items,
@@ -129,7 +94,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
             TimeSpan.FromMilliseconds(intervalMs),
             dto?.OfflineAt?.ToUniversalTime(),
             nextCursor,
-            YouTubeChatTransportKind.OfficialRest);
+            transport);
     }
 
     internal static YouTubeLiveChatItem? MapPollResponse(string json)
@@ -359,10 +324,13 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
     [JsonSerializable(typeof(LiveChatMessagesListResponseDto))]
     [JsonSerializable(typeof(LiveChatMessageDto))]
-    private sealed partial class YouTubeRestLiveChatJsonContext : JsonSerializerContext;
+    internal sealed partial class YouTubeRestLiveChatJsonContext : JsonSerializerContext;
 
     internal sealed class LiveChatMessagesListResponseDto
     {
+        [JsonPropertyName("error")]
+        public JsonElement? Error { get; set; }
+
         [JsonPropertyName("nextPageToken")]
         public string? NextPageToken { get; set; }
 
@@ -451,6 +419,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     internal sealed class LiveChatSuperChatDetailsDto
     {
         [JsonPropertyName("amountMicros")]
+        [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
         public long? AmountMicros { get; set; }
 
         [JsonPropertyName("currency")]
@@ -469,6 +438,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     internal sealed class LiveChatSuperStickerDetailsDto
     {
         [JsonPropertyName("amountMicros")]
+        [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
         public long? AmountMicros { get; set; }
 
         [JsonPropertyName("currency")]
@@ -496,6 +466,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
     internal sealed class LiveChatFanFundingEventDetailsDto
     {
         [JsonPropertyName("amountMicros")]
+        [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
         public long? AmountMicros { get; set; }
 
         [JsonPropertyName("currency")]
@@ -607,6 +578,7 @@ internal sealed partial class YouTubeRestLiveChatPollingClient(
         public string? BanType { get; set; }
 
         [JsonPropertyName("banDurationSeconds")]
+        [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
         public long? BanDurationSeconds { get; set; }
     }
 

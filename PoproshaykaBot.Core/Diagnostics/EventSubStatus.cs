@@ -7,4 +7,6 @@ public sealed record EventSubStatus(
     ConnectionState State,
     DateTimeOffset? LastMessageAt,
     int ReconnectAttempt,
-    int ReconnectLimit);
+    int ReconnectLimit,
+    DateTimeOffset? LastKeepaliveAt = null,
+    DateTimeOffset? LastNotificationAt = null);

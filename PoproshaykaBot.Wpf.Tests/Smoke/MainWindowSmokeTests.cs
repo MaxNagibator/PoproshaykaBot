@@ -1,25 +1,44 @@
-﻿using FlaUI.Core.AutomationElements;
+﻿using System.IO;
+using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Conditions;
 using FlaUI.Core.Definitions;
+using NUnit.Framework.Interfaces;
 
 namespace PoproshaykaBot.Wpf.Tests.Smoke;
 
 [TestFixture]
 [NonParallelizable]
+[SingleThreaded]
 public class MainWindowSmokeTests
 {
+    private const string WindowInspection = "WindowInspection";
+
     [SetUp]
     public void Setup()
     {
-        _session = SmokeTestSession.Launch(new() { SeedConfiguredSettings = true });
+        _session ??= SmokeTestSession.Launch(new() { SeedConfiguredSettings = true });
     }
 
     [TearDown]
     public void TearDown()
     {
-        _session?.Dispose();
-        _session = null;
+        var context = TestContext.CurrentContext;
+        if (context.Result.Outcome.Status != TestStatus.Passed ||
+            !context.Test.Properties["Category"].Contains(WindowInspection))
+        {
+            try
+            {
+                _session?.Dispose();
+            }
+            finally
+            {
+                _session = null;
+            }
+        }
     }
+
+    [OneTimeTearDown]
+    public void CloseSession() => _session?.Dispose();
 
     private const string ExpectedTitle = "PoproshaykaBot";
     private static readonly TimeSpan ContentAppearTimeout = TimeSpan.FromSeconds(15);
@@ -27,12 +46,14 @@ public class MainWindowSmokeTests
     private SmokeTestSession? _session;
 
     [Test]
+    [Category(WindowInspection)]
     public void MainWindow_ShouldLaunch()
     {
         Assert.That(_session!.MainWindow.IsAvailable, Is.True, "Главное окно должно быть доступно после запуска");
     }
 
     [Test]
+    [Category(WindowInspection)]
     public void MainWindow_ShouldHaveBotTitle()
     {
         var title = _session!.MainWindow.Title;
@@ -41,6 +62,7 @@ public class MainWindowSmokeTests
     }
 
     [Test]
+    [Category(WindowInspection)]
     public void MainWindow_ShouldBeResizable()
     {
         Assert.That(_session!.MainWindow.Patterns.Transform.IsSupported, Is.True,
@@ -48,6 +70,7 @@ public class MainWindowSmokeTests
     }
 
     [Test]
+    [Category(WindowInspection)]
     public void MainWindow_ShouldHaveNonZeroBounds()
     {
         var bounds = _session!.MainWindow.BoundingRectangle;
@@ -59,6 +82,7 @@ public class MainWindowSmokeTests
     }
 
     [Test]
+    [Category(WindowInspection)]
     public void MainWindow_ShouldRenderShellNavigation()
     {
         var navItem = WaitForDescendantByAutomationId("NavItem_overview");
@@ -68,6 +92,7 @@ public class MainWindowSmokeTests
     }
 
     [Test]
+    [Category(WindowInspection)]
     public void MainWindow_ShouldShowDashboard_WithTiles()
     {
         var streamChannelsTile = WaitForDescendantByAutomationId("DashboardTileTitle_stream-channels");
@@ -77,6 +102,8 @@ public class MainWindowSmokeTests
         {
             Assert.That(streamChannelsTile, Is.Not.Null, "Заголовок плитки «Эфир и каналы» должен быть в дереве UI");
             Assert.That(profilesTile, Is.Not.Null, "Заголовок плитки «Профили эфира» должен быть в дереве UI");
+            Assert.That(Directory.Exists(Path.Combine(_session!.BaseDirectory, "WebView2")), Is.False,
+                "Режим --ui-smoke не должен запускать браузеры чата и оверлея для тестового канала.");
         }
     }
 

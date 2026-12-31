@@ -10,6 +10,7 @@ internal static class AppResources
         new("pack://application:,,,/KeepShell;component/Resources/Styles/Controls.xaml", UriKind.Absolute),
         new("pack://application:,,,/PoproshaykaBot.Wpf;component/Infrastructure/Converters/AppConverters.xaml", UriKind.Absolute),
         new("pack://application:,,,/PoproshaykaBot.Wpf;component/Resources/TableStyles.xaml", UriKind.Absolute),
+        new("pack://application:,,,/PoproshaykaBot.Wpf;component/Resources/EmbeddedBrowserDialog.xaml", UriKind.Absolute),
         new("pack://application:,,,/PoproshaykaBot.Wpf;component/Resources/RatingStyles.xaml", UriKind.Absolute),
         new("pack://application:,,,/PoproshaykaBot.Wpf;component/Resources/PlatformIcons.xaml", UriKind.Absolute),
     ];

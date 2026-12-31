@@ -4,6 +4,7 @@ using PoproshaykaBot.Core.Chat.Handlers;
 using PoproshaykaBot.Core.Chat.History;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Chat;
+using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Tests.Polls;
@@ -199,11 +200,20 @@ public sealed class ChatIngestionServiceTests
             new EventSubDisconnectedArgs("обрыв"),
             CancellationToken.None);
 
+        var gapAt = _timeProvider.GetUtcNow();
+        var gap = _service.CaptureChatStatus(BotLifecyclePhase.Connected, null);
+        Assert.That(gap.LastGapStartedAt, Is.EqualTo(gapAt));
+        Assert.That(gap.LastSubscriptionRestoredAt, Is.Null);
+
         _timeProvider.UtcNow = _timeProvider.UtcNow.AddMinutes(1);
 
         _eventSubClient.OnSessionWelcome += Raise.Event<EventSubAsyncHandler<EventSubSessionWelcomeArgs>>(
             new EventSubSessionWelcomeArgs("session-2", null),
             CancellationToken.None);
+
+        var recovered = _service.CaptureChatStatus(BotLifecyclePhase.Connected, null);
+        Assert.That(recovered.LastGapStartedAt, Is.EqualTo(gapAt));
+        Assert.That(recovered.LastSubscriptionRestoredAt, Is.EqualTo(_timeProvider.GetUtcNow()));
 
         _timeProvider.UtcNow = _timeProvider.UtcNow.AddMinutes(20);
 

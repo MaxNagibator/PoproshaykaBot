@@ -284,10 +284,42 @@ public sealed class ManualUpdateCancellationTests
         }
     }
 
+    [TestCase("3.2.6.0", 0)]
+    [TestCase("3.2.7", 1)]
+    public async Task UpdateSettingsSection_InstallsThePreparedReleaseWithoutDownloadingAgain(string pendingVersion, int expectedDownloads)
+    {
+        var candidate = CreateCandidate("3.2.6");
+        var downloads = 0;
+        var coordinator = new FakeCoordinator(candidate, (_, _) =>
+        {
+            downloads++;
+            return Task.FromResult(true);
+        });
+        coordinator.SetReady(new(pendingVersion, Path.Combine(_directory, "bot.exe"), Path.Combine(_directory, "target.exe"), "sha"));
+        var store = new UpdateStore(null, Path.Combine(_directory, "update.json"));
+        var mainWindow = new RecordingMainWindow();
+        using var section = new UpdateSettingsSectionViewModel(
+            new UpdateStoreSettingsAdapter(store), coordinator,
+            PoproshaykaBot.Core.Update.UpdateServiceCollectionExtensions.CreateOptions(), CreateEnvironment(), new RecordingDialogService(),
+            new ManualUiDispatcher(), new NoopShellLauncher(), mainWindow);
+
+        await section.InstallUpdateCommand.ExecuteAsync(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(downloads, Is.EqualTo(expectedDownloads), "Подготовленный выпуск не требует повторной загрузки");
+            Assert.That(mainWindow.CloseRequests, Is.EqualTo(1));
+        }
+    }
+
     [Test]
     public async Task UpdateSettingsSection_ShowChangelog_LoadsHistoryAndShowsDialog()
     {
-        var coordinator = new FakeCoordinator(CreateCandidate(), (_, _) => Task.FromResult(true));
+        var entry = new ReleaseChangelogEntry("3.2.5", "v3.2.5", "2026-12-11", [new("Исправление", [])], null);
+        var coordinator = new FakeCoordinator(CreateCandidate(), (_, _) => Task.FromResult(true))
+        {
+            Changelog = [entry],
+        };
         var store = new UpdateStore(null, Path.Combine(_directory, "update.json"));
         var environment = CreateEnvironment();
         var options = PoproshaykaBot.Core.Update.UpdateServiceCollectionExtensions.CreateOptions("owner/repo");
@@ -310,7 +342,7 @@ public sealed class ManualUpdateCancellationTests
             Assert.That(dialogs.ShownDialogs, Has.Count.EqualTo(1));
             var dialog = dialogs.ShownDialogs[0] as UpdateDetailsDialogViewModel;
             Assert.That(dialog, Is.Not.Null);
-            Assert.That(dialog!.Title, Is.EqualTo("История изменений"));
+            Assert.That(dialog!.Entries, Is.EqualTo(new[] { entry }));
         }
     }
 
@@ -330,6 +362,8 @@ public sealed class ManualUpdateCancellationTests
         public UpdateCandidate? Candidate => candidate;
 
         public PendingUpdate? Pending { get; private set; }
+
+        public IReadOnlyList<ReleaseChangelogEntry> Changelog { get; init; } = [];
 
         public int Progress => 0;
 

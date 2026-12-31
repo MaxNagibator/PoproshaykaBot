@@ -183,7 +183,11 @@ public sealed class BroadcastDraftCoordinator(
         {
             foreach (var interval in matching.TrackedIntervals)
             {
-                interval.EndedAt ??= lastAlive > interval.StartedAt ? lastAlive : interval.StartedAt;
+                if (interval.EndedAt is null)
+                {
+                    interval.EndedAt = lastAlive > interval.StartedAt ? lastAlive : interval.StartedAt;
+                    interval.CloseReason = ObservationBoundary.LastCheckpoint;
+                }
             }
         }
 

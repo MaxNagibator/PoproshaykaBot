@@ -78,7 +78,7 @@ public sealed partial class MultiplatformChatTileViewModel
         var streamId = message.StreamId;
         var started = message.StreamStartedAtUtc;
         if ((string.IsNullOrWhiteSpace(streamId) || !started.HasValue)
-            && TryMatchKnownBroadcast(message, out _, out var broadcast))
+            && MatchKnownBroadcast(message) is { } broadcast)
         {
             streamId = broadcast.StreamId;
             started = broadcast.StartedAt.UtcDateTime;

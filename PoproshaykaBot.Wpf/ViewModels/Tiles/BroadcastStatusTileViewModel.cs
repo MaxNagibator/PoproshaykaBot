@@ -21,7 +21,6 @@ namespace PoproshaykaBot.Wpf.ViewModels.Tiles;
 public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewModel, IDisposable
 {
     private readonly BroadcastScheduler _scheduler;
-    private readonly SettingsManager _settings;
     private readonly IBroadcastState _broadcastState;
     private readonly IChatPlatformRegistry _platformRegistry;
     private readonly IBroadcastPlatformTargetsProvider _platformTargetsProvider;
@@ -78,7 +77,6 @@ public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewMode
         : base("broadcast-status", "Рассылка", maxWidth: 360, minHeight: 160)
     {
         _scheduler = scheduler;
-        _settings = settings;
         _broadcastState = broadcastState;
         _platformRegistry = platformRegistry;
         _platformTargetsProvider = platformTargetsProvider;
@@ -163,7 +161,7 @@ public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewMode
 
     private bool CanStart()
     {
-        return !IsActive && !_settings.Current.Twitch.AutoBroadcast.AutoBroadcastEnabled;
+        return !IsActive && !_scheduler.AutomaticStartEnabled;
     }
 
     [RelayCommand]
@@ -189,7 +187,7 @@ public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewMode
     private void RefreshState()
     {
         var isActive = _scheduler.IsActive;
-        var isAuto = _settings.Current.Twitch.AutoBroadcast.AutoBroadcastEnabled;
+        var isAuto = _scheduler.AutomaticStartEnabled;
         var streamOnline = _broadcastState.IsAnyLive;
 
         IsActive = isActive;
@@ -198,7 +196,7 @@ public sealed partial class BroadcastStatusTileViewModel : DashboardTileViewMode
         PlatformsText = FormatTargetPlatforms(targets);
         RefreshTargetPlatformChips(targets);
         SentCount = _scheduler.QueuedDispatchCount;
-        var receipts = _settings.Current.Twitch.AutoBroadcast.Broadcasts.Select(item =>
+        var receipts = _scheduler.GetConfiguredMessages().Select(item =>
             BroadcastDeliveryText.Format(_scheduler.GetLastDispatch(item.Id), _platformRegistry) is { } result
                 ? $"{item.Name}: {result}" : null).OfType<string>();
         LastDispatch = string.Join(Environment.NewLine, receipts) is { Length: > 0 } text ? text : null;

@@ -1,6 +1,7 @@
 ﻿<UserControl x:Class="PoproshaykaBot.Wpf.Views.Settings.PlatformAccountsSectionView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="clr-namespace:PoproshaykaBot.Wpf.Infrastructure"
              xmlns:keepshell="https://schemas.keepshell.dev/wpf"
              xmlns:keepshellVm="clr-namespace:KeepShell.ViewModels;assembly=KeepShell"
              xmlns:iconPacks="http://metro.mahapps.com/winfx/xaml/iconpacks"
@@ -558,6 +559,8 @@
                                                                        FontSize="{DynamicResource Font.Size.S}"
                                                                        Margin="0,0,0,4" />
                                                             <keepshell:RevealableTextBox Password="{Binding AccessTokenValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                                         AutomationProperties.Name="Токен доступа"
+                                                                                         infra:RevealableInputAutomation.PropagateName="True"
                                                                                          keepshell:McpPrivacy.IsSensitive="True"
                                                                                          Margin="0,0,0,8" />
 
@@ -566,6 +569,8 @@
                                                                        FontSize="{DynamicResource Font.Size.S}"
                                                                        Margin="0,0,0,4" />
                                                             <keepshell:RevealableTextBox Password="{Binding RefreshTokenValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                                         AutomationProperties.Name="Токен обновления"
+                                                                                         infra:RevealableInputAutomation.PropagateName="True"
                                                                                          keepshell:McpPrivacy.IsSensitive="True"
                                                                                          Margin="0,0,0,8" />
 

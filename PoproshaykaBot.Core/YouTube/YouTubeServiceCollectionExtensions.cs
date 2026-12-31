@@ -119,7 +119,8 @@ public static class YouTubeServiceCollectionExtensions
         services.AddSingleton<InnerTubeYouTubeLiveChatReader>();
         services.AddSingleton<IYouTubeLiveChatStreamClient, YouTubeGrpcLiveChatStreamClient>();
         services.AddSingleton<IYouTubeLiveChatPollingClient, YouTubeRestLiveChatPollingClient>();
-        services.AddSingleton<OfficialGrpcYouTubeLiveChatReader>();
+        services.AddSingleton<YouTubeHttpLiveChatStreamClient>();
+        services.AddSingleton<OfficialYouTubeLiveChatStreamReader>();
         services.AddSingleton<OfficialRestYouTubeLiveChatReader>();
         services.AddSingleton<CompositeYouTubeLiveChatReader>();
         services.AddSingleton<IYouTubeLiveChatReader>(

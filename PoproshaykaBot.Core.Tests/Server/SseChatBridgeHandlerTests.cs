@@ -1,5 +1,7 @@
 ﻿using PoproshaykaBot.Core.Platforms;
 using Microsoft.Extensions.Logging;
+using Microsoft.AspNetCore.Http;
+using System.IO.Pipelines;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Chat.History;
@@ -9,6 +11,7 @@ using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Users;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Streaming;
 
 namespace PoproshaykaBot.Core.Tests.Server;
 
@@ -84,6 +87,51 @@ public sealed class SseChatBridgeHandlerTests
         await _bus.PublishAsync(new ChatHistoryCleared(platform, "test-channel"));
 
         Assert.That(_logger.Entries.Count(entry => entry.Message == "Инициация события очистки чата для всех SSE клиентов"), Is.EqualTo(1));
+    }
+
+    [TestCase("twitch-1", false, TestName = "TwitchOverlayReconnect_SameStreamKeepsMessages")]
+    [TestCase("twitch-2", true, TestName = "TwitchOverlayReconnect_NewStreamClearsMessages")]
+    public async Task Обновление_оверлея_при_восстановлении_Twitch_зависит_от_ID_эфира(string streamId, bool expectClear)
+    {
+        _service.Start();
+        var pipe = new Pipe();
+        await using var body = pipe.Writer.AsStream();
+        using var reader = new StreamReader(pipe.Reader.AsStream());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var http = new DefaultHttpContext { Response = { Body = body } };
+        Assert.That(_service.AddClient(http.Response, supportsReloadOnClear: true), Is.True);
+        try
+        {
+            await _bus.PublishAsync(new StreamWentOnline(StreamingPlatform.Twitch, "test-channel", new() { Id = "twitch-1" }));
+            await _bus.PublishAsync(CreateEvent(null));
+            Assert.That(await ReadThroughMessageAsync(), Is.True, "При первом старте эфир очищает оверлей перед сообщением");
+
+            await _bus.PublishAsync(new StreamWentOnline(StreamingPlatform.Twitch, "test-channel", new() { Id = streamId }, IsCatchUp: true));
+            await _bus.PublishAsync(CreateEvent(null));
+
+            Assert.That(await ReadThroughMessageAsync(), Is.EqualTo(expectClear),
+                "TwitchOverlayReconnect: неожиданная команда очистки между сообщениями");
+        }
+        finally
+        {
+            _service.RemoveClient(http.Response);
+        }
+
+        async Task<bool> ReadThroughMessageAsync()
+        {
+            var cleared = false;
+            while (await reader.ReadLineAsync(timeout.Token) is { } line)
+            {
+                if (line == "event: message")
+                {
+                    return cleared;
+                }
+
+                cleared |= line == "event: clear";
+            }
+
+            throw new EndOfStreamException("До закрытия SSE сообщение чата не получено");
+        }
     }
 
     [Test]

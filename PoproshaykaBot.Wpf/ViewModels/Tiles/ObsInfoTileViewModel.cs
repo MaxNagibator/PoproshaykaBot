@@ -9,7 +9,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MahApps.Metro.IconPacks;
 using Microsoft.Extensions.Logging;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Chat;
 using PoproshaykaBot.Core.Infrastructure.Events.Settings;
 using PoproshaykaBot.Core.Obs;
 using PoproshaykaBot.Core.Settings.Obs;
@@ -141,6 +143,11 @@ public sealed partial class ObsInfoTileViewModel : DashboardTileViewModel, IDisp
 
     public ObservableCollection<ObsSourceMeterViewModel> OtherAudioSources { get; } = [];
 
+    [ObservableProperty]
+    private string? _lastAutomaticMessage;
+
+    private DateTimeOffset _lastAutomaticMessageAt;
+
     public bool HasSecondaryOutputs => !SecondaryOutputsEmpty;
 
     public bool ShowSecondaryOutputs => HasOutputs && HasSecondaryOutputs;
@@ -162,6 +169,7 @@ public sealed partial class ObsInfoTileViewModel : DashboardTileViewModel, IDisp
         _settings = _store.Load();
 
         _subs.Add(_bus.SubscribeOnUi<ObsIntegrationSettingsChangedEvent>(OnObsIntegrationSettingsChanged));
+        _subs.Add(_bus.SubscribeOnUi<AutomaticMessageDelivered>(OnAutomaticMessageDelivered));
         _obsClient.EventReceived += OnObsEventReceived;
 
         _volumeMeterTimer.Interval = TimeSpan.FromMilliseconds(ResolveVolumeMeterDelayMs());
@@ -169,6 +177,27 @@ public sealed partial class ObsInfoTileViewModel : DashboardTileViewModel, IDisp
 
         ApplyCurrentConnectionState();
         _ = RefreshSnapshotAsync(connectIfNeeded: ShouldTryAutoConnect());
+    }
+
+    private void OnAutomaticMessageDelivered(AutomaticMessageDelivered delivery)
+    {
+        if (delivery.Trigger != AutomaticMessageTrigger.ObsOutputStopped || delivery.SourceTime < _lastAutomaticMessageAt)
+        {
+            return;
+        }
+
+        _lastAutomaticMessageAt = delivery.SourceTime;
+        var result = FormatAutomaticMessage(delivery);
+        LastAutomaticMessage = result;
+        ShowToast(result,
+            delivery.Outcome == AutomaticMessageOutcome.Accepted ? StatusSeverity.Success : StatusSeverity.Warning);
+    }
+
+    internal static string FormatAutomaticMessage(AutomaticMessageDelivered delivery)
+    {
+        var target = delivery.Channel is { } channel
+            ? $"{channel.Platform} · {delivery.Destination}" : delivery.Destination;
+        return $"«{delivery.RuleName}» · {target}. {delivery.Detail}";
     }
 
     private void OnRefreshTimerTick()

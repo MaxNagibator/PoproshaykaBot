@@ -26,6 +26,7 @@ public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
     private IReadOnlyDictionary<string, DashboardTilePlacement> _placements = new Dictionary<string, DashboardTilePlacement>(StringComparer.Ordinal);
     private double _scale = 1;
     private bool _gridFromDraft;
+    private int? _loadedRevision;
 
     [ObservableProperty]
     private string _notice = string.Empty;
@@ -148,13 +149,19 @@ public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
         return _draft.Layout.Tiles.FirstOrDefault(tile => string.Equals(tile.TypeId, typeId, StringComparison.Ordinal));
     }
 
-    public void LoadSettings(DashboardLayoutSettings? draft)
+    public void LoadSettings(DashboardLayoutSettings? draft, int? revision = null)
     {
+        if (revision.HasValue && revision == _loadedRevision && string.IsNullOrEmpty(Notice))
+        {
+            return;
+        }
+
         _draft = new(draft is { Tiles.Count: > 0 } ? draft : DashboardLayoutDefaults.Create());
 
         Notice = string.Empty;
 
         Refresh();
+        _loadedRevision = revision;
     }
 
     public DashboardLayoutSettings BuildLayout()
@@ -576,6 +583,9 @@ public sealed partial class DashboardLayoutSectionViewModel : ObservableObject
 
     private void Committed()
     {
+        // Даже правка предельного размера без изменения дерева требует нового
+        // снимка при отмене или после слияния с раскладкой «Обзора».
+        _loadedRevision = null;
         Refresh();
         Edited?.Invoke(this, EventArgs.Empty);
     }

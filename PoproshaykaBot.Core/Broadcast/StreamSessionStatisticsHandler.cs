@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events;
@@ -59,6 +60,7 @@ public sealed class StreamSessionStatisticsHandler :
     private CancellationTokenSource? _samplingCts;
     private Task? _samplingTask;
     private bool _disposed;
+    private readonly AutomaticMessageDispatcher? _automaticMessages;
 
     public StreamSessionStatisticsHandler(
         IBroadcastMessenger messenger,
@@ -69,7 +71,8 @@ public sealed class StreamSessionStatisticsHandler :
         TimeProvider timeProvider,
         IEventBus eventBus,
         ActiveBroadcastStore activeBroadcastStore,
-        ILogger<StreamSessionStatisticsHandler> logger)
+        ILogger<StreamSessionStatisticsHandler> logger,
+        AutomaticMessageDispatcher? automaticMessages = null)
     {
         _messenger = messenger;
         _broadcastState = broadcastState;
@@ -80,6 +83,7 @@ public sealed class StreamSessionStatisticsHandler :
         _eventBus = eventBus;
         _activeBroadcastStore = activeBroadcastStore;
         _logger = logger;
+        _automaticMessages = automaticMessages;
 
         _subscriptions =
         [
@@ -159,7 +163,7 @@ public sealed class StreamSessionStatisticsHandler :
                     var isFirstChannel = MatchesChannel(collector, @event.FirstPlatform, channelId, channel);
                     if (!isFirstChannel && collector.EndedAt is null)
                     {
-                        ClosePlatformCollector(collector, collector.UpdatedAt);
+                        ClosePlatformCollector(collector, collector.UpdatedAt, ObservationBoundary.LastCheckpoint);
                     }
 
                     _collectors.Add(collector);
@@ -180,7 +184,7 @@ public sealed class StreamSessionStatisticsHandler :
 
                     if (collector.EndedAt is null && TryGetIngestionSince(collector.Platform, collector.ChannelId, out var ingestionSince))
                     {
-                        OpenTracked(collector, ingestionSince);
+                        OpenTracked(collector, ingestionSince, ObservationBoundary.ChatAlreadySubscribed);
                     }
                 }
 
@@ -257,7 +261,7 @@ public sealed class StreamSessionStatisticsHandler :
             {
                 if (existing is { EndedAt: null })
                 {
-                    ClosePlatformCollector(existing, startedAt < now ? startedAt : now);
+                    ClosePlatformCollector(existing, startedAt < now ? startedAt : now, ObservationBoundary.ChannelChanged);
                 }
 
                 if (previousClosedEnd != default && startedAt < previousClosedEnd)
@@ -299,7 +303,8 @@ public sealed class StreamSessionStatisticsHandler :
                 return Task.CompletedTask;
             }
 
-            ClosePlatformCollector(collector, @event.IsCatchUp ? collector.UpdatedAt : @event.LeftAt);
+            ClosePlatformCollector(collector, @event.IsCatchUp ? collector.UpdatedAt : @event.LeftAt,
+                @event.IsCatchUp ? ObservationBoundary.LastCheckpoint : ObservationBoundary.PlatformEnded);
             updated = true;
         }
 
@@ -352,7 +357,7 @@ public sealed class StreamSessionStatisticsHandler :
 
         if (!@event.IsCatchUp)
         {
-            SendEndStatsMessage(record, @event.LastChannel);
+            SendEndStatsMessage(record, @event, cancellationToken);
         }
     }
 
@@ -569,7 +574,7 @@ public sealed class StreamSessionStatisticsHandler :
             if (_activeBroadcastId is not null
                 && FindCollectorLocked(@event.Platform, @event.ChannelId, null, openOnly: true) is { } collector)
             {
-                OpenTracked(collector, @event.At);
+                OpenTracked(collector, @event.At, ObservationBoundary.ChatSubscribed);
                 shouldCheckpoint = true;
             }
         }
@@ -599,7 +604,7 @@ public sealed class StreamSessionStatisticsHandler :
             if (_activeBroadcastId is not null
                 && FindCollectorLocked(@event.Platform, @event.ChannelId, null, openOnly: true) is { } collector)
             {
-                CloseOpenTracked(collector, @event.At);
+                CloseOpenTracked(collector, @event.At, ObservationBoundary.ChatSubscriptionEnded);
                 shouldCheckpoint = true;
             }
         }
@@ -738,7 +743,7 @@ public sealed class StreamSessionStatisticsHandler :
 
         if (TryGetIngestionSince(platform, channelId, out var ingestionSince))
         {
-            OpenTracked(collector, ingestionSince);
+            OpenTracked(collector, ingestionSince, ObservationBoundary.ChatAlreadySubscribed);
         }
 
         _collectors.Add(collector);
@@ -805,7 +810,7 @@ public sealed class StreamSessionStatisticsHandler :
 
         if (TryGetIngestionSince(collector.Platform, collector.ChannelId, out var ingestionSince))
         {
-            OpenTracked(collector, ingestionSince);
+            OpenTracked(collector, ingestionSince, ObservationBoundary.ChatAlreadySubscribed);
         }
     }
 
@@ -864,6 +869,8 @@ public sealed class StreamSessionStatisticsHandler :
                 {
                     StartedAt = interval.StartedAt,
                     EndedAt = interval.EndedAt ?? (draft.UpdatedAt > interval.StartedAt ? draft.UpdatedAt : interval.StartedAt),
+                    OpenReason = interval.OpenReason,
+                    CloseReason = interval.EndedAt is null ? ObservationBoundary.LastCheckpoint : interval.CloseReason,
                 });
             }
         }
@@ -880,7 +887,7 @@ public sealed class StreamSessionStatisticsHandler :
         return collector;
     }
 
-    private static void ClosePlatformCollector(PlatformCollector collector, DateTimeOffset closedAt)
+    private static void ClosePlatformCollector(PlatformCollector collector, DateTimeOffset closedAt, ObservationBoundary reason)
     {
         var effectiveEnd = closedAt < collector.StartedAt ? collector.StartedAt : closedAt;
         collector.EndedAt = effectiveEnd;
@@ -890,7 +897,7 @@ public sealed class StreamSessionStatisticsHandler :
             collector.Segments[^1].EndedAt = effectiveEnd;
         }
 
-        CloseOpenTracked(collector, effectiveEnd);
+        CloseOpenTracked(collector, effectiveEnd, reason);
     }
 
     private ActiveBroadcast? TakeCompletedDraft(Guid broadcastId, DateTimeOffset endedAt, bool isCatchUp)
@@ -906,7 +913,8 @@ public sealed class StreamSessionStatisticsHandler :
             {
                 if (collector.EndedAt is null)
                 {
-                    ClosePlatformCollector(collector, isCatchUp ? collector.UpdatedAt : endedAt);
+                    ClosePlatformCollector(collector, isCatchUp ? collector.UpdatedAt : endedAt,
+                        isCatchUp ? ObservationBoundary.LastCheckpoint : ObservationBoundary.BroadcastEnded);
                 }
             }
 
@@ -1004,6 +1012,8 @@ public sealed class StreamSessionStatisticsHandler :
                         {
                             StartedAt = i.StartedAt,
                             EndedAt = i.EndedAt,
+                            OpenReason = i.OpenReason,
+                            CloseReason = i.CloseReason,
                         })
                         .ToList()
                     : null,
@@ -1309,29 +1319,41 @@ public sealed class StreamSessionStatisticsHandler :
         return true;
     }
 
-    private void SendEndStatsMessage(BroadcastRecord record, string fallbackChannel)
+    private void SendEndStatsMessage(BroadcastRecord record, BroadcastEnded ended, CancellationToken cancellationToken)
     {
         var settings = _settingsManager.Current.Twitch.AutoBroadcast;
 
-        if (!settings.StreamStatusNotificationsEnabled
-            || string.IsNullOrWhiteSpace(settings.StreamEndStatsMessage))
+        if (_automaticMessages is null && (!settings.StreamStatusNotificationsEnabled
+            || string.IsNullOrWhiteSpace(settings.StreamEndStatsMessage)))
         {
             return;
         }
 
-        var channel = string.IsNullOrEmpty(record.Channel) ? fallbackChannel : record.Channel;
+        var channel = string.IsNullOrEmpty(record.Channel) ? ended.LastChannel : record.Channel;
         var duration = record.Duration;
 
-        var message = MessageTemplate.For(settings.StreamEndStatsMessage)
-            .With("duration", FormattingUtils.FormatTimeSpan(duration))
-            .With("messages", FormattingUtils.FormatNumber(record.MessageCount))
-            .With("chatters", FormattingUtils.FormatNumber(record.ChatterCount))
-            .With("peakViewers", FormattingUtils.FormatNumber(record.PeakViewers))
-            .With("avgViewers", FormattingUtils.FormatNumber(record.AverageViewers))
-            .With("title", record.Title ?? MissingValuePlaceholder)
-            .With("game", record.Game ?? MissingValuePlaceholder)
-            .With("channel", channel)
-            .Render();
+        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["duration"] = FormattingUtils.FormatTimeSpan(duration),
+            ["messages"] = FormattingUtils.FormatNumber(record.MessageCount),
+            ["chatters"] = FormattingUtils.FormatNumber(record.ChatterCount),
+            ["peakViewers"] = FormattingUtils.FormatNumber(record.PeakViewers),
+            ["avgViewers"] = FormattingUtils.FormatNumber(record.AverageViewers),
+            ["title"] = record.Title ?? MissingValuePlaceholder,
+            ["game"] = record.Game ?? MissingValuePlaceholder,
+            ["channel"] = channel,
+        };
+
+        if (_automaticMessages is { } dispatcher)
+        {
+            var source = ChannelKey.FromId(ended.LastPlatform, ended.ChannelId) ?? dispatcher.GetSelectedChannel(ended.LastPlatform);
+            var dispatch = dispatcher.DispatchAsync(new(AutomaticMessageTrigger.StreamStatisticsReady, ended.EndedAt,
+                dispatcher.GetActiveProfile(), source, TemplateValues: values), cancellationToken);
+            _eventBus.ContinueAfterPublish(() => dispatch);
+            return;
+        }
+
+        var message = MessageTemplate.For(settings.StreamEndStatsMessage).WithValues(values).Render();
 
         _logger.LogInformation(
             "Отправка итоговой статистики эфира {BroadcastId}: длительность {Duration}, сообщений {Messages}, чаттеров {Chatters}, пик {Peak}, средний {Avg}",
@@ -1345,21 +1367,25 @@ public sealed class StreamSessionStatisticsHandler :
         _messenger.SendToConnected(message, ChatSendCategory.EventNotification, settings.MarkFor(BotMessageKeys.StreamStats));
     }
 
-    private static void OpenTracked(PlatformCollector collector, DateTimeOffset at)
+    private static void OpenTracked(PlatformCollector collector, DateTimeOffset at, ObservationBoundary reason)
     {
         if (collector.TrackedIntervals.Count > 0 && collector.TrackedIntervals[^1].EndedAt is null)
         {
             return;
         }
 
-        collector.TrackedIntervals.Add(new ActiveStreamSessionInterval { StartedAt = at });
+        collector.TrackedIntervals.Add(new ActiveStreamSessionInterval { StartedAt = at, OpenReason = reason });
     }
 
-    private static void CloseOpenTracked(PlatformCollector collector, DateTimeOffset at)
+    private static void CloseOpenTracked(PlatformCollector collector, DateTimeOffset at, ObservationBoundary reason)
     {
         foreach (var interval in collector.TrackedIntervals)
         {
-            interval.EndedAt ??= at;
+            if (interval.EndedAt is null)
+            {
+                interval.EndedAt = at;
+                interval.CloseReason = reason;
+            }
         }
     }
 

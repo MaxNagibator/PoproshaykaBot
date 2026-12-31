@@ -205,10 +205,11 @@ public static class GalleryDialogs
                 new("Статистика зрителей и сессий", "142 зрителя"),
             ],
             [
-                new("OBS и аудиоисточники", "Настройки OBS в старой папке не найдены – при необходимости подключите OBS в Настройках."),
                 new("Вход в Twitch", "Для работы бота нужно войти в Twitch.", IsWarning: true),
+                new("OBS и аудиоисточники", "Настройки OBS в старой папке не найдены – при необходимости подключите OBS в Настройках."),
             ],
-            IsPartial: true));
+            IsPartial: true,
+            RequiresTwitchSetup: true));
         return vm;
     }
 }

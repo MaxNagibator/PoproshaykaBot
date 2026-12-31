@@ -50,10 +50,6 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     private bool _disposed;
 
     private readonly ToolbarItemViewModel _reloadAction;
-    private readonly ToolbarItemViewModel _resetZoomAction;
-    private readonly ToolbarItemViewModel _resetSessionAction;
-    private readonly ToolbarItemViewModel _blockersAction;
-    private readonly ToolbarItemViewModel _openInBrowserAction;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(
@@ -65,6 +61,10 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         nameof(SplitLayoutToolTip),
         nameof(SplitLayoutIcon))]
     private ChatDisplayMode _selectedMode;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesYouTubeMode), nameof(ShowsAllYouTubeMessages), nameof(ShowsTopYouTubeMessages))]
+    private YouTubeChatMode _preferredYouTubeMode;
 
     private PlatformAuthRole _chatDisplayAccount;
     private ChatDisplayLayout _lastSplitLayout = ChatDisplayLayout.Columns;
@@ -161,6 +161,12 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         }
 
         Modes = modes;
+        _preferredYouTubeMode = _uiSettings?.GetStringValue(SettingsKeys.ChatTileYouTubeMode) switch
+        {
+            nameof(YouTubeChatMode.AllMessages) => YouTubeChatMode.AllMessages,
+            nameof(YouTubeChatMode.TopMessages) => YouTubeChatMode.TopMessages,
+            _ => YouTubeChatMode.UseYouTube,
+        };
         var savedMode = _uiSettings?.GetStringValue(SettingsKeys.ChatTileDisplayMode);
         _selectedMode = modes.Find(mode => mode.SettingsValue == savedMode)
             ?? modes.Find(static mode => mode.Layout == ChatDisplayLayout.Columns)
@@ -191,16 +197,12 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         _zoomFactor = _store.LoadZoom();
 
         _reloadAction = new(PackIconLucideKind.RefreshCw, ReloadCommand, "Перезагрузить страницу чата");
-        _resetZoomAction = new(PackIconLucideKind.Scaling, ResetZoomCommand, "Сбросить масштаб");
-        _resetSessionAction = new(PackIconLucideKind.Trash2, ResetSessionCommand, "Очистить куки");
-        _blockersAction = new(PackIconLucideKind.Ban, EditBlockersCommand, "Блокировка баннеров");
-        _openInBrowserAction = new(PackIconLucideKind.ExternalLink, OpenInBrowserCommand, "Открыть в браузере");
+        ResetZoomAction = new(PackIconLucideKind.Scaling, ResetZoomCommand, "Сбросить масштаб");
+        ResetSessionAction = new(PackIconLucideKind.Trash2, ResetSessionCommand, "Очистить куки");
+        BlockersAction = new(PackIconLucideKind.Ban, EditBlockersCommand, "Блокировка баннеров");
+        OpenInBrowserAction = new(PackIconLucideKind.ExternalLink, OpenInBrowserCommand, "Открыть в браузере");
 
         HeaderActions.Add(_reloadAction);
-        OverflowActions.Add(_resetZoomAction);
-        OverflowActions.Add(_openInBrowserAction);
-        OverflowActions.Add(_resetSessionAction);
-        OverflowActions.Add(_blockersAction);
         RefreshChat();
 
         if (_youtubeSettingsStore is not null)
@@ -221,6 +223,7 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     public event Action<ChatDisplayPaneViewModel, string, string>? ResetPaneSessionRequested;
 
     public event Action? ClutterScriptChanged;
+    public event Action? YouTubeModeChanged;
 
     public event EventHandler<StreamingPlatform>? SetupPlatformRequested;
 
@@ -234,7 +237,14 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
 
     public IReadOnlyList<ChatDisplayMode> Modes { get; }
 
-    public System.Collections.ObjectModel.ObservableCollection<ToolbarItemViewModel> OverflowActions { get; } = [];
+    public ToolbarItemViewModel ResetZoomAction { get; }
+    public ToolbarItemViewModel OpenInBrowserAction { get; }
+    public ToolbarItemViewModel ResetSessionAction { get; }
+    public ToolbarItemViewModel BlockersAction { get; }
+    public bool HasYouTubeChat => Modes.Any(static mode => mode.Platform == StreamingPlatform.YouTube);
+    public bool UsesYouTubeMode => PreferredYouTubeMode == YouTubeChatMode.UseYouTube;
+    public bool ShowsAllYouTubeMessages => PreferredYouTubeMode == YouTubeChatMode.AllMessages;
+    public bool ShowsTopYouTubeMessages => PreferredYouTubeMode == YouTubeChatMode.TopMessages;
 
     public ChatDisplayPaneViewModel PrimaryChat { get; }
 
@@ -338,6 +348,12 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
     }
 
     public string BuildHideClutterScript() => _store.BuildHideClutterScript();
+
+    partial void OnPreferredYouTubeModeChanged(YouTubeChatMode value)
+    {
+        _uiSettings?.SetValue(SettingsKeys.ChatTileYouTubeMode, value.ToString());
+        YouTubeModeChanged?.Invoke();
+    }
 
     partial void OnZoomFactorChanged(double value)
     {
@@ -554,10 +570,10 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
             || (secondaryShown && (secondaryObj?.SupportsChatClutterBlocking ?? false));
 
         IsZoomControlVisible = primaryShown || secondaryShown;
-        _resetZoomAction.IsVisible = primaryShown || secondaryShown;
-        _resetSessionAction.IsVisible = primaryShown || secondaryShown;
-        _blockersAction.IsVisible = supportsClutter;
-        _openInBrowserAction.IsVisible = !mode.IsSplit;
+        ResetZoomAction.IsVisible = primaryShown || secondaryShown;
+        ResetSessionAction.IsVisible = primaryShown || secondaryShown;
+        BlockersAction.IsVisible = supportsClutter;
+        OpenInBrowserAction.IsVisible = !mode.IsSplit;
         UpdateWebViewActions();
 
         if (primaryChanged)
@@ -730,8 +746,8 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
         var secondaryReady = SecondaryChat is { IsShown: true, RuntimeMissing: false, ChannelUri: not null };
         _reloadAction.IsEnabled = primaryReady || secondaryReady;
         IsZoomControlEnabled = primaryReady || secondaryReady;
-        _resetZoomAction.IsEnabled = primaryReady || secondaryReady;
-        _resetSessionAction.IsEnabled = primaryReady || secondaryReady;
+        ResetZoomAction.IsEnabled = primaryReady || secondaryReady;
+        ResetSessionAction.IsEnabled = primaryReady || secondaryReady;
     }
 
     private static Uri? ParseWebUri(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)
@@ -739,6 +755,20 @@ public sealed partial class ChatDisplayTileViewModel : DashboardTileViewModel, I
 
     [RelayCommand]
     private void SelectMode(ChatDisplayMode mode) => SelectedMode = mode;
+
+    [RelayCommand]
+    private void SelectYouTubeMode(YouTubeChatMode mode)
+    {
+        if (PreferredYouTubeMode == mode)
+        {
+            OnPropertyChanged(nameof(UsesYouTubeMode));
+            OnPropertyChanged(nameof(ShowsAllYouTubeMessages));
+            OnPropertyChanged(nameof(ShowsTopYouTubeMessages));
+            return;
+        }
+
+        PreferredYouTubeMode = mode;
+    }
 
     [RelayCommand]
     private void ToggleYouTubeCollapsed()

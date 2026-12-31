@@ -4,6 +4,9 @@ namespace PoproshaykaBot.Core.Statistics;
 
 public interface IUserStatisticsRepository
 {
+    // Версия данных в памяти. Сохранение и повторная постановка на запись её не меняют.
+    long DataVersion { get; }
+
     IPlatformUserStatistics ForPlatform(StreamingPlatform platform);
 
     IReadOnlyList<UserStatistics> GetAll();
@@ -22,6 +25,8 @@ public interface IUserStatisticsRepository
 
     IReadOnlyList<ViewerAggregateStatistics> QuerySlice(StatisticsSlice slice);
 
+    IReadOnlyList<ViewerAggregateStatistics> QuerySlice(StatisticsSlice slice, out int allChannelsCount);
+
     IReadOnlyList<ViewerAggregateStatistics> GetTop(StatisticsSlice slice, int count, UserTopMode mode = UserTopMode.Points);
 
     ViewerAggregateStatistics? FindViewerById(StatisticsSlice slice, PlatformUserKey key);
@@ -31,6 +36,8 @@ public interface IUserStatisticsRepository
     IReadOnlySet<PlatformUserKey> GetLinkedKeys(PlatformUserKey key);
 
     IReadOnlyList<ViewerAccountRecord> GetKnownAccounts();
+
+    IReadOnlySet<PlatformUserKey> GetKeysWithStatistics(IEnumerable<PlatformUserKey> keys);
 
     IReadOnlyList<ChannelKey> GetKnownChannels();
 

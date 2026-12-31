@@ -58,7 +58,7 @@ public sealed class ChannelCatalogAccountTests : ChannelCatalogProfileTests
             return new(true, "90");
         });
 
-        var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts,
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts,
             twitchOAuth: DispatchProxy.Create<ITwitchOAuthService, InertProxy>(), settingsManager: settings,
             shellLauncher: new NoOpLauncher(), embeddedTwitchAuth: auth);
         editor.Load();
@@ -91,7 +91,7 @@ public sealed class ChannelCatalogAccountTests : ChannelCatalogProfileTests
             Assert.That(context, Is.EqualTo(AuthContextIds.Default));
             return Task.FromResult<ResolvedChannelIdentity?>(new(new(StreamingPlatform.Twitch, "10"), raw, raw, "https://twitch.tv/streamer"));
         });
-        var vm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts,
+        using var vm = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts,
             twitchOAuth: DispatchProxy.Create<ITwitchOAuthService, InertProxy>(), settingsManager: settings,
             shellLauncher: new NoOpLauncher(), embeddedTwitchAuth: new TestEmbeddedAuth());
         vm.Load();
@@ -141,7 +141,8 @@ public sealed class ChannelCatalogAccountTests : ChannelCatalogProfileTests
             return new(true, subject.Dequeue());
         });
 
-        var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts,
+            uiDispatcher: new ManualUiDispatcher());
         editor.Load();
         var platformAccount = accounts.ListAccounts().Single();
         var firstRole = editor.VisibleChannels.Single(c => c.ChannelId == "10").Roles.Single(role => role.Role == PlatformAuthRole.Bot);
@@ -186,7 +187,7 @@ public sealed class ChannelCatalogAccountTests : ChannelCatalogProfileTests
             new() { Platform = platform, ChannelId = "external", IsConfigured = true, BotAccountId = "missing", BotVerifiedSubjectId = "missing" },
             new() { Platform = platform, ChannelId = "empty", IsConfigured = true },
         ]);
-        var vm = new ChannelCatalogSettingsSectionViewModel(catalog, [new NullResolveAdapter(platform, Accounts: [])],
+        using var vm = new ChannelCatalogSettingsSectionViewModel(catalog, [new NullResolveAdapter(platform, Accounts: [])],
             platformRegistry: new StubPlatformRegistry(new StubPlatform(platform, "Площадка из реестра", "external")));
         vm.Load();
         vm.SelectedChannel!.DisplayName = "Локальное имя";
@@ -234,7 +235,7 @@ public sealed class ChannelCatalogAccountTests : ChannelCatalogProfileTests
             s.Twitch.ClientSecret = "test-secret";
         });
         var adapter = new NullResolveAdapter(StreamingPlatform.Twitch, (key, role, context) => new(true, "90"));
-        var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts,
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts,
             twitchOAuth: DispatchProxy.Create<ITwitchOAuthService, InertProxy>(), settingsManager: settings,
             shellLauncher: new NoOpLauncher(), embeddedTwitchAuth: new TestEmbeddedAuth());
         editor.Load();
@@ -312,7 +313,8 @@ public sealed class ChannelCatalogAccountTests : ChannelCatalogProfileTests
         });
 
         var adapter = new NullResolveAdapter(StreamingPlatform.Twitch, (_, _, _) => new(true, "91"));
-        var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts);
+        using var editor = new ChannelCatalogSettingsSectionViewModel(catalog, [adapter], twitchAccountsStore: accounts,
+            uiDispatcher: new ManualUiDispatcher());
         var contributor = new ChannelsSettingsSectionContributor(
             editor, new(catalog, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance)), catalog);
         var session = new SettingsSessionState { Settings = new() };
@@ -376,7 +378,8 @@ public sealed class ChannelCatalogAccountTests : ChannelCatalogProfileTests
         var twitchAdapter = new NullResolveAdapter(StreamingPlatform.Twitch);
         var youtubeAdapter = new NullResolveAdapter(StreamingPlatform.YouTube);
         using var editor = new ChannelCatalogSettingsSectionViewModel(
-            catalog, [twitchAdapter, youtubeAdapter], twitchAccountsStore: accounts, youtubeAccountsStore: ytAccounts);
+            catalog, [twitchAdapter, youtubeAdapter], twitchAccountsStore: accounts, youtubeAccountsStore: ytAccounts,
+            uiDispatcher: new ManualUiDispatcher());
         editor.Load();
 
         var broadcaster = editor.VisibleChannels.Single().Roles.Single(r => r.Role == PlatformAuthRole.Broadcaster);

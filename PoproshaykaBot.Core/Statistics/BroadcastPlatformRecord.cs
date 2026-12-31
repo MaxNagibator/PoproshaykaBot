@@ -55,6 +55,17 @@ public sealed class BroadcastPlatformRecord
         : StreamSessionInterval.Normalize(TrackedIntervals, StartedAt, EndedAt)
             .Aggregate(TimeSpan.Zero, (sum, interval) => sum + interval.Duration);
 
+    internal BroadcastPlatformRecord Clone()
+    {
+        var copy = (BroadcastPlatformRecord)MemberwiseClone();
+        copy.MergedStartedAts = MergedStartedAts is null ? null : [.. MergedStartedAts];
+        // Снимок сохраняет пропуски старых JSON-файлов. Интервалы отфильтрует Normalize.
+        copy.Chatters = Chatters?.ConvertAll(static item => item?.Clone()!)!;
+        copy.Segments = Segments.ConvertAll(static item => item?.Clone()!);
+        copy.TrackedIntervals = TrackedIntervals?.ConvertAll(static item => item?.Clone()!);
+        return copy;
+    }
+
     public void EnsureSegments()
     {
         if (Segments.Count > 0)
@@ -89,35 +100,9 @@ public sealed class BroadcastPlatformRecord
             PeakViewers = PeakViewers,
             AverageViewers = AverageViewers,
             IsHidden = isHidden,
-            Chatters =
-            [
-                .. Chatters.Select(static chatter => new StreamSessionChatter
-                {
-                    UserId = chatter.UserId,
-                    DisplayName = chatter.DisplayName,
-                    MessageCount = chatter.MessageCount,
-                }),
-            ],
-            Segments =
-            [
-                .. Segments.Select(static segment => new StreamSessionSegment
-                {
-                    StartedAt = segment.StartedAt,
-                    EndedAt = segment.EndedAt,
-                    Title = segment.Title,
-                    Game = segment.Game,
-                    MessageCount = segment.MessageCount,
-                    PeakViewers = segment.PeakViewers,
-                    AverageViewers = segment.AverageViewers,
-                }),
-            ],
-            TrackedIntervals = TrackedIntervals?
-                .Select(static interval => new StreamSessionInterval
-                {
-                    StartedAt = interval.StartedAt,
-                    EndedAt = interval.EndedAt,
-                })
-                .ToList(),
+            Chatters = Chatters.ConvertAll(static item => item.Clone()),
+            Segments = Segments.ConvertAll(static item => item.Clone()),
+            TrackedIntervals = TrackedIntervals?.ConvertAll(static item => item.Clone()),
         };
 
         session.EnsureSegments();
@@ -140,35 +125,9 @@ public sealed class BroadcastPlatformRecord
             ChatterCount = session.Chatters.Count > 0 ? session.Chatters.Count : session.ChatterCount,
             PeakViewers = session.PeakViewers,
             AverageViewers = session.AverageViewers,
-            Chatters =
-            [
-                .. session.Chatters.Select(static chatter => new StreamSessionChatter
-                {
-                    UserId = chatter.UserId,
-                    DisplayName = chatter.DisplayName,
-                    MessageCount = chatter.MessageCount,
-                }),
-            ],
-            Segments =
-            [
-                .. session.Segments.Select(static segment => new StreamSessionSegment
-                {
-                    StartedAt = segment.StartedAt,
-                    EndedAt = segment.EndedAt,
-                    Title = segment.Title,
-                    Game = segment.Game,
-                    MessageCount = segment.MessageCount,
-                    PeakViewers = segment.PeakViewers,
-                    AverageViewers = segment.AverageViewers,
-                }),
-            ],
-            TrackedIntervals = session.TrackedIntervals?
-                .Select(static interval => new StreamSessionInterval
-                {
-                    StartedAt = interval.StartedAt,
-                    EndedAt = interval.EndedAt,
-                })
-                .ToList(),
+            Chatters = session.Chatters.ConvertAll(static item => item.Clone()),
+            Segments = session.Segments.ConvertAll(static item => item.Clone()),
+            TrackedIntervals = session.TrackedIntervals?.ConvertAll(static item => item.Clone()),
         };
 
         platform.EnsureSegments();

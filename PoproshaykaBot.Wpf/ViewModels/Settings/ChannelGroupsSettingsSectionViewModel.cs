@@ -169,19 +169,9 @@ public sealed partial class ChannelGroupsSettingsSectionViewModel : ObservableOb
 
         if (_broadcastHistory is not null)
         {
-            foreach (var broadcast in _broadcastHistory.Load().Broadcasts)
+            foreach (var (key, name) in _broadcastHistory.GetChannelNames())
             {
-                foreach (var platform in broadcast.Platforms)
-                {
-                    if (!Enum.IsDefined(platform.Platform) || string.IsNullOrWhiteSpace(platform.ChannelId))
-                    {
-                        continue;
-                    }
-
-                    var key = new ChannelKey(platform.Platform, platform.ChannelId.Trim());
-                    var label = string.IsNullOrWhiteSpace(platform.Channel) ? key.ChannelId : platform.Channel.Trim();
-                    map.TryAdd(key, label);
-                }
+                map.TryAdd(key, name);
             }
         }
 

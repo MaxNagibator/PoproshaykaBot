@@ -29,6 +29,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace PoproshaykaBot.Wpf.Tests.Tiles;
 
@@ -441,7 +442,7 @@ public sealed class WebViewTileModalHidingTests
         var viewModel = (ChatDisplayTileViewModel)CreateViewModel(Tile.Chat, registry);
         var view = CreateView(Tile.Chat, viewModel);
         var youtubeBrowser = (WebView2)view.FindName("PlatformWebView");
-        var resetZoomAction = viewModel.OverflowActions.Single(action => ReferenceEquals(action.Command, viewModel.ResetZoomCommand));
+        var resetZoomAction = viewModel.ResetZoomAction;
 
         SelectMode(viewModel, StreamingPlatform.YouTube);
         Layout(view);
@@ -748,8 +749,68 @@ public sealed class WebViewTileModalHidingTests
         }
     }
 
+    [TestCase(YouTubeChatMode.AllMessages)]
+    [TestCase(YouTubeChatMode.TopMessages)]
+    [TestCase(YouTubeChatMode.UseYouTube)]
+    public void YouTubeMode_MenuSelectsAndPersistsOneOption(YouTubeChatMode mode)
+    {
+        var registry = new ChatPlatformRegistry([
+            new FakeTwitchPlatform(),
+            new FakeChatPlatform(StreamingPlatform.YouTube, "YouTube", new FakeStreamStatus()),
+        ]);
+        var settingsPath = Path.Combine(_directory.FullName, "youtube-chat-mode.toml");
+        using var settings = new SettingsStore(settingsPath);
+        using var tile = (ChatDisplayTileViewModel)CreateViewModel(Tile.Chat, registry, uiSettings: settings);
+        var dashboard = new DashboardView();
+        var template = (DataTemplate)dashboard.Resources["ChatTileOverflowMenuTemplate"];
+        var button = (Button)template.LoadContent();
+        button.DataContext = tile;
+        var menu = button.ContextMenu;
+        var modeMenu = (MenuItem)menu.Items[0];
+        var choices = modeMenu.Items.Cast<MenuItem>().ToArray();
+        var window = new Window { Content = button };
+        OffScreenWindow.Prepare(window, 280, 100);
+        try
+        {
+            window.Show();
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            menu.Dispatcher.Invoke(static () => { }, DispatcherPriority.ContextIdle);
+            modeMenu.IsSubmenuOpen = true;
+            menu.Dispatcher.Invoke(static () => { }, DispatcherPriority.ContextIdle);
+
+            Assert.That(modeMenu.Visibility, Is.EqualTo(Visibility.Visible));
+            Assert.That(choices.Single(choice => choice.IsChecked).CommandParameter, Is.EqualTo(YouTubeChatMode.UseYouTube));
+            Assert.That(menu.Items.Cast<MenuItem>().Skip(1).Select(static item => item.Command), Is.EqualTo(new System.Windows.Input.ICommand[]
+            {
+                tile.ResetZoomCommand,
+                tile.OpenInBrowserCommand,
+                tile.ResetSessionCommand,
+                tile.EditBlockersCommand,
+            }));
+
+            var picked = choices.Single(choice => Equals(choice.CommandParameter, mode));
+            if (mode == YouTubeChatMode.UseYouTube)
+            {
+                tile.SelectYouTubeModeCommand.Execute(YouTubeChatMode.AllMessages);
+            }
+
+            picked.Command.Execute(picked.CommandParameter);
+            Assert.That(choices.Single(choice => choice.IsChecked), Is.SameAs(picked));
+        }
+        finally
+        {
+            menu.IsOpen = false;
+            window.Close();
+        }
+
+        settings.Close();
+        using var restoredSettings = new SettingsStore(settingsPath);
+        using var restored = (ChatDisplayTileViewModel)CreateViewModel(Tile.Chat, registry, uiSettings: restoredSettings);
+        Assert.That(restored.PreferredYouTubeMode, Is.EqualTo(mode));
+    }
+
     [Test]
-    public void Шапка_чата_переносит_редкие_действия_в_OverflowActions_снимает_MaxWidth_и_убирает_Opacity55()
+    public void Шапка_чата_переносит_редкие_действия_в_меню_снимает_MaxWidth_и_убирает_Opacity55()
     {
         var registry = new ChatPlatformRegistry([
             new FakeChatPlatform(StreamingPlatform.Twitch, "Twitch", new FakeStreamStatus(), requiresOnlineStream: false),
@@ -803,13 +864,6 @@ public sealed class WebViewTileModalHidingTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(tile.HeaderActions.Select(static a => a.Command), Is.EquivalentTo(new[] { tile.ReloadCommand }));
-            Assert.That(tile.OverflowActions.Select(static a => a.Command), Is.EquivalentTo(new System.Windows.Input.ICommand[]
-            {
-                tile.ResetZoomCommand,
-                tile.OpenInBrowserCommand,
-                tile.ResetSessionCommand,
-                tile.EditBlockersCommand,
-            }));
             Assert.That(accountPickers, Is.Not.Empty);
             Assert.That(accountPickers.Select(static cb => double.IsPositiveInfinity(cb.MaxWidth)), Is.All.True);
             Assert.That(tileToolbar.Opacity, Is.EqualTo(1.0).Within(0.001));

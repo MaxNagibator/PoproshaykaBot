@@ -1,7 +1,9 @@
 ﻿using KeepShell.Diagnostics;
+using KeepShell.Localization;
 using KeepShell.Mcp;
 using KeepShell.Bootstrap;
 using KeepShell.Updates;
+using KeepShell.Updates.Wpf;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -57,16 +59,20 @@ namespace PoproshaykaBot.Wpf;
 
 public partial class App : Application
 {
-    private const string OutputTemplate = "[{Timestamp:HH:mm:ss.fff} {Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}";
+    public App() => UiLanguage.Initialize(UiCulture.Russian);
+
+    private const string ConsoleOutputTemplate = "[{Timestamp:HH:mm:ss.fff} {Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}";
     private const string SessionStartLine = AppInfo.SessionStartMarker + "...";
 
     private static int _fatalErrorHandled;
     private static int _restartRequested;
     private static RunStateStore? _runStateStore;
+    private static readonly BotDiagnosticLog.RunEnricher LogRun = new();
     private static readonly UnobservedTaskExceptionTracker UnobservedTaskExceptions = new();
 
     private readonly UnhandledExceptionJournal _unhandledExceptionJournal = new();
     private ServiceProvider? _services;
+    private InMemoryEventBus? _eventBus;
     private KeepShellLogging? _logging;
     private KeepShellLoggingOptions? _loggingOptions;
     private AppLifetime? _appLifetime;
@@ -74,6 +80,7 @@ public partial class App : Application
     private readonly List<StreamMonitoringHost> _startedStreamMonitoringHosts = [];
     private MemoryWatchdog? _memoryWatchdog;
     private BindingErrorSink? _bindingErrors;
+    private UpdateAttemptJournal? _updateAttempts;
     private Mutex? _singleInstanceMutex;
     private PreviousRunState _previousRunState = PreviousRunState.Clean;
 
@@ -85,7 +92,9 @@ public partial class App : Application
     private volatile bool _mcpStopFailed;
     private AppExitReason _exitReason = AppExitReason.None;
     private string? _startupErrorDetails;
-    private CancellationTokenSource? _themeUpdatesCts;
+    private CancellationTokenSource? _startupWorkCts;
+
+    private Task _startupDonationRead = Task.CompletedTask;
 
     internal static bool IsFatalShutdown => Volatile.Read(ref _fatalErrorHandled) == 1;
 
@@ -120,6 +129,7 @@ public partial class App : Application
         IsHeadless = e.Args.Any(arg => string.Equals(arg, "--ui-smoke", StringComparison.OrdinalIgnoreCase));
         DebugChannel = DebugChannelOverride.Parse(e.Args);
         _isFinalizeUpdate = e.Args.Any(arg => string.Equals(arg, UpdateApplier.FinalizeArgument, StringComparison.OrdinalIgnoreCase));
+        _updateCycle?.Prepare(_isFinalizeUpdate);
 
         string? mcpArgumentError = null;
         try
@@ -145,11 +155,12 @@ public partial class App : Application
         var coreUiLogSink = new UiLogSink();
         SelfLog.Enable(message => Debug.WriteLine($"[Serilog] {message}"));
 
+        var traceEventBus = e.Args.Contains("--trace-event-bus", StringComparer.OrdinalIgnoreCase);
         _loggingOptions = new()
         {
             LogsDirectory = AppPaths.Combine("logs"),
             FileNamePrefix = AppInfo.LogFilePrefix,
-            OutputTemplate = OutputTemplate,
+            OutputTemplate = BotDiagnosticLog.OutputTemplate,
             RetainedFileCountLimit = 31,
             FileSizeLimitBytes = 50L * 1024 * 1024,
             RollOnFileSizeLimit = true,
@@ -159,10 +170,12 @@ public partial class App : Application
                 ["Microsoft"] = LogEventLevel.Information,
                 ["Microsoft.AspNetCore"] = LogEventLevel.Warning,
                 ["System.Net.Http.HttpClient"] = LogEventLevel.Warning,
+                [typeof(InMemoryEventBus).FullName!] = traceEventBus ? LogEventLevel.Verbose : LogEventLevel.Debug,
             },
             WriteToDebug = true,
             Configure = configuration => configuration
-                .WriteTo.Console(outputTemplate: OutputTemplate)
+                .Enrich.With(LogRun)
+                .WriteTo.Console(outputTemplate: ConsoleOutputTemplate)
                 .WriteTo.Sink(coreUiLogSink, LogEventLevel.Information),
         };
 
@@ -237,7 +250,7 @@ public partial class App : Application
                 return;
             }
 
-            _previousRunState = BeginRunStateSession(AppInfo.Version, AppBuildBadge.StartupLine);
+            _previousRunState = BeginRunStateSession(_isFinalizeUpdate);
 
             ReportEnvironment(e.Args, _previousRunState);
 
@@ -252,11 +265,6 @@ public partial class App : Application
 
                 using (await BeginStartupPhaseAsync(splash, "Подготовка настроек…"))
                 {
-                    if (_isFinalizeUpdate)
-                    {
-                        FinalizeUpdate();
-                    }
-
                     ViewLocator.InstallIntoApplication();
 
                     if (!IsGallery)
@@ -314,20 +322,24 @@ public partial class App : Application
                     using var launchSpan = await BeginStartupPhaseAsync(splash, "Запуск сервисов…");
                     var settingsManager = _services.GetRequiredService<SettingsManager>();
                     await StartAppLifetimeAsync(_appLifetime);
-                    _kestrelServer = _services.GetRequiredService<KestrelHttpServer>();
-                    if (!_kestrelServer.IsRunning)
+                    if (_updateCycle is null)
                     {
-                        await StartHttpServerIfNeededAsync(settingsManager, _kestrelServer);
-                    }
-
-                    await StartStreamMonitoringAsync(_services.GetServices<StreamMonitoringHost>(), _startedStreamMonitoringHosts);
-                    _memoryWatchdog = new(new SerilogLoggerFactory(Log.Logger).CreateLogger(nameof(MemoryWatchdog)),
-                        static () =>
+                        _kestrelServer = _services.GetRequiredService<KestrelHttpServer>();
+                        if (!_kestrelServer.IsRunning)
                         {
-                            _runStateStore?.MarkFailure(RunStateStatus.MemoryWatchdog);
-                            Log.CloseAndFlush();
-                        },
-                        _services.GetRequiredService<MemoryUsageSink>());
+                            await StartHttpServerIfNeededAsync(settingsManager, _kestrelServer);
+                        }
+
+                        await StartStreamMonitoringAsync(_services.GetServices<StreamMonitoringHost>(), _startedStreamMonitoringHosts);
+                        _memoryWatchdog = new(new SerilogLoggerFactory(Log.Logger).CreateLogger(nameof(MemoryWatchdog)),
+                            () =>
+                            {
+                                _runStateStore?.MarkFailure(RunStateStatus.MemoryWatchdog);
+                                LogEventBusSubscriptionSummary();
+                                Log.CloseAndFlush();
+                            },
+                            _services.GetRequiredService<MemoryUsageSink>());
+                    }
                 }
 
                 using (await BeginStartupPhaseAsync(splash, "Открытие главного окна…"))
@@ -340,6 +352,10 @@ public partial class App : Application
                     {
                         shell.OpenConnectYouTube();
                     }
+                    else if (firstRunOutcome == FirstRunStartOutcome.ConnectTwitch)
+                    {
+                        shell.OpenConnectTwitch();
+                    }
                     else if (firstRunOutcome is FirstRunStartOutcome.OpenDashboard or FirstRunStartOutcome.StartFresh)
                     {
                         shell.OpenOverview();
@@ -348,6 +364,16 @@ public partial class App : Application
                     if (IsHeadless)
                     {
                         OffScreenWindow.Prepare(window, window.Width, window.Height);
+                    }
+                    else
+                    {
+                        var updateEnvironment = _services.GetRequiredService<IUpdateEnvironment>();
+                        UpdateWindowFinalizer.OnFirstRender(window, updateEnvironment,
+                            _services.GetRequiredService<ILogger<App>>());
+                        if (_isFinalizeUpdate)
+                        {
+                            window.ContentRendered += (_, _) => _updateAttempts?.Launched(updateEnvironment.CurrentVersion);
+                        }
                     }
 
                     window.Show();
@@ -361,7 +387,7 @@ public partial class App : Application
                 splash?.Dispose();
                 splash = null;
 
-                if ((!IsHeadless || _mcpStartupOptions.ForceEnable) && !IsGallery)
+                if (_updateCycle is null && (!IsHeadless || _mcpStartupOptions.ForceEnable) && !IsGallery)
                 {
                     var mcpPreferences = _services.GetRequiredService<McpPreferences>();
 
@@ -381,11 +407,17 @@ public partial class App : Application
 
                 _services.GetRequiredService<PerformanceMonitor>().ReportStartup(ComputeStartupElapsed(startupTimestamp, interactiveWait));
 
-                if (!IsHeadless && !IsGallery)
+                if (_updateCycle is null && !IsHeadless && !IsGallery)
                 {
-                    _themeUpdatesCts = new CancellationTokenSource();
+                    _startupWorkCts = new CancellationTokenSource();
+                    var handle = new System.Windows.Interop.WindowInteropHelper(MainWindow).Handle;
+                    var archive = _services.GetRequiredService<PoproshaykaBot.Core.Donations.DonateStreamArchive>();
+                    var logger = _services.GetRequiredService<ILogger<DonationsPageViewModel>>();
+                    var donations = _services.GetRequiredService<DonationsPageViewModel>();
+                    _startupDonationRead = Task.WhenAll(donations.RestoreLiveAsync(_startupWorkCts.Token), donations.CatchUpOnStartupAsync(
+                        (account, token) => DonateStreamStartupReader.ReadAsync(handle, archive, account, logger, token), _startupWorkCts.Token));
                     var themeUpdates = _services.GetRequiredService<ThemePackUpdateService>();
-                    var themeUpdatesToken = _themeUpdatesCts.Token;
+                    var themeUpdatesToken = _startupWorkCts.Token;
                     _ = UiAsync.RunGuardedAsync(
                         async () =>
                         {
@@ -393,6 +425,8 @@ public partial class App : Application
                         },
                         static exception => HostLog.Warning(exception, "Не удалось проверить обновления пакетов тем"));
                 }
+
+                _updateCycle?.Run(this, _services, _isFinalizeUpdate);
 
                 if (_previousRunState.WasUnclean && !IsHeadless)
                 {
@@ -437,9 +471,9 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _memoryWatchdog?.Dispose();
-        _themeUpdatesCts?.Cancel();
-        _themeUpdatesCts?.Dispose();
-        _themeUpdatesCts = null;
+        _startupWorkCts?.Cancel();
+        _startupWorkCts?.Dispose();
+        _startupWorkCts = null;
 
         var stoppedCleanly = true;
 
@@ -484,7 +518,11 @@ public partial class App : Application
 
         if (stoppedCleanly && !IsFatalShutdown && _exitReason is not (AppExitReason.AlreadyRunning or AppExitReason.Failed))
         {
-            _runStateStore?.ClearCleanExit();
+            _runStateStore?.ClearCleanExit(reason: _exitReason == AppExitReason.None ? AppExitReason.Normal : _exitReason);
+        }
+        else
+        {
+            _runStateStore?.RecordExit(_exitReason);
         }
 
         TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
@@ -504,6 +542,7 @@ public partial class App : Application
             ShowFatalErrorNotice();
         }
 
+        LogEventBusSubscriptionSummary();
         HostLog.Information("Завершение работы приложения ({Reason}), код выхода {ExitCode}", _exitReason, e.ApplicationExitCode);
         _bindingErrors?.Dispose();
         _logging?.Dispose();
@@ -511,6 +550,11 @@ public partial class App : Application
         _singleInstanceMutex?.Dispose();
 
         base.OnExit(e);
+    }
+
+    private void LogEventBusSubscriptionSummary()
+    {
+        _eventBus?.LogSubscriptionSummary();
     }
 
     private static void ApplyUiCulture()
@@ -575,8 +619,8 @@ public partial class App : Application
             .AddDebugChannel(DebugChannel)
             .AddTwitchClients()
             .AddYouTubeClients()
-            .AddGameBoxArt(cacheOnly: IsGallery)
-            .AddUserAvatars(cacheOnly: IsGallery)
+            .AddGameBoxArt(cacheOnly: IsHeadless)
+            .AddUserAvatars(cacheOnly: IsHeadless)
             .AddChatPipeline()
             .AddStreamMonitoring()
             .AddBroadcasting()
@@ -584,7 +628,7 @@ public partial class App : Application
             .AddHttpServer()
             .AddObsIntegration()
             .AddSelfUpdate()
-            .AddDiagnostics();
+            .AddDiagnostics(AppPaths.Combine("memory-history.json"));
 
         services.AddSingleton<BotConnectionManager>();
         services.AddSingleton<IBotConnectionController>(provider => provider.GetRequiredService<BotConnectionManager>());
@@ -609,6 +653,9 @@ public partial class App : Application
             provider.GetRequiredService<ILogger<DiagnosticsSnapshotPublisher>>()));
 
         services.AddSingleton<IDiagnosticsBundleSource, BotDiagnosticsBundleSource>();
+        services.AddSingleton<BotDiagnosticsPrivacySource>();
+        services.AddSingleton(provider => new UpdateAttemptJournal(
+            provider.GetRequiredService<ILogger<UpdateAttemptJournal>>(), runId: LogRun.RunId));
         services.AddSingleton<ISecretValueProvider>(static provider =>
             new DelegateSecretValueProvider("настройки MCP", () =>
             {
@@ -624,6 +671,13 @@ public partial class App : Application
         services.AddSingleton<IDiagnosticsCard, SseDiagnosticsCardViewModel>();
         services.AddSingleton<IDiagnosticsCard, QueueDiagnosticsCardViewModel>();
         services.AddSingleton<IDiagnosticsCard, EventBusDiagnosticsCardViewModel>();
+        services.Replace(ServiceDescriptor.Singleton<DiagnosticsCollector>(provider =>
+        {
+            var cards = provider.GetServices<IDiagnosticsCard>().Select(card =>
+                card is EventBusDiagnosticsCardViewModel bus
+                    ? bus.ForReport(provider.GetRequiredService<EventBusMetrics>()) : card).ToArray();
+            return ActivatorUtilities.CreateInstance<DiagnosticsCollector>(provider, (IEnumerable<IDiagnosticsCard>)cards);
+        }));
 
         services.AddSingleton<McpConnectNotificationGate>();
         services.AddSingleton<IMcpConnectNotificationGate>(static provider => provider.GetRequiredService<McpConnectNotificationGate>());
@@ -679,9 +733,20 @@ public partial class App : Application
         services.AddSingleton<ChatMessageImageProvider>();
         services.AddSingleton<ChatModerationRequests>();
         services.AddSingleton<StreamHistoryPageViewModel>();
+        services.AddSingleton(static _ => new PoproshaykaBot.Core.Donations.DonateStreamArchive(AppPaths.Combine("donations", "donate-stream")));
+        services.AddSingleton(static provider =>
+        {
+            var archive = provider.GetRequiredService<PoproshaykaBot.Core.Donations.DonateStreamArchive>();
+            var logger = provider.GetRequiredService<ILogger<DonationsPageViewModel>>();
+            return new DonationsPageViewModel(archive, () => Views.Dialogs.DonateStreamHistoryWindow.Import(archive, logger),
+                provider.GetRequiredService<ShellPreferences>(), new DonateStreamLiveFeed((account, ready, received, token) =>
+                    DonateStreamCabinetLive.ListenAsync(new System.Windows.Interop.WindowInteropHelper(Current.MainWindow).Handle,
+                        logger, account, ready, received, token)));
+        });
         services.AddSingleton<CommandsPageViewModel>();
         services.AddSingleton<BotMessagingNavigation>();
         services.AddSingleton<AutoMessagesPageViewModel>();
+        services.AddSingleton<AutomaticMessageRulesViewModel>();
         services.AddSingleton<BotPageViewModel>();
         services.TryAddSingleton(static _ => CreateThemePackLoader());
         services.AddSingleton<ThemeSelectionViewModel>();
@@ -789,9 +854,14 @@ public partial class App : Application
             _loggingOptions!,
             _bindingErrors,
             IsGallery ? null : _mcpStartupOptions.DiscoveryFilePath);
+        _updateCycle?.ConfigureServices(services);
         services.AddKeepShellLogging(_logging!);
         services.AddSingleton(_unhandledExceptionJournal);
         services.AddSingleton(_previousRunState);
+        if (_runStateStore is { } runStateStore)
+        {
+            services.AddSingleton(runStateStore);
+        }
         services.AddSingleton(UnobservedTaskExceptions);
 
         var provider = services.BuildServiceProvider(new ServiceProviderOptions
@@ -799,6 +869,12 @@ public partial class App : Application
             ValidateOnBuild = true,
             ValidateScopes = true,
         });
+        _eventBus = provider.GetRequiredService<InMemoryEventBus>();
+
+        var updates = provider.GetRequiredService<IUpdateCoordinator>();
+        var attempts = provider.GetRequiredService<UpdateAttemptJournal>();
+        _updateAttempts = attempts;
+        updates.Changed += (_, _) => attempts.Observe(updates);
 
         provider.GetRequiredService<IBroadcastDraftCoordinator>().RecoverCompletedDraftOnStartup();
         provider.ActivateEventSubscribers(typeof(InfrastructureServiceCollectionExtensions).Assembly);
@@ -806,6 +882,21 @@ public partial class App : Application
         ReportConfiguration(provider);
 
         return provider;
+    }
+
+    internal async Task StopStartupWorkBeforeExitAsync()
+    {
+        if (_startupWorkCts is null) return;
+        await _startupWorkCts.CancelAsync();
+        if (_services is not null) await _services.GetRequiredService<DonationsPageViewModel>().Live.StopAsync();
+        try
+        {
+            await _startupDonationRead.WaitAsync(ShutdownDeadlines.SoftDeadline, CancellationToken.None);
+        }
+        catch (TimeoutException exception)
+        {
+            HostLog.Warning(exception, "Догрузка донатов не завершилась до выхода приложения");
+        }
     }
 
     internal async Task StopMcpBeforeExitAsync()
@@ -824,7 +915,9 @@ public partial class App : Application
 
         try
         {
-            await mcpHost.StopAsync(timeout.Token);
+            // При close_app WPF может войти в OnExit до завершения OnClosing.
+            // Остановка сервера не должна ждать продолжения на занятом диспетчере.
+            await Task.Run(() => mcpHost.StopAsync(timeout.Token), timeout.Token);
         }
         catch (OperationCanceledException exception)
         {
@@ -842,9 +935,10 @@ public partial class App : Application
         var enforceShutdownBounds = !IsHeadless || IsGallery;
         using var shutdownWatchdog = enforceShutdownBounds
             ? new ShutdownWatchdog(loggerFactory.CreateLogger(nameof(ShutdownWatchdog)),
-                static () =>
+                () =>
                 {
                     _runStateStore?.MarkFailure(RunStateStatus.ShutdownWatchdog);
+                    LogEventBusSubscriptionSummary();
                     Log.CloseAndFlush();
                 },
                 ShutdownDeadlines.HardDeadline)
@@ -1091,11 +1185,14 @@ public partial class App : Application
         return elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero;
     }
 
-    private static PreviousRunState BeginRunStateSession(string version, string? build)
+    private static PreviousRunState BeginRunStateSession(bool afterUpdate)
     {
         var store = new RunStateStore();
         _runStateStore = store;
-        return store.BeginSession(version, build);
+        using var loggerFactory = new SerilogLoggerFactory(Log.Logger);
+        return store.BeginSession(
+            AppInfo.Version, AppInfo.Commit, loggerFactory.CreateLogger<RunStateStore>(),
+            RunLaunchInfo.Capture(AppPaths.BaseDirectory, afterUpdate), LogRun.RunId);
     }
 
     private void AttachFatalExceptionTrap()
@@ -1114,6 +1211,7 @@ public partial class App : Application
                 HostLog.Fatal(exception, "Приложение завершило работу из-за непредвиденной ошибки");
             }
 
+            LogEventBusSubscriptionSummary();
             Log.CloseAndFlush();
         };
     }

@@ -238,6 +238,9 @@ internal static partial class AppLog
     [LoggerMessage(EventId = 1222, Level = LogLevel.Information, Message = "Пользователь удалил роль {Role} аккаунта {AccountId} на площадке {Platform}")]
     public static partial void PlatformAccountRoleRemoved(this ILogger logger, StreamingPlatform platform, PlatformAuthRole role, string accountId);
 
+    [LoggerMessage(EventId = 1224, Level = LogLevel.Error, Message = "Не удалось записать удаление аккаунта {AccountId} или его роли {Role} на площадке {Platform}")]
+    public static partial void PlatformAccountRemovalFailed(this ILogger logger, Exception? exception, StreamingPlatform platform, string accountId, PlatformAuthRole? role);
+
     [LoggerMessage(EventId = 1223, Level = LogLevel.Warning, Message = "Не удалось проверить вкладку {Step} площадки {Platform}")]
     public static partial void MultistreamStepCheckFailed(this ILogger logger, Exception exception, StreamingPlatform platform, string step);
 

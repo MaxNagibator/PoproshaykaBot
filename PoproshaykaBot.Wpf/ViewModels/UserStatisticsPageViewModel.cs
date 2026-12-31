@@ -1,6 +1,7 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KeepShell.Services.Platform;
+using KeepShell.ViewModels;
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Infrastructure;
@@ -49,14 +50,14 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private readonly PointsTransferService _pointsTransfer;
     private readonly ILogger<UserStatisticsPageViewModel>? _logger;
     private readonly Func<MultiplatformChatTileViewModel>? _createChatFeed;
-    private readonly List<UserStatisticsRowViewModel> _allRows = [];
-    private readonly ObservableCollection<UserStatisticsRowViewModel> _rows = [];
+    private readonly UserStatisticsRows _sourceRows;
+    private (UserStatisticsSortKey Key, bool Descending, string Filter)? _appliedOrder;
+    private readonly RangeObservableCollection<UserStatisticsRowViewModel> _rows = [];
+    private readonly RangeObservableCollection<UserRankLadderStep> _rankSteps = [];
     private readonly ObservableCollection<UserStatisticsSliceOption> _sliceOptions = [];
     private readonly ObservableCollection<AdjustmentTargetOption> _adjustmentTargetOptions = [];
     private readonly List<IDisposable> _subscriptions = [];
     private IReadOnlyList<StreamingPlatform> _unattributedPlatforms = [];
-    private int _platformSliceCount;
-    private int _allChannelsCount;
     private bool _isHydrated;
     private bool _isDisposed;
     private bool _summaryUserToggled;
@@ -69,12 +70,10 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     [NotifyCanExecuteChangedFor(nameof(ApplyAdjustmentCommand))]
     [NotifyCanExecuteChangedFor(nameof(LinkAccountCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenChatHistoryCommand))]
-    [NotifyPropertyChangedFor(nameof(RankLadderSteps))]
     [NotifyPropertyChangedFor(nameof(RankLadderToggleText))]
     private UserStatisticsRowViewModel? _selectedRow;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RankLadderSteps))]
     [NotifyPropertyChangedFor(nameof(RankLadderToggleText))]
     private bool _isRankLadderExpanded;
 
@@ -137,6 +136,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private bool _isBusy;
 
     private bool _suppressFilterRebuild;
+    private bool _synchronizingRows;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SummaryLine))]
@@ -196,6 +196,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         _dialogService = dialogService;
         _settings = settings;
         _avatars = avatars;
+        _sourceRows = new(userStatistics, avatars);
         _preload = preload;
         _uiDispatcher = uiDispatcher;
         _channelCatalog = channelCatalog;
@@ -206,18 +207,16 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         _isBalanceExpanded = settings.GetBool(SettingsKeys.UserBalanceExpanded, true);
         _isSummaryExpanded = settings.GetBool(SettingsKeys.UserSummaryExpanded, true);
 
-        _subscriptions.Add(eventBus.SubscribeOnUi<UserPunished>(_ => Reload()));
-        _subscriptions.Add(eventBus.SubscribeOnUi<UserRewarded>(_ => Reload()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<UserPunished>(_ => ReloadChangedStatistics()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<UserRewarded>(_ => ReloadChangedStatistics()));
         _subscriptions.Add(eventBus.SubscribeOnUi<RanksSettingsChanged>(_ => Reload()));
-        _subscriptions.Add(eventBus.SubscribeOnUi<AccountLinksChanged>(_ => Reload()));
-        _subscriptions.Add(eventBus.SubscribeOnUi<UserPointsTransferred>(_ => Reload()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<AccountLinksChanged>(_ => ReloadChangedStatistics()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<UserPointsTransferred>(_ => ReloadChangedStatistics()));
 
         if (_channelCatalog is not null)
         {
             _channelCatalog.Changed += OnChannelCatalogChanged;
         }
-
-        RefreshSliceOptions();
 
         if (_preload is null)
         {
@@ -225,6 +224,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         }
         else
         {
+            RefreshSliceOptions();
             _preload.ScheduleAfterLoad(CompleteDeferredHydration);
         }
     }
@@ -324,14 +324,14 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     public TableSortIndicator RankSortIndicator => IndicatorFor(UserStatisticsSortKey.Rank);
 
     public string VisibleCountText => IsFilterActive
-        ? UserStatisticsRanking.DescribeVisibleCount(_rows.Count, _allChannelsCount)
+        ? UserStatisticsRanking.DescribeVisibleCount(_rows.Count, _sourceRows.AllChannelsCount)
         : string.Empty;
 
     public string SelectedPlaceText => SelectedRow is { } row
-        ? UserStatisticsRanking.DescribePlace(row.Place, _platformSliceCount)
+        ? UserStatisticsRanking.DescribePlace(row.Place, _sourceRows.Items.Count)
         : string.Empty;
 
-    public IReadOnlyList<UserRankLadderStep> RankLadderSteps => SelectedRow?.RankLadder?.Arrange(IsRankLadderExpanded) ?? [];
+    public IReadOnlyList<UserRankLadderStep> RankLadderSteps => _rankSteps;
 
     public string RankLadderToggleText => IsRankLadderExpanded
         ? "Свернуть"
@@ -391,6 +391,8 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
     internal bool NeedsPreloadWait => !_isHydrated && _preload is { IsCompleted: false };
 
+    internal bool IsRefreshingRows { get; private set; }
+
     public bool TrySelectAt(int index)
     {
         if (index < 0 || index >= _rows.Count)
@@ -420,7 +422,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             Reload();
         }
 
-        if (_allRows.All(row => !row.MatchesAccount(key)))
+        if (_sourceRows.Items.All(row => !row.MatchesAccount(key)))
         {
             if (SelectedSliceOption.Slice.Kind == StatisticsSliceKind.AllChannels
                 || _userStatistics.FindViewerById(StatisticsSlice.All(), key) is null)
@@ -480,7 +482,32 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             _avatars.Request(value.Avatar);
         }
 
-        RebuildAdjustmentTargets(value);
+        if (!_synchronizingRows)
+        {
+            RefreshRankSteps();
+            RebuildAdjustmentTargets(value);
+        }
+    }
+
+    partial void OnIsRankLadderExpandedChanged(bool value) => RefreshRankSteps();
+
+    private void RefreshRankSteps()
+    {
+        var steps = SelectedRow?.RankLadder?.Arrange(IsRankLadderExpanded) ?? [];
+        if (_rankSteps.Count != steps.Count)
+        {
+            _rankSteps.ReplaceAll(steps);
+            return;
+        }
+
+        // Одно сообщение обычно меняет только прогресс текущей ступени.
+        for (var index = 0; index < steps.Count; index++)
+        {
+            if (_rankSteps[index] != steps[index])
+            {
+                _rankSteps[index] = steps[index];
+            }
+        }
     }
 
     partial void OnFilterTextChanged(string value)
@@ -544,14 +571,12 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
     private void ApplySliceSummaryAndRebuild()
     {
-        _platformSliceCount = _allRows.Count;
-
         long totalMessages = 0;
         long totalPoints = 0;
         long totalBonus = 0;
         long totalPenalty = 0;
 
-        foreach (var row in _allRows)
+        foreach (var row in _sourceRows.Items)
         {
             totalMessages += (long)row.MessageCount;
             totalPoints += row.Points;
@@ -559,7 +584,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             totalPenalty += (long)row.PenaltyPoints;
         }
 
-        TotalUsers = _allRows.Count.ToString("N0", UiCulture.Russian);
+        TotalUsers = _sourceRows.Items.Count.ToString("N0", UiCulture.Russian);
         TotalMessages = totalMessages.ToString("N0", UiCulture.Russian);
         TotalPoints = totalPoints.ToString("N0", UiCulture.Russian);
         TotalBonus = totalBonus > 0 ? string.Create(UiCulture.Russian, $"+{totalBonus:N0}") : "0";
@@ -567,35 +592,47 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         HasTotalBonus = totalBonus > 0;
         HasTotalPenalty = totalPenalty > 0;
 
-        UserStatisticsRanking.AssignPlaces(_allRows);
-        RebuildView(_allRows);
+        UserStatisticsRanking.AssignPlaces(_sourceRows.Items);
+        RebuildView(refreshing: true);
     }
 
-    private void RebuildView(List<UserStatisticsRowViewModel>? sliceSource = null)
+    private void RebuildView(bool refreshing = false, bool sameRanking = false)
     {
-        var source = sliceSource ?? _allRows;
-        var selectedKey = SelectedRow?.Key;
+        var selected = SelectedRow;
         var trimmed = FilterText.Trim();
         var hasTextFilter = trimmed.Length > 0;
         var hasSliceFilter = SelectedSliceOption is not null
             && SelectedSliceOption.Slice.Kind != StatisticsSliceKind.AllChannels;
-        var visible = new List<UserStatisticsRowViewModel>(source.Count);
 
-        foreach (var row in source)
+        // При замене строки ListBox временно снимает выбор. Канал начисления нужен до конца обновления.
+        _synchronizingRows = true;
+        IsRefreshingRows = refreshing;
+        try
         {
-            if (hasTextFilter && !row.MatchesQuery(trimmed))
+            var order = (SortKey, SortDescending, trimmed);
+            if (!sameRanking || _appliedOrder != order)
             {
-                continue;
+                _rows.SyncTo(UserStatisticsRanking.Arrange(_sourceRows.Items, SortKey, SortDescending, trimmed));
+                _appliedOrder = order;
             }
 
-            visible.Add(row);
+            SelectedRow = selected is null ? null : _rows.FirstOrDefault(row => row.MatchesAccount(selected.Key));
+        }
+        finally
+        {
+            _synchronizingRows = false;
+            IsRefreshingRows = false;
         }
 
-        _rows.SyncTo(UserStatisticsRanking.Arrange(visible, SortKey, SortDescending));
+        if (!ReferenceEquals(selected, SelectedRow))
+        {
+            RefreshRankSteps();
+        }
 
-        SelectedRow = selectedKey is { } key
-            ? _rows.FirstOrDefault(row => row.MatchesAccount(key))
-            : null;
+        if (refreshing || !ReferenceEquals(selected, SelectedRow))
+        {
+            RebuildAdjustmentTargets(SelectedRow);
+        }
 
         IsFilterActive = hasTextFilter || hasSliceFilter;
         OnPropertyChanged(nameof(HasUsers));
@@ -789,7 +826,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
                 return;
             }
 
-            Reload();
+            ReloadChangedStatistics();
 
             try
             {
@@ -935,10 +972,9 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
     private async Task OpenTransferPointsDialogAsync(PointsTransferSource? initialSource)
     {
-        var filteredKeys = _rows
-            .SelectMany(static r => r.Aggregate.Accounts.Select(static a => a.Key))
-            .Distinct()
-            .ToList();
+        var filteredKeys = IsFilterActive
+            ? _rows.SelectMany(static row => row.Aggregate.Accounts.Select(static account => account.Key)).ToArray()
+            : null;
 
         var selectedKeys = SelectedRow?.Aggregate.Accounts
             .Select(static a => a.Key)
@@ -958,14 +994,24 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             hasPageFilter: IsFilterActive,
             logger: _logger);
 
+        var previousVersion = _sourceRows.Version;
         await _dialogService.ShowAsync(dialog);
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        // Во время показа результата могли прийти новые сообщения или перенос из другой команды.
+        if (previousVersion != _sourceRows.Version || dialog.ExecutionResult is { Result.TransferredCount: > 0 })
+        {
+            ReloadChangedStatistics();
+        }
 
         if (dialog.ExecutionResult is not { Result: { TransferredCount: > 0 } result } execution)
         {
             return;
         }
 
-        Reload();
         if (previousSelectedKey is { } key)
         {
             TrySelect(key);
@@ -1017,7 +1063,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         }
 
         await TrySaveAfterLinkChangeAsync();
-        Reload();
+        ReloadChangedStatistics();
         TrySelect(selectedKey);
     }
 
@@ -1049,7 +1095,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         }
 
         await TrySaveAfterLinkChangeAsync();
-        Reload();
+        ReloadChangedStatistics();
         TrySelect(selectedKey);
     }
 
@@ -1110,46 +1156,34 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             .Warning(exception, "Не удалось обновить страницу «Пользователи» после загрузки статистики");
     }
 
+    private void ReloadChangedStatistics()
+    {
+        if (!_isDisposed && _sourceRows.Version != _userStatistics.DataVersion)
+        {
+            Reload();
+        }
+    }
+
     private void Reload()
     {
-        RefreshSliceOptions();
+        // Читаем версию до выборки. Изменения во время обновления должны остаться видны следующему вызову.
+        var version = _userStatistics.DataVersion;
+        var channels = RefreshSliceOptions();
 
-        var activeSlice = SelectedSliceOption?.Slice ?? StatisticsSlice.All();
-        var aggregates = _userStatistics.QuerySlice(activeSlice);
-        _allChannelsCount = activeSlice.Kind == StatisticsSliceKind.AllChannels
-            ? aggregates.Count
-            : _userStatistics.QuerySlice(StatisticsSlice.All()).Count;
-
-        _allRows.Clear();
-
-        var pointTerm = _userRankService.PointTerm;
-        var ranks = _settingsManager.Current.Ranks.Ranks.ToArray();
-        var trackedTwitchUserIds = new List<string>();
-
-        foreach (var aggregate in aggregates)
+        var rankingChanged = _sourceRows.Refresh(
+            version,
+            SelectedSliceOption ?? UserStatisticsSliceOption.All,
+            _settingsManager.Current.Ranks,
+            channels,
+            SelectedRow);
+        if (rankingChanged)
         {
-            var rank = _userRankService.GetRank(aggregate.Points);
-            var standing = UserRankStanding.Create(aggregate.Points, _userRankService.GetRankDisplay(aggregate.Points), rank, ranks);
-
-            var twitchAccount = aggregate.Accounts.FirstOrDefault(static a => a.Key.Platform == StreamingPlatform.Twitch);
-            var avatar = twitchAccount is not null
-                ? _avatars.For(twitchAccount.Key.UserId, twitchAccount.Name)
-                : new UserAvatarViewModel(string.Empty, aggregate.DisplayName);
-
-            if (twitchAccount is not null)
-            {
-                trackedTwitchUserIds.Add(twitchAccount.Key.UserId);
-            }
-
-            _allRows.Add(new UserStatisticsRowViewModel(aggregate, standing, pointTerm, _channelCatalog)
-            {
-                Avatar = avatar,
-            });
+            ApplySliceSummaryAndRebuild();
         }
-
-        _avatars.Track(trackedTwitchUserIds);
-        ApplySliceSummaryAndRebuild();
-        RebuildAdjustmentTargets(SelectedRow);
+        else
+        {
+            RebuildView(refreshing: true, sameRanking: true);
+        }
 
         if (_preload is null || _preload.IsCompleted)
         {
@@ -1182,7 +1216,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         Reload();
     }
 
-    private void RefreshSliceOptions()
+    private ChannelsSettings? RefreshSliceOptions()
     {
         var previousId = SelectedSliceOption?.Id ?? UserStatisticsSliceOption.All.Id;
         var nextOptions = new List<UserStatisticsSliceOption>
@@ -1262,6 +1296,8 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         {
             _suppressFilterRebuild = wasSuppressed;
         }
+
+        return catalogSettings;
     }
 
     private void RebuildAdjustmentTargets(UserStatisticsRowViewModel? row)

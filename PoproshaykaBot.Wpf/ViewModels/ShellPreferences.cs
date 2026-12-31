@@ -16,6 +16,21 @@ public sealed partial class ShellPreferences : ShellPreferencesBase
         SuppressPersist = false;
     }
 
+    internal string? GetDonateStreamAccountName(string key) => Settings.GetStringValue(SettingsKeys.DonateStreamAccountNamePrefix + key);
+    internal void SetDonateStreamAccountName(string key, string name) => Settings.SetValue(SettingsKeys.DonateStreamAccountNamePrefix + key, name);
+
+    internal string? DonateStreamLiveAccount
+    {
+        get => Settings.GetStringValue(SettingsKeys.DonateStreamLiveAccount);
+        set => Settings.SetValue(SettingsKeys.DonateStreamLiveAccount, value ?? string.Empty);
+    }
+
+    internal string? DonateStreamStartupAccount
+    {
+        get => Settings.GetStringValue(SettingsKeys.DonateStreamStartupAccount);
+        set => Settings.SetValue(SettingsKeys.DonateStreamStartupAccount, value ?? string.Empty);
+    }
+
     public string? LastPage
     {
         get => Settings.GetStringValue(SettingsKeys.LastPage);

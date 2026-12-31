@@ -82,6 +82,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             _viewModel.ResetSessionRequested += OnResetSessionRequested;
             _viewModel.ResetPaneSessionRequested += OnResetPaneSessionRequested;
             _viewModel.ClutterScriptChanged += OnClutterScriptChanged;
+            _viewModel.YouTubeModeChanged += OnYouTubeModeChanged;
         }
 
         if (IsVisible)
@@ -158,10 +159,11 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             _viewModel.ResetSessionRequested -= OnResetSessionRequested;
             _viewModel.ResetPaneSessionRequested -= OnResetPaneSessionRequested;
             _viewModel.ClutterScriptChanged -= OnClutterScriptChanged;
+            _viewModel.YouTubeModeChanged -= OnYouTubeModeChanged;
         }
 
-        ReleaseBrowser(WebView);
-        ReleaseBrowser(PlatformWebView);
+        ReleaseBrowser(WebView, _primaryBrowser);
+        ReleaseBrowser(PlatformWebView, _secondaryBrowser);
         _lifetime.Dispose();
     }
 
@@ -193,9 +195,14 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
 
     private async Task SuspendBrowsersAsync()
     {
+        // IsVisibleChanged плитки приходит раньше, чем WebView2 скроет дочерний HWND.
+        // До этого TrySuspendAsync получает ERROR_INVALID_STATE. После прохода WPF
+        // ещё раз проверяем видимость на случай быстрого возврата к «Обзору».
+        await Dispatcher.Yield(DispatcherPriority.Loaded);
+
         foreach (var browser in new[] { WebView, PlatformWebView })
         {
-            if (!IsCurrentBrowser(browser) || IsVisible || browser.CoreWebView2 is not { } core)
+            if (!IsCurrentBrowser(browser) || IsVisible || browser.IsVisible || browser.CoreWebView2 is not { } core)
             {
                 continue;
             }
@@ -205,47 +212,74 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
                 return;
             }
 
-            try
+            var state = StateFor(browser);
+            // У созданного в фоне контроллера до первой навигации нет страницы чата.
+            // Её открытие уже отложено до показа, а приостановка пустого HWND недоступна.
+            if (state.Navigation.Target is null || state.IsSuspended)
             {
-                var suspended = await core.TrySuspendAsync();
-                if (!IsCurrentBrowser(browser) || !ReferenceEquals(browser.CoreWebView2, core))
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                if (IsVisible)
-                {
-                    core.Resume();
-                    StateFor(browser).IsSuspended = false;
-                }
-                else if (suspended)
-                {
-                    StateFor(browser).IsSuspended = true;
-                }
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                _viewModel?.Logger.LogDebug(exception, "Не удалось приостановить WebView2 чата трансляции");
-            }
+            await state.Lifetime.SuspendAsync(() => SuspendBrowserAsync(browser, core, state));
         }
     }
 
-    private void ReleaseBrowser(WebView2 browser)
+    private async Task SuspendBrowserAsync(WebView2 browser, CoreWebView2 core, BrowserState state)
+    {
+        try
+        {
+            var suspended = await core.TrySuspendAsync();
+            if (!IsCurrentBrowser(browser) || !ReferenceEquals(browser.CoreWebView2, core))
+            {
+                return;
+            }
+
+            if (IsVisible)
+            {
+                core.Resume();
+                state.IsSuspended = false;
+            }
+            else if (suspended)
+            {
+                state.IsSuspended = true;
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _viewModel?.Logger.LogDebug(exception, "Не удалось приостановить WebView2 чата трансляции");
+        }
+    }
+
+    private void ReleaseBrowser(WebView2 browser, BrowserState state)
     {
         if (browser.CoreWebView2 is { } core)
         {
             core.ProcessFailed -= OnProcessFailed;
             core.NavigationStarting -= OnNavigationStarting;
             core.NavigationCompleted -= OnNavigationCompleted;
+            core.DOMContentLoaded -= OnChatDocumentLoaded;
             core.NewWindowRequested -= OnNewWindowRequested;
         }
 
-        browser.Dispose();
+        // HwndHost also disposes the browser at Dispatcher.ShutdownFinished if the dispatcher stops first.
+        state.Lifetime.Release(browser.Dispose);
+    }
+
+    private bool DeferOpenIfHidden(BrowserState state, bool reload)
+    {
+        if (IsVisible)
+        {
+            return false;
+        }
+
+        state.PendingOpen = true;
+        state.PendingReload |= reload;
+        return true;
     }
 
     private async Task OpenChatAsync(WebView2 browser, bool reload = false)
     {
-        if (!IsCurrentBrowser(browser) || App.IsGallery || _viewModel is not { } viewModel || PaneFor(browser) is not { } pane)
+        if (!IsCurrentBrowser(browser) || App.IsHeadless || _viewModel is not { } viewModel || PaneFor(browser) is not { } pane)
         {
             return;
         }
@@ -264,10 +298,8 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             return;
         }
 
-        if (!IsVisible)
+        if (DeferOpenIfHidden(state, reload))
         {
-            state.PendingOpen = true;
-            state.PendingReload |= reload;
             return;
         }
 
@@ -316,15 +348,8 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
                 return;
             }
 
-            if (!IsVisible)
+            if (DeferOpenIfHidden(state, reload))
             {
-                state.PendingOpen = true;
-                state.PendingReload |= reload;
-                if (!viewModel.IsLayoutEditing && !viewModel.IsModalDialogOpen)
-                {
-                    _ = SuspendBrowsersAsync();
-                }
-
                 return;
             }
 
@@ -359,6 +384,11 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
                     }
 
                     state.AppliedDarkTheme = isDarkTheme;
+                }
+
+                if (DeferOpenIfHidden(state, reload))
+                {
+                    return;
                 }
 
                 state.Navigation.Begin(uri);
@@ -410,6 +440,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
     private WebView2 ReplaceBrowser(WebView2 browser)
     {
         var isPrimary = ReferenceEquals(browser, WebView);
+        var oldState = StateFor(browser);
         var host = (Grid)browser.Parent;
         var replacement = new WebView2 { Style = browser.Style, Name = browser.Name };
         if (BindingOperations.GetBindingBase(browser, WebView2.ZoomFactorProperty) is { } zoomBinding)
@@ -436,7 +467,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             _secondaryBrowser = new();
         }
 
-        ReleaseBrowser(browser);
+        ReleaseBrowser(browser, oldState);
         host.Children.Insert(index, replacement);
         return replacement;
     }
@@ -469,6 +500,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
         core.ProcessFailed += OnProcessFailed;
         core.NavigationStarting += OnNavigationStarting;
         core.NavigationCompleted += OnNavigationCompleted;
+        core.DOMContentLoaded += OnChatDocumentLoaded;
 
         if (pane.SupportsClutterBlocking)
         {
@@ -501,6 +533,43 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             StateFor(browser).ClutterScript,
             viewModel.BuildHideClutterScript(),
             exception => viewModel.Logger.LogWarning(exception, "Не удалось применить блокираторы баннеров чата"));
+
+    private void OnChatDocumentLoaded(object? sender, CoreWebView2DOMContentLoadedEventArgs e)
+    {
+        if (BrowserForCore(sender) is { } browser && _viewModel is { UsesYouTubeMode: false })
+        {
+            _ = ApplyYouTubeModeAsync(browser);
+        }
+    }
+
+    private void OnYouTubeModeChanged()
+    {
+        _ = ApplyYouTubeModeAsync(WebView);
+        _ = ApplyYouTubeModeAsync(PlatformWebView);
+    }
+
+    private async Task ApplyYouTubeModeAsync(WebView2 browser)
+    {
+        if (!IsCurrentBrowser(browser)
+            || PaneFor(browser) is not { IsShown: true, Platform: StreamingPlatform.YouTube }
+            || browser.CoreWebView2 is not { } core
+            || _viewModel is not { } viewModel)
+        {
+            return;
+        }
+
+        try
+        {
+            await core.ExecuteScriptAsync(YouTubeChatModeScript.Build(viewModel.PreferredYouTubeMode));
+        }
+        catch (Exception exception)
+        {
+            if (IsCurrentBrowser(browser))
+            {
+                viewModel.Logger.LogDebug(exception, "Не удалось применить режим чата YouTube");
+            }
+        }
+    }
 
     private Task<bool> RegisterThemeScriptAsync(WebView2 browser, ChatDisplayTileViewModel viewModel, bool isDarkTheme) =>
         RegisterDocumentScriptAsync(
@@ -877,6 +946,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
 
     private sealed class BrowserState
     {
+        public ChatBrowserLifetime Lifetime { get; } = new();
         public (string DataFolder, string? ProfileName)? Session { get; set; }
         public int OpenRequest { get; set; }
         public Task? Initialization { get; set; }

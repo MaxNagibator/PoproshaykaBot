@@ -105,6 +105,8 @@ public sealed partial class DashboardViewModel : ObservableObject, IDisposable
 
     public bool HasTiles { get; private set; }
 
+    public ObsInfoTileViewModel? ObsStatusTile => _tilesByTypeId.GetValueOrDefault("obs-info") as ObsInfoTileViewModel;
+
     public bool IsEditing => _session is not null;
 
     public string? EditNotice

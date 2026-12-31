@@ -197,7 +197,10 @@ public sealed class SseService : IAsyncDisposable
         }
     }
 
-    public void AddChatMessage(ChatMessageData chatMessage, bool legacyClientsOnly = false)
+    public void AddChatMessage(ChatMessageData chatMessage, bool legacyClientsOnly = false) =>
+        TryAddChatMessage(chatMessage, legacyClientsOnly);
+
+    internal bool TryAddChatMessage(ChatMessageData chatMessage, bool legacyClientsOnly = false)
     {
         _logger.LogTrace("Подготовка нового сообщения чата для отправки в SSE");
 
@@ -206,11 +209,12 @@ public sealed class SseService : IAsyncDisposable
             var settings = _chatSettings ??= _obsChatStore.Load();
             var rank = _rankResolver?.Resolve(chatMessage);
             var json = JsonSerializer.Serialize(DtoMapper.ToServerMessage(chatMessage, settings, rank), ServerJsonOptions.Default);
-            Enqueue(new("message", json, legacyClientsOnly));
+            return Enqueue(new("message", json, legacyClientsOnly));
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Ошибка сериализации или постановки в очередь сообщения чата");
+            return false;
         }
     }
 
@@ -326,7 +330,7 @@ public sealed class SseService : IAsyncDisposable
         return JsonSerializer.Serialize(new PingPayload(intervalSeconds), ServerJsonOptions.Default);
     }
 
-    private void Enqueue(SseEnvelope envelope)
+    private bool Enqueue(SseEnvelope envelope)
     {
         bool willDrop;
         lock (_enqueueLock)
@@ -336,13 +340,13 @@ public sealed class SseService : IAsyncDisposable
             if (!_messageChannel.Writer.TryWrite(envelope))
             {
                 _logger.LogWarning("Не удалось записать сообщение в канал SSE. Очередь недоступна");
-                return;
+                return false;
             }
         }
 
         if (!willDrop)
         {
-            return;
+            return true;
         }
 
         var total = _metrics.IncrementGlobalDrops();
@@ -353,6 +357,7 @@ public sealed class SseService : IAsyncDisposable
                 _options.GlobalChannelCapacity,
                 total);
         }
+        return true;
     }
 
     private async Task KeepAliveLoopAsync(int intervalSeconds, CancellationToken token)

@@ -10,8 +10,8 @@ public sealed class TwitchEventSubClientMigrationTests
     [Test]
     public async Task SessionReconnect_OpensSecondSocketAndKeepsSessionAlive()
     {
-        await using var first = new FakeEventSubEndpoint();
-        await using var second = new FakeEventSubEndpoint();
+        await using var first = await FakeEventSubEndpoint.StartAsync();
+        await using var second = await FakeEventSubEndpoint.StartAsync();
         await using var client = new TwitchEventSubClient(NullLogger<TwitchEventSubClient>.Instance)
         {
             BaseUrl = first.Uri.OriginalString,
@@ -55,6 +55,7 @@ public sealed class TwitchEventSubClientMigrationTests
         await first.Connected.WaitAsync(Timeout);
         await first.SendAsync(SessionMessage("session_welcome", "session-1"));
         await welcomeSignal.Task.WaitAsync(Timeout);
+        Assert.That(client.LastKeepaliveAt, Is.Null);
 
         await first.SendAsync(SessionMessage("session_reconnect", "session-1", second.Uri.OriginalString));
 
@@ -64,6 +65,7 @@ public sealed class TwitchEventSubClientMigrationTests
 
         var firstCloseStatus = await first.ClosedByClient.WaitAsync(Timeout);
 
+        await second.SendAsync("""{"metadata":{"message_type":"session_keepalive"},"payload":{}}""");
         await second.SendAsync(NotificationMessage());
         var notification = await notificationSignal.Task.WaitAsync(Timeout);
 
@@ -82,14 +84,15 @@ public sealed class TwitchEventSubClientMigrationTests
 
             Assert.That(disconnects, Is.Empty, "закрытие старого сокета при миграции не является разрывом");
             Assert.That(notification.SubscriptionType, Is.EqualTo("stream.online"));
+            Assert.That(client.LastKeepaliveAt, Is.Not.Null);
         });
     }
 
     [Test]
     public async Task MigrationSocketClosedBeforeWelcome_ReportsDisconnectOnlyAfterOldSocketDies()
     {
-        await using var first = new FakeEventSubEndpoint();
-        await using var second = new FakeEventSubEndpoint();
+        await using var first = await FakeEventSubEndpoint.StartAsync();
+        await using var second = await FakeEventSubEndpoint.StartAsync();
         await using var client = new TwitchEventSubClient(NullLogger<TwitchEventSubClient>.Instance)
         {
             BaseUrl = first.Uri.OriginalString,

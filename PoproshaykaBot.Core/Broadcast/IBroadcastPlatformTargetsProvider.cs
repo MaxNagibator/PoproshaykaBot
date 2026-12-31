@@ -5,6 +5,7 @@ namespace PoproshaykaBot.Core.Broadcast;
 public interface IBroadcastPlatformTargetsProvider
 {
     IReadOnlySet<StreamingPlatform> GetTargetPlatforms();
+    IReadOnlySet<StreamingPlatform> GetTargetPlatforms(Guid? profileId) => GetTargetPlatforms();
 }
 
 public sealed class DefaultBroadcastPlatformTargetsProvider : IBroadcastPlatformTargetsProvider

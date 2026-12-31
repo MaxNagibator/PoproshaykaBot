@@ -17,6 +17,7 @@ using PoproshaykaBot.Wpf.Views.Tiles;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace PoproshaykaBot.Wpf.Tests.Tiles;
 
@@ -274,6 +275,81 @@ public sealed class MultiplatformChatTileAppearanceTests
         Assert.That(tile.FeedFontSize, Is.EqualTo(MultiplatformChatTileViewModel.DefaultFeedFontSize));
     }
 
+    [Test]
+    public void Ширину_ленты_задаёт_видимая_область_при_сужении_и_расширении_плитки()
+    {
+        using var fixture = CreateFixture(seedMessages: true);
+        using var tile = fixture.CreateTile();
+        var view = new MultiplatformChatTileView { DataContext = tile };
+        var feed = (ListBox)view.FindName("FeedListBox");
+
+        foreach (var width in new[] { 740, 410, 740 })
+        {
+            view.Measure(new(width, 420));
+            view.Arrange(new(0, 0, width, 420));
+            view.UpdateLayout();
+
+            var row = feed.ItemContainerGenerator.ContainerFromIndex(0);
+            var panel = (VirtualizingStackPanel)VisualTreeHelper.GetParent(row);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(panel.ViewportWidth, Is.Positive.And.LessThanOrEqualTo(width));
+                Assert.That(panel.DesiredSize.Width, Is.EqualTo(panel.ViewportWidth).Within(1));
+                Assert.That(panel.ActualWidth, Is.EqualTo(panel.ViewportWidth).Within(1));
+            }
+        }
+    }
+
+    [TestCase(410, 820)]
+    [TestCase(740, 520)]
+    public void Уменьшение_плитки_сохраняет_следование_за_чатом_и_место_чтения(int width, int height)
+    {
+        using var fixture = CreateFixture();
+        fixture.SeedWrappingMessages();
+        using var tile = fixture.CreateTile();
+        var view = new MultiplatformChatTileView { DataContext = tile };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 740, 820);
+        host.Settle();
+
+        var feed = (ListBox)view.FindName("FeedListBox");
+        var last = feed.Items.Count - 1;
+        var panel = (VirtualizingStackPanel)VisualTreeHelper.GetParent(feed.ItemContainerGenerator.ContainerFromIndex(last));
+        var scroll = panel.ScrollOwner;
+        var initial = scroll.ViewportHeight;
+        Assert.That(tile.IsPinnedToBottom, Is.True);
+
+        Resize(width, height);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(scroll.ViewportHeight, Is.LessThan(initial));
+            Assert.That(tile.IsPinnedToBottom, Is.True);
+            Assert.That(scroll.VerticalOffset, Is.EqualTo(scroll.ScrollableHeight));
+            Assert.That(feed.ItemContainerGenerator.ContainerFromIndex(last), Is.Not.Null);
+        }
+
+        Resize(740, 820);
+        scroll.PageUp();
+        host.Settle();
+        var reading = feed.Items[(int)scroll.VerticalOffset];
+        Assert.That(tile.IsPinnedToBottom, Is.False);
+
+        Resize(width, height);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(tile.IsPinnedToBottom, Is.False);
+            Assert.That(feed.Items[(int)scroll.VerticalOffset], Is.SameAs(reading));
+        }
+
+        void Resize(int newWidth, int newHeight)
+        {
+            host.Window.Width = newWidth;
+            host.Window.Height = newHeight;
+            host.Settle();
+        }
+    }
+
     private static void Layout(UserControl view)
     {
         view.Measure(new(380, 420));
@@ -299,11 +375,12 @@ public sealed class MultiplatformChatTileAppearanceTests
         });
 
         var historySettings = new StaticChatHistorySettingsProvider(new ChatSettings { ShowHistoryInApp = true });
-        var history = new ChatHistoryManager(settings, bus, historySettings, channelCatalogStore: catalog);
+        var clock = new Support.ManualTimeProvider();
+        var history = new ChatHistoryManager(settings, bus, historySettings, timeProvider: clock, channelCatalogStore: catalog);
 
+        var t0 = clock.GetUtcNow().UtcDateTime.AddHours(-1);
         if (seedMessages)
         {
-            var t0 = new DateTime(2026, 11, 21, 16, 0, 0, DateTimeKind.Utc);
             history.AddMessage(new ChatMessageData
             {
                 Platform = StreamingPlatform.Twitch,
@@ -331,16 +408,35 @@ public sealed class MultiplatformChatTileAppearanceTests
             });
         }
 
-        return new TileFixture(history, bus, historySettings);
+        return new TileFixture(history, bus, historySettings, t0);
     }
 
     private sealed class TileFixture(
         ChatHistoryManager history,
         InMemoryEventBus bus,
-        IChatHistorySettingsProvider historySettings) : IDisposable
+        IChatHistorySettingsProvider historySettings,
+        DateTime start) : IDisposable
     {
         public MultiplatformChatTileViewModel CreateTile(ISettingsStore? uiSettings = null) =>
             new(history, bus, historySettings, uiSettings: uiSettings);
+
+        public void SeedWrappingMessages()
+        {
+            for (var index = 0; index < 60; index++)
+            {
+                history.AddMessage(new ChatMessageData
+                {
+                    Platform = StreamingPlatform.Twitch,
+                    Channel = "chanA",
+                    ChannelId = "100",
+                    MessageId = $"m-{index}",
+                    Timestamp = start.AddSeconds(index),
+                    UserId = "u1",
+                    DisplayName = "Viewer",
+                    Message = index % 2 == 0 ? "Короткое сообщение" : new string('я', 180),
+                });
+            }
+        }
 
         public void Dispose() => history.Dispose();
     }

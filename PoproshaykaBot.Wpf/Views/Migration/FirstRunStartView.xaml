@@ -157,6 +157,11 @@
                                        FontSize="{DynamicResource Font.Size.S}"
                                        TextWrapping="Wrap"
                                        Margin="22,0,0,0" />
+                            <TextBlock Text="{Binding DestinationPath, StringFormat='Папка назначения: {0}'}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       FontSize="{DynamicResource Font.Size.S}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,10,0,0" />
                         </StackPanel>
                     </Border>
 
@@ -217,50 +222,10 @@
                                Style="{StaticResource TextBlock.Heading}"
                                TextWrapping="Wrap" />
 
-                    <TextBlock Text="Старая папка не изменена – при необходимости к ней можно вернуться в любой момент."
+                    <TextBlock Text="{Binding DestinationPath, StringFormat='Данные находятся в папке: {0}'}"
                                Foreground="{DynamicResource Fg.Secondary}"
                                TextWrapping="Wrap"
                                Margin="0,4,0,10" />
-
-                    <TextBlock Text="Что перенеслось"
-                               FontWeight="SemiBold"
-                               Margin="0,0,0,6" />
-
-                    <Border Background="{DynamicResource Bg.Surface}"
-                            BorderBrush="{DynamicResource Border.Default}"
-                            BorderThickness="1"
-                            CornerRadius="{DynamicResource Radius.M}"
-                            Padding="12,8">
-                        <ItemsControl ItemsSource="{Binding TransferredItems}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Margin="0,0,0,4">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <iconPacks:PackIconLucide Grid.Column="0"
-                                                                  Kind="{x:Static iconPacks:PackIconLucideKind.Check}"
-                                                                  Width="15"
-                                                                  Height="15"
-                                                                  Margin="0,2,10,0"
-                                                                  VerticalAlignment="Top"
-                                                                  Foreground="{DynamicResource State.SuccessText}" />
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="{Binding Title}"
-                                                       FontWeight="SemiBold"
-                                                       TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding Detail}"
-                                                       Foreground="{DynamicResource Fg.Secondary}"
-                                                       FontSize="{DynamicResource Font.Size.S}"
-                                                       TextWrapping="Wrap" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </Border>
 
                     <StackPanel Visibility="{Binding HasAttentionItems, Converter={StaticResource BoolToVisibility}}"
                                 Margin="0,10,0,0">
@@ -304,6 +269,46 @@
                             </ItemsControl>
                         </Border>
                     </StackPanel>
+
+                    <TextBlock Text="Что перенеслось"
+                               FontWeight="SemiBold"
+                               Margin="0,10,0,6" />
+
+                    <Border Background="{DynamicResource Bg.Surface}"
+                            BorderBrush="{DynamicResource Border.Default}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource Radius.M}"
+                            Padding="12,8">
+                        <ItemsControl ItemsSource="{Binding TransferredItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <iconPacks:PackIconLucide Grid.Column="0"
+                                                                  Kind="{x:Static iconPacks:PackIconLucideKind.Check}"
+                                                                  Width="15"
+                                                                  Height="15"
+                                                                  Margin="0,2,10,0"
+                                                                  VerticalAlignment="Top"
+                                                                  Foreground="{DynamicResource State.SuccessText}" />
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Detail}"
+                                                       Foreground="{DynamicResource Fg.Secondary}"
+                                                       FontSize="{DynamicResource Font.Size.S}"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
 
                     <TextBlock Text="{Binding ReloadNotice}"
                                Visibility="{Binding ReloadNotice, Converter={StaticResource NullToVisibility}}"
@@ -403,15 +408,15 @@
                 <WrapPanel HorizontalAlignment="Right"
                            Visibility="{Binding IsSummaryStep, Converter={StaticResource BoolToVisibility}}">
                     <Button x:Name="OpenDashboardSummaryButton"
-                            Content="Открыть панель"
-                            Style="{StaticResource Button.Secondary}"
-                            Command="{Binding OpenDashboardCommand}"
-                            AutomationProperties.Name="Открыть панель"
+                            Content="{Binding SummaryPrimaryActionText}"
+                            Style="{StaticResource Button.Primary}"
+                            Command="{Binding OpenSummaryNextStepCommand}"
+                            AutomationProperties.Name="{Binding SummaryPrimaryActionText}"
                             Margin="0,0,8,4"
                             MinWidth="140" />
                     <Button x:Name="ConnectYouTubeSummaryButton"
                             Content="Подключить YouTube"
-                            Style="{StaticResource Button.Primary}"
+                            Style="{StaticResource Button.Secondary}"
                             Command="{Binding ConnectYouTubeCommand}"
                             AutomationProperties.Name="Подключить YouTube"
                             Margin="0,0,0,4"

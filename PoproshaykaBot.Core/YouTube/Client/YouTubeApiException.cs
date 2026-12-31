@@ -16,5 +16,18 @@ public sealed class YouTubeApiException(
 
     public HttpStatusCode? StatusCode { get; } = statusCode;
 
+    internal System.Net.Http.Headers.RetryConditionHeaderValue? RetryAfter { get; init; }
+
+    internal TimeSpan RetryDelay(DateTimeOffset now)
+    {
+        if (RetryAfter is null || Kind is not (YouTubeApiErrorKind.RateLimitExceeded or YouTubeApiErrorKind.Transient))
+        {
+            return TimeSpan.Zero;
+        }
+
+        var requested = RetryAfter.Delta ?? RetryAfter.Date - now;
+        return requested > TimeSpan.Zero ? requested.Value : TimeSpan.Zero;
+    }
+
     internal bool QuotaExhaustionRecorded { get; init; }
 }

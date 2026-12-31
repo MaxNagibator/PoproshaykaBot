@@ -57,8 +57,8 @@ jobs:
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
 
       - name: Verify changelog entry
-        shell: bash
-        run: bash .github/changelog-section.sh "${{ steps.version.outputs.VERSION }}" >/dev/null
+        shell: pwsh
+        run: ./.github/release-notes.ps1 -Version ${{ steps.version.outputs.VERSION }} -CheckOnly
 
       - name: Decide if release is needed
         id: decide
@@ -206,44 +206,12 @@ jobs:
             artifacts/*.zip
 
       - name: Render release body
-        shell: bash
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          REPO="${{ github.server_url }}/${{ github.repository }}"
-          SLUG="${{ github.repository }}"
-
-          PREV_TAG=$(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName' 2>/dev/null \
-            | grep -vx "v${VERSION}" | head -1 || true)
-          if [ -z "$PREV_TAG" ] || ! git rev-parse -q --verify "refs/tags/$PREV_TAG^{commit}" >/dev/null 2>&1; then
-            PREV_TAG=$(git tag --merged HEAD^ --sort=-v:refname 'v*' | grep -vx "v${VERSION}" | head -1 || true)
-          fi
-          PREV_VERSION="${PREV_TAG#v}"
-
-          COMMITS=$(git log --no-merges --pretty='- %s' "${PREV_TAG:+$PREV_TAG..}HEAD" || true)
-          COMMIT_COUNT=$(printf '%s' "$COMMITS" | grep -c '^- ' || true)
-
-          {
-            sed -e "s|__VERSION__|$VERSION|g" -e "s|__REPO__|$REPO|g" -e "s|__SLUG__|$SLUG|g" .github/release-body.md
-            echo
-            echo "## Изменения"
-            echo
-            bash .github/changelog-section.sh "$VERSION" "$PREV_VERSION" CHANGELOG.md
-            echo
-            echo "## Технические изменения"
-            echo
-            echo "<details>"
-            echo "<summary>Коммиты ($COMMIT_COUNT)</summary>"
-            echo
-            printf '%s\n' "$COMMITS"
-            echo
-            echo "</details>"
-            if [ -n "$PREV_TAG" ]; then
-              echo
-              echo "**Полный список:** $REPO/compare/$PREV_TAG...v$VERSION"
-            fi
-          } > release-body.rendered.md
+          ./.github/release-notes.ps1 -Version ${{ needs.prepare.outputs.version }} -Repository $env:GITHUB_REPOSITORY -Dist artifacts -Online |
+            Set-Content -LiteralPath release-body.rendered.md -Encoding utf8NoBOM
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2

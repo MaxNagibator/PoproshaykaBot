@@ -5,12 +5,43 @@ namespace PoproshaykaBot.Core.Infrastructure.Events;
 
 public sealed class EventBusMetrics
 {
+    private const int RetainedPublications = 10;
+
     private readonly ConcurrentDictionary<string, TypeCounters> _byType = new(StringComparer.Ordinal);
+    private readonly Lock _historyLock = new();
+    private readonly Lock _subscriptionLock = new();
+    private readonly PriorityQueue<EventPublicationTiming, TimeSpan> _longest = new();
 
     private long _publishedTotal;
     private long _handlerFailures;
     private long _continuationsStarted;
     private long _continuationFailures;
+    private long _subscriptionsAdded;
+    private long _subscriptionsRemoved;
+
+    internal void RecordSubscriptionAdded()
+    {
+        lock (_subscriptionLock)
+        {
+            _subscriptionsAdded++;
+        }
+    }
+
+    internal void RecordSubscriptionRemoved()
+    {
+        lock (_subscriptionLock)
+        {
+            _subscriptionsRemoved++;
+        }
+    }
+
+    internal (long Added, long Removed, long Remaining) CaptureSubscriptions()
+    {
+        lock (_subscriptionLock)
+        {
+            return (_subscriptionsAdded, _subscriptionsRemoved, _subscriptionsAdded - _subscriptionsRemoved);
+        }
+    }
 
     public void RecordPublish(string eventType, TimeSpan duration, DateTimeOffset publishedAt)
     {
@@ -24,6 +55,28 @@ public sealed class EventBusMetrics
         _byType.GetOrAdd(eventType, static _ => new()).AddHandlerFailure();
     }
 
+    internal void RecordPublish(string eventType, TimeSpan duration, DateTimeOffset publishedAt,
+        DateTimeOffset startedAt, EventHandlerTiming[] handlers, int handlerCount)
+    {
+        RecordPublish(eventType, duration, publishedAt);
+        lock (_historyLock)
+        {
+            if (_longest.Count == RetainedPublications)
+            {
+                _longest.TryPeek(out _, out var shortest);
+                if (duration <= shortest)
+                {
+                    return;
+                }
+
+                _longest.Dequeue();
+            }
+
+            var timings = handlerCount == handlers.Length ? handlers : handlers[..handlerCount];
+            _longest.Enqueue(new(eventType, startedAt, duration, timings), duration);
+        }
+    }
+
     public void RecordContinuationStarted()
     {
         Interlocked.Increment(ref _continuationsStarted);
@@ -34,7 +87,9 @@ public sealed class EventBusMetrics
         Interlocked.Increment(ref _continuationFailures);
     }
 
-    public EventBusStatistics Snapshot()
+    public EventBusStatistics Snapshot() => Snapshot(includeHistory: true);
+
+    internal EventBusStatistics Snapshot(bool includeHistory)
     {
         var byType = _byType
             .Select(pair => pair.Value.ToStatistics(pair.Key))
@@ -46,7 +101,20 @@ public sealed class EventBusMetrics
             Interlocked.Read(ref _handlerFailures),
             Interlocked.Read(ref _continuationsStarted),
             Interlocked.Read(ref _continuationFailures),
-            byType);
+            byType,
+            includeHistory ? CaptureLongestPublications() : null);
+    }
+
+    private EventPublicationTiming[] CaptureLongestPublications()
+    {
+        lock (_historyLock)
+        {
+            return _longest.UnorderedItems
+                .Select(item => item.Element)
+                .OrderByDescending(item => item.Duration)
+                .ThenBy(item => item.StartedAt)
+                .ToArray();
+        }
     }
 
     private sealed class TypeCounters

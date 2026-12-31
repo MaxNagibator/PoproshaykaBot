@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <AssemblyMetadata Include="GitHubRepository" Value="$(GitHubRepository)" />
+    <AssemblyMetadata Include="KeepShellThreePartReleaseVersions" Value="true" />
     <InternalsVisibleTo Include="PoproshaykaBot.Wpf.Tests" />
   </ItemGroup>
 
@@ -28,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assets\donate-stream-history.js" LogicalName="DonateStream.History.js" />
     <Resource Include="..\PoproshaykaBot.Core\Assets\icon.ico" Link="Assets\icon.ico" />
   </ItemGroup>
 
@@ -39,8 +41,10 @@
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="KeepShell" />
     <PackageReference Include="KeepShell.Automation" />
+    <PackageReference Include="KeepShell.Localization" />
     <PackageReference Include="KeepShell.Mcp" />
     <PackageReference Include="KeepShell.Updates.Wpf" />
+    <PackageReference Include="KeepShell.ReleaseNotes" PrivateAssets="all" />
     <PackageReference Include="MahApps.Metro.IconPacks.Lucide" />
     <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="Serilog.Extensions.Logging" />
@@ -55,6 +59,11 @@
 
   <PropertyGroup>
     <KeepShellBuildStamp Condition="'$(WriteBuildStamp)' == 'true'">true</KeepShellBuildStamp>
+  </PropertyGroup>
+
+  <Import Project="$(PoproshaykaUpdateCycleProps)" Condition="'$(PoproshaykaUpdateCycleProps)' != ''" />
+  <PropertyGroup Condition="'$(PoproshaykaUpdateCycleProps)' != ''">
+    <DefineConstants>$(DefineConstants);POPROSHAYKA_UPDATE_CYCLE</DefineConstants>
   </PropertyGroup>
 
 </Project>

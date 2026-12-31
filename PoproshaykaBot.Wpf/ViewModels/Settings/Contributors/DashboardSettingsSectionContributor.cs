@@ -54,7 +54,7 @@ public sealed class DashboardSettingsSectionContributor : ISettingsSectionContri
         var snapshot = _coordinator.Read();
         _revision = snapshot.Revision;
         _edited = false;
-        _dashboardLayout.LoadSettings(snapshot.Layout);
+        _dashboardLayout.LoadSettings(snapshot.Layout, snapshot.Revision);
     }
 
     public IDisposable SubscribeDirty(SettingsSessionState session, Action markDirty, Action notifyChangesState)

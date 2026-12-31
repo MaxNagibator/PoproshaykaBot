@@ -1,6 +1,8 @@
 ﻿using KeepShell.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
+using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Diagnostics;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
 using PoproshaykaBot.Wpf.ViewModels.Diagnostics;
@@ -90,12 +92,13 @@ public class DiagnosticsCardTests
         Assert.That(card.State, Is.EqualTo(expected));
     }
 
-    [Test]
-    public void Чат_показывает_отказ_YouTube_при_подключённом_Twitch()
+    [TestCase(YouTubeChatTransport.GrpcStream, "gRPC")]
+    [TestCase(YouTubeChatTransport.HttpStream, "поток HTTP")]
+    public void Чат_показывает_отказ_YouTube_при_подключённом_Twitch(YouTubeChatTransport transport, string label)
     {
         var snapshot = DiagnosticsSnapshots.Full() with
         {
-            YouTubeChat = new(ConnectionState.Reconnecting, YouTubeChatTransport.GrpcStream, ChatReadIssue.MissingBotAuth,
+            YouTubeChat = new(ConnectionState.Reconnecting, transport, ChatReadIssue.MissingBotAuth,
                 "@VissGames", "chat", null, null, null, 0, 0, 1),
         };
         var card = Activate(publisher => new ChatDiagnosticsCardViewModel(publisher), snapshot);
@@ -105,8 +108,23 @@ public class DiagnosticsCardTests
             Assert.That(card.State, Is.EqualTo(DiagnosticsCardState.Error));
             Assert.That(card.Rows.Single(row => row.Key == "Twitch").Value, Is.EqualTo("подключено"));
             Assert.That(card.Rows.Single(row => row.Key == "YouTube").Value, Does.Contain("токен бота недоступен"));
-            Assert.That(card.Rows.Single(row => row.Key == "Транспорт чата YouTube").Value, Does.Contain("gRPC"));
+            Assert.That(card.Rows.Single(row => row.Key == "Транспорт чата YouTube").Value, Does.Contain(label));
         }
+    }
+
+    [TestCase(YouTubeChatTransport.HttpStream, "HTTP")]
+    [TestCase(YouTubeChatTransport.GrpcStream, "gRPC")]
+    public void Чат_показывает_паузу_между_подключениями_потока(YouTubeChatTransport transport, string protocol)
+    {
+        var snapshot = DiagnosticsSnapshots.Full() with
+        {
+            YouTubeChat = new(ConnectionState.Connected, transport, ChatReadIssue.None,
+                "channel", "chat", null, null, null, 0, 0, 0, TimeSpan.FromSeconds(30)),
+        };
+        var card = Activate(publisher => new ChatDiagnosticsCardViewModel(publisher), snapshot);
+        var row = card.Rows.Single(row => row.Key == "Транспорт чата YouTube");
+        Assert.That(row.Value, Is.EqualTo($"{protocol}, пауза 30 с"));
+        Assert.That(row.Hint, Does.Contain(protocol).And.Contain("5 ед./запрос").And.Contain("между подключениями около 30 с"));
     }
 
     [Test]
@@ -172,6 +190,25 @@ public class DiagnosticsCardTests
         }
     }
 
+    [TestCase(0, 0, DiagnosticsCardState.Ok)]
+    [TestCase(1, 0, DiagnosticsCardState.Warning)]
+    [TestCase(0, 2, DiagnosticsCardState.Warning)]
+    public void Потери_в_каждой_очереди_оверлея_видны_в_карточке(int global, int clients, DiagnosticsCardState state)
+    {
+        var snapshot = DiagnosticsSnapshots.Full() with { Sse = new(true, 1, global, clients) };
+        var card = Activate(publisher => new SseDiagnosticsCardViewModel(publisher), snapshot);
+        using var monitor = Monitor();
+        var summary = PerformanceReport.Build(monitor.Snapshot, new PerformanceFormat(new DiagnosticsOptions()),
+            "PoproshaykaBot", "test", [card]);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(card.State, Is.EqualTo(state));
+            Assert.That(summary, Does.Contain($"Потери в общей очереди: {DiagnosticsFormat.Number(global)}"));
+            Assert.That(summary, Does.Contain($"Потери в очередях клиентов: {DiagnosticsFormat.Number(clients)}"));
+        }
+    }
+
     [Test]
     public void Карточка_памяти_отдаёт_каркасу_замер_дочерних_процессов()
     {
@@ -197,6 +234,30 @@ public class DiagnosticsCardTests
             Assert.That(children, Is.Not.Null, "Без этого график каркаса о WebView2 не знает");
             Assert.That(children!.Count, Is.EqualTo(4));
             Assert.That(children.PrivateBytes, Is.EqualTo(snapshot.Memory!.ChildBytes));
+        }
+    }
+
+    [Test]
+    public void Карточка_отправок_показывает_исходы_под_именами_площадок()
+    {
+        var snapshot = DiagnosticsSnapshots.Full() with
+        {
+            ChatDeliveries =
+            [
+                new ChatDeliveryCounts(StreamingPlatform.Twitch, 3, 5, 5, 0),
+                new ChatDeliveryCounts(StreamingPlatform.YouTube, 2, 4, 3, 1),
+            ],
+        };
+        var card = Activate(publisher => new QueueDiagnosticsCardViewModel(publisher), snapshot);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(card.State, Is.EqualTo(DiagnosticsCardState.Warning));
+            Assert.That(card.Rows.Single(row => row.IsHeader).Columns, Is.EqualTo(new[] { "Twitch", "YouTube" }));
+            Assert.That(card.Rows.Single(row => row.Key == "Пропущено до очереди").Columns, Is.EqualTo(new[] { "3", "2" }));
+            Assert.That(card.Rows.Single(row => row.Key == "Принято в очередь").Columns, Is.EqualTo(new[] { "5", "4" }));
+            Assert.That(card.Rows.Single(row => row.Key == "Отправлено").Columns, Is.EqualTo(new[] { "5", "3" }));
+            Assert.That(card.Rows.Single(row => row.Key == "Ошибок после приёма").Columns, Is.EqualTo(new[] { "0", "1" }));
         }
     }
 

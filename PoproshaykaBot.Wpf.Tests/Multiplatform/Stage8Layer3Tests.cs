@@ -113,7 +113,7 @@ public sealed class Stage8Layer3Tests
     }
 
     [Test]
-    public void StreamHistoryPage_FiltersPlatformAndBuildsBreakdownAndChatterNote()
+    public async Task StreamHistoryPage_FiltersPlatformAndBuildsBreakdownAndChatterNote()
     {
         var twitchOnly = CreateRecord(DateTimeOffset.UtcNow.AddDays(-2), StreamingPlatform.Twitch);
         var multiPlatform = CreateRecord(DateTimeOffset.UtcNow.AddDays(-1), StreamingPlatform.Twitch, StreamingPlatform.YouTube);
@@ -164,7 +164,7 @@ public sealed class Stage8Layer3Tests
             Assert.That(page.IsFilteredEmpty, Is.False);
         });
 
-        page.SetSessionHiddenCommand.Execute(page.Sessions.Single(s => s.Source.Id == multiPlatform.Id));
+        await page.SetSessionHiddenCommand.ExecuteAsync(page.Sessions.Single(s => s.Source.Id == multiPlatform.Id));
         page.SelectedPlatformFilter = PlatformFilterOption.AllOptions.Single(o => o.Platform == StreamingPlatform.YouTube);
         Assert.Multiple(() =>
         {

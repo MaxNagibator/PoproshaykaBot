@@ -1,7 +1,9 @@
 ﻿using CommunityToolkit.Mvvm.Input;
 using KeepShell.Diagnostics;
 using PoproshaykaBot.Core.Diagnostics;
+using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
+using System.ComponentModel;
 using System.Windows.Input;
 
 namespace PoproshaykaBot.Wpf.ViewModels.Diagnostics;
@@ -46,8 +48,20 @@ public sealed partial class EventBusDiagnosticsCardViewModel(DiagnosticsSnapshot
             ]);
         }
 
-        var rows = new List<DiagnosticsCardRow>
-        {
+        var rows = Totals(bus);
+        AppendTypes(rows, bus, snapshot.CapturedAt);
+        return new(StateOf(bus), rows);
+    }
+
+    internal IDiagnosticsCard ForReport(EventBusMetrics metrics) => new ReportCard(Title, metrics);
+
+    private static DiagnosticsCardState StateOf(EventBusStatistics bus) =>
+        bus.HandlerFailures > 0 || bus.ContinuationFailures > 0
+            ? DiagnosticsCardState.Warning
+            : DiagnosticsCardState.Ok;
+
+    private static List<DiagnosticsCardRow> Totals(EventBusStatistics bus) =>
+        [
             new("Публикаций", DiagnosticsFormat.Number(bus.PublishedTotal))
             {
                 Hint = "Считаются и события без единого подписчика",
@@ -60,16 +74,7 @@ public sealed partial class EventBusDiagnosticsCardViewModel(DiagnosticsSnapshot
             {
                 Hint = "Работа, поставленная через ContinueAfterPublish: она идёт после всех обработчиков публикации",
             },
-        };
-
-        AppendTypes(rows, bus, snapshot.CapturedAt);
-
-        var state = bus.HandlerFailures > 0 || bus.ContinuationFailures > 0
-            ? DiagnosticsCardState.Warning
-            : DiagnosticsCardState.Ok;
-
-        return new(state, rows);
-    }
+        ];
 
     private void AppendTypes(List<DiagnosticsCardRow> rows, EventBusStatistics bus, DateTimeOffset capturedAt)
     {
@@ -84,6 +89,11 @@ public sealed partial class EventBusDiagnosticsCardViewModel(DiagnosticsSnapshot
 
         var shown = _expanded ? available : Math.Min(available, CollapsedTypeRows);
 
+        AddTypeRows(rows, bus, capturedAt, shown);
+    }
+
+    private static void AddTypeRows(List<DiagnosticsCardRow> rows, EventBusStatistics bus, DateTimeOffset capturedAt, int shown)
+    {
         rows.Add(new("Тип события", string.Empty)
         {
             Columns = ["всего", "сбои", "макс."],
@@ -141,5 +151,31 @@ public sealed partial class EventBusDiagnosticsCardViewModel(DiagnosticsSnapshot
         OnPropertyChanged(nameof(CommandCaption));
 
         Rebuild();
+    }
+
+    private sealed class ReportCard(string title, EventBusMetrics metrics) : IDiagnosticsCard
+    {
+        public string Title => title;
+        public DiagnosticsCardState State => StateOf(metrics.Snapshot());
+        public ICommand? Command => null;
+        public string? CommandCaption => null;
+
+        public IReadOnlyList<DiagnosticsCardRow> Rows
+        {
+            get
+            {
+                var bus = metrics.Snapshot();
+                var rows = Totals(bus);
+                if (bus.ByType.Count > 0)
+                {
+                    AddTypeRows(rows, bus, DateTimeOffset.UtcNow, bus.ByType.Count);
+                }
+
+                return rows;
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged { add { } remove { } }
+        public void SetActive(bool active) { }
     }
 }

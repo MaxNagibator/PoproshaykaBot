@@ -50,6 +50,122 @@ namespace PoproshaykaBot.Core.Tests.YouTube.Chat;
 [TestFixture]
 public sealed class YouTubeChatIngestionReadSessionTests : YouTubeChatIngestionTestFixture
 {
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChangedSession_DropsBatchOrErrorFromPreviousBotEvenOnSameBroadcast(bool failed)
+    {
+        var received = new List<RawChatMessageReceived>();
+        using var sub = _eventBus.Subscribe<RawChatMessageReceived>(received.Add);
+        var count = 0;
+        var stream = new FakeStreamClient(_ =>
+        {
+            if (++count == 1)
+            {
+                _sessionContext.Begin(new(ChannelId, ChannelId, "UCviewer1", "New", Generation: 2));
+                if (failed)
+                {
+                    throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "old stream");
+                }
+            }
+
+            return [new([TextItem("message", _clock.UtcNow.AddSeconds(1), "hello")], "token", TimeSpan.FromSeconds(5), null)];
+        });
+        using var ingestion = CreateIngestion(stream, Substitute.For<IYouTubeLiveChatPollingClient>());
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(received, Is.Empty);
+
+        await ingestion.RunSingleIterationAsync(CancellationToken.None);
+        Assert.That(received.Single().Message.Message, Is.EqualTo("hello"));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ChangedSession_RestartsOpenStreamWithoutMixingMessages(bool duringBatch)
+    {
+        var first = new ControlledStreamClient();
+        var second = new ControlledStreamClient();
+        var calls = 0;
+        var router = new RoutedStreamClient(_ => ++calls == 1 ? first : second);
+        using var ingestion = CreateIngestion(router, Substitute.For<IYouTubeLiveChatPollingClient>());
+        var received = new List<string>();
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void ChangeBot() => _sessionContext.Begin(new(ChannelId, ChannelId, "UCnext", "New", Generation: 2));
+        using var sub = _eventBus.Subscribe<RawChatMessageReceived>(e =>
+        {
+            received.Add(e.Message.Message);
+            if (e.Message.Message == "first")
+            {
+                ChangeBot();
+            }
+            else if (e.Message.Message == "new")
+            {
+                delivered.TrySetResult();
+            }
+        });
+
+        var progress = new Progress<string>();
+        await ingestion.StartAsync(progress, CancellationToken.None);
+        try
+        {
+            await first.FirstBatchYielded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var now = _clock.UtcNow.AddSeconds(1);
+            if (duringBatch)
+            {
+                await first.Batches.Writer.WriteAsync(new(
+                    [TextItem("1", now, "first"), TextItem("2", now, "stale")], "old", TimeSpan.FromSeconds(5), null));
+            }
+            else
+            {
+                ChangeBot();
+            }
+
+            await first.Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await second.FirstBatchYielded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            YouTubeLiveChatItem[] replay = duringBatch
+                ? [TextItem("1", now, "first"), TextItem("2", now, "new")]
+                : [TextItem("2", now, "new")];
+            await second.Batches.Writer.WriteAsync(new(replay, "new", TimeSpan.FromSeconds(5), null));
+            await delivered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(received, Is.EqualTo(duringBatch ? new[] { "first", "new" } : new[] { "new" }));
+        }
+        finally
+        {
+            await ingestion.StopAsync(progress, CancellationToken.None);
+        }
+    }
+
+    [Test]
+    public async Task Restart_WaitsForPreviousStopToFinishBeforeReading()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var sub = _eventBus.Subscribe<ChatIngestionStopped>(async (_, _) =>
+        {
+            entered.TrySetResult();
+            await release.Task;
+        });
+        var first = new ControlledStreamClient();
+        var second = new ControlledStreamClient();
+        var calls = 0;
+        var router = new RoutedStreamClient(_ => ++calls == 1 ? first : second);
+        using var ingestion = CreateIngestion(router, Substitute.For<IYouTubeLiveChatPollingClient>());
+        var progress = new Progress<string>();
+        await ingestion.StartAsync(progress, CancellationToken.None);
+        await first.FirstBatchYielded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var stop = ingestion.StopAsync(progress, CancellationToken.None);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var restart = ingestion.StartAsync(progress, CancellationToken.None);
+        var overlapped = restart.IsCompleted || second.FirstMoveNextEntered.Task.IsCompleted;
+        release.SetResult();
+        await Task.WhenAll(stop, restart);
+        await second.FirstBatchYielded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var connected = ingestion.IsConnected;
+        await ingestion.StopAsync(progress, CancellationToken.None);
+
+        Assert.That(overlapped, Is.False);
+        Assert.That(connected, Is.True);
+    }
+
     [Test]
     public async Task ChatIngestionStarted_And_Stopped_Publish_On_Connect_ChatEnd_And_Stop()
     {

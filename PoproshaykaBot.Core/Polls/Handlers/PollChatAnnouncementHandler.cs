@@ -1,5 +1,6 @@
 ﻿using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Infrastructure.Events.Polling;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings.Stores;
@@ -21,16 +22,19 @@ public sealed class PollChatAnnouncementHandler :
     private readonly Dictionary<string, DateTime> _lastProgressAnnouncement = new(StringComparer.Ordinal);
     private readonly Lock _sync = new();
     private readonly List<IDisposable> _subscriptions;
+    private readonly AutomaticMessageDispatcher? _automaticMessages;
 
     public PollChatAnnouncementHandler(
         IBroadcastMessenger messenger,
         PollsStore pollsStore,
         IEventBus eventBus,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        AutomaticMessageDispatcher? automaticMessages = null)
     {
         _messenger = messenger;
         _pollsStore = pollsStore;
         _timeProvider = timeProvider;
+        _automaticMessages = automaticMessages;
         _subscriptions =
         [
             eventBus.Subscribe<PollStarted>(this),
@@ -45,6 +49,11 @@ public sealed class PollChatAnnouncementHandler :
 
     public Task HandleAsync(PollStarted @event, CancellationToken cancellationToken)
     {
+        if (_automaticMessages is { } automatic)
+        {
+            return PublishFactAsync(automatic, AutomaticMessageTrigger.PollStarted, @event.Snapshot, null, false, cancellationToken);
+        }
+
         var templates = Templates;
 
         if (!templates.StartEnabled)
@@ -59,6 +68,11 @@ public sealed class PollChatAnnouncementHandler :
 
     public Task HandleAsync(PollProgressed @event, CancellationToken cancellationToken)
     {
+        if (_automaticMessages is { } automatic)
+        {
+            return PublishFactAsync(automatic, AutomaticMessageTrigger.PollProgress, @event.Snapshot, null, false, cancellationToken);
+        }
+
         var templates = Templates;
 
         if (!templates.ProgressEnabled)
@@ -78,6 +92,11 @@ public sealed class PollChatAnnouncementHandler :
 
     public Task HandleAsync(PollFinalized @event, CancellationToken cancellationToken)
     {
+        if (_automaticMessages is { } automatic)
+        {
+            return PublishFactAsync(automatic, AutomaticMessageTrigger.PollEnded, @event.Snapshot, @event.Winner, @event.WinnerIsTie, cancellationToken);
+        }
+
         var templates = Templates;
 
         if (!templates.EndEnabled)
@@ -92,6 +111,11 @@ public sealed class PollChatAnnouncementHandler :
 
     public Task HandleAsync(PollTerminated @event, CancellationToken cancellationToken)
     {
+        if (_automaticMessages is { } automatic)
+        {
+            return PublishFactAsync(automatic, AutomaticMessageTrigger.PollTerminated, @event.Snapshot, null, false, cancellationToken);
+        }
+
         var templates = Templates;
 
         if (!templates.TerminatedEnabled)
@@ -106,6 +130,11 @@ public sealed class PollChatAnnouncementHandler :
 
     public Task HandleAsync(PollArchived @event, CancellationToken cancellationToken)
     {
+        if (_automaticMessages is { } automatic)
+        {
+            return PublishFactAsync(automatic, AutomaticMessageTrigger.PollArchived, @event.Snapshot, null, false, cancellationToken);
+        }
+
         var templates = Templates;
 
         if (!templates.ArchivedEnabled)
@@ -170,22 +199,35 @@ public sealed class PollChatAnnouncementHandler :
         }
     }
 
-    private string Render(string template, PollSnapshot snapshot, PollChoiceSnapshot? winner, bool winnerIsTie)
+    private Task PublishFactAsync(AutomaticMessageDispatcher dispatcher, AutomaticMessageTrigger trigger,
+        PollSnapshot snapshot, PollChoiceSnapshot? winner, bool winnerIsTie, CancellationToken cancellationToken)
+    {
+        var fact = new AutomaticMessageFact(trigger, _timeProvider.GetUtcNow(), dispatcher.GetActiveProfile(),
+            dispatcher.GetSelectedChannel(StreamingPlatform.Twitch),
+            TemplateValues: GetValues(snapshot, winner, winnerIsTie), SubjectId: snapshot.PollId);
+        return dispatcher.DispatchAsync(fact, cancellationToken);
+    }
+
+    private string Render(string template, PollSnapshot snapshot, PollChoiceSnapshot? winner, bool winnerIsTie) =>
+        MessageTemplate.For(template).WithValues(GetValues(snapshot, winner, winnerIsTie)).Render();
+
+    private IReadOnlyDictionary<string, string> GetValues(PollSnapshot snapshot, PollChoiceSnapshot? winner, bool winnerIsTie)
     {
         var leader = snapshot.Leader;
         var winnerTitle = winnerIsTie ? "ничья" : winner?.Title ?? string.Empty;
 
-        return MessageTemplate.For(template)
-            .With("title", snapshot.Title)
-            .With("choices", FormatChoices(snapshot.Choices))
-            .With("leader", leader?.Title ?? string.Empty)
-            .With("leaderVotes", (leader?.Votes ?? 0).ToString())
-            .With("totalVotes", snapshot.TotalVotes.ToString())
-            .With("durationLeft", FormatDurationLeft(snapshot))
-            .With("winner", winnerTitle)
-            .With("winnerVotes", (winner?.Votes ?? 0).ToString())
-            .With("status", FormatStatus(snapshot.Status))
-            .Render();
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["title"] = snapshot.Title,
+            ["choices"] = FormatChoices(snapshot.Choices),
+            ["leader"] = leader?.Title ?? string.Empty,
+            ["leaderVotes"] = (leader?.Votes ?? 0).ToString(),
+            ["totalVotes"] = snapshot.TotalVotes.ToString(),
+            ["durationLeft"] = FormatDurationLeft(snapshot),
+            ["winner"] = winnerTitle,
+            ["winnerVotes"] = (winner?.Votes ?? 0).ToString(),
+            ["status"] = FormatStatus(snapshot.Status),
+        };
     }
 
     private string FormatDurationLeft(PollSnapshot snapshot)

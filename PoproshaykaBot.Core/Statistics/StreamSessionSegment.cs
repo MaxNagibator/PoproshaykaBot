@@ -12,6 +12,8 @@ public sealed class StreamSessionSegment
     public int PeakViewers { get; set; }
     public int AverageViewers { get; set; }
 
+    internal StreamSessionSegment Clone() => (StreamSessionSegment)MemberwiseClone();
+
     [JsonIgnore]
     public TimeSpan Duration => EndedAt > StartedAt ? EndedAt - StartedAt : TimeSpan.Zero;
 }

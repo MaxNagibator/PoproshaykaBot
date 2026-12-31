@@ -63,20 +63,21 @@ internal static class BroadcastProfileSyncMatcher
         var expectedTitle = profile.Title?.Trim() ?? string.Empty;
         var actualTitle = stream.Title?.Trim() ?? string.Empty;
 
-        if (!string.IsNullOrEmpty(expectedTitle) && !TitleMatches(expectedTitle, actualTitle))
-        {
-            return new(StreamingPlatform.Twitch, BroadcastProfileSyncState.Drifted, "Название отличается");
-        }
-
+        var titleDiffers = !string.IsNullOrEmpty(expectedTitle) && !TitleMatches(expectedTitle, actualTitle);
         var expectedGameId = profile.GameId?.Trim() ?? string.Empty;
         var actualGameId = stream.GameId?.Trim() ?? string.Empty;
+        var categoryDiffers = !string.Equals(expectedGameId, actualGameId, StringComparison.Ordinal);
 
-        if (!string.Equals(expectedGameId, actualGameId, StringComparison.Ordinal))
+        var reason = (titleDiffers, categoryDiffers) switch
         {
-            return new(StreamingPlatform.Twitch, BroadcastProfileSyncState.Drifted, "Категория отличается");
-        }
+            (true, true) => "Название и категория отличаются",
+            (true, false) => "Название отличается",
+            (false, true) => "Категория отличается",
+            _ => null,
+        };
 
-        return new(StreamingPlatform.Twitch, BroadcastProfileSyncState.Synced);
+        return new(StreamingPlatform.Twitch,
+            reason is null ? BroadcastProfileSyncState.Synced : BroadcastProfileSyncState.Drifted, reason);
     }
 
     public static BroadcastProfileSyncEvaluation EvaluateTitleOnly(

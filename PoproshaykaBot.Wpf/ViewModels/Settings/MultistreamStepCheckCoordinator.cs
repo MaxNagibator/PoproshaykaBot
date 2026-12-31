@@ -133,6 +133,9 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
         _activeCts = cts;
         _activeScope = (platform, step);
 
+        var channelInputs = step == MultistreamPlatformStep.Channels
+            ? _catalog?.BuildCheckFingerprint(platform, includeVerification: false)
+            : null;
         CurrentState = MultistreamStepCheckState.Checking(GetCheckingTitle(step));
 
         try
@@ -141,6 +144,13 @@ public sealed class MultistreamStepCheckCoordinator : ObservableObject, IDisposa
             ct.ThrowIfCancellationRequested();
             if (_disposed || !ReferenceEquals(_activeCts, cts))
             {
+                return CurrentState;
+            }
+
+            if (channelInputs is not null && channelInputs != _catalog?.BuildCheckFingerprint(platform, includeVerification: false))
+            {
+                _cache.Remove((platform, step));
+                CurrentState = MultistreamStepCheckState.Idle("Настройки каналов изменились. Повторите проверку.");
                 return CurrentState;
             }
 

@@ -44,6 +44,13 @@ public partial class DashboardView : UserControl, IView<DashboardViewModel>
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         SizeChanged += OnSizeChanged;
+        BandsScroll.SizeChanged += (_, e) =>
+        {
+            if (e.HeightChanged)
+            {
+                ApplyVerticalOverflow(e.NewSize.Height);
+            }
+        };
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         PreviewKeyDown += OnPreviewKeyDown;
@@ -332,6 +339,11 @@ public partial class DashboardView : UserControl, IView<DashboardViewModel>
 
     private void ApplyVerticalOverflow(double height)
     {
+        if (BandsScroll.ActualHeight > 0)
+        {
+            height = BandsScroll.ActualHeight;
+        }
+
         var required = RequiredHeight();
         var overflows = height > 0 && required > height;
 

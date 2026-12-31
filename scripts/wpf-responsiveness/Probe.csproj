@@ -1,0 +1,13 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(AppOutput)/KeepShell.dll" Private="false" />
+    <Reference Include="$(AppOutput)/CommunityToolkit.Mvvm.dll" Private="false" />
+    <Reference Include="$(TestingAssembly)" Private="false" />
+  </ItemGroup>
+</Project>

@@ -15,4 +15,23 @@ public sealed record YouTubeQuotaStatus(
     bool ExhaustedByServer,
     YouTubeQuotaReliability Reliability,
     bool CanWriteFile,
-    IReadOnlyDictionary<YouTubeQuotaCategory, int>? CategoryUnits = null);
+    IReadOnlyDictionary<YouTubeQuotaCategory, int>? CategoryUnits = null,
+    DateTimeOffset? LastChangeUtc = null,
+    YouTubeQuotaDay? PreviousDay = null,
+    IReadOnlyDictionary<string, YouTubeMethodUsage>? Methods = null,
+    int DuplicateWrites = 0,
+    int SendRetryAfterResponses = 0,
+    int SendsExpiringBeforeRetry = 0);
+
+public sealed record YouTubeMethodUsage(int Calls, int Units, int MinimumCostCalls = 0);
+
+public sealed record YouTubeQuotaDay(
+    DateOnly PacificDate,
+    int DailyBudget,
+    int CommittedUnits,
+    int BotCommittedUnits,
+    int BroadcasterCommittedUnits,
+    bool ExhaustedByServer,
+    DateTimeOffset? LastChangeUtc,
+    IReadOnlyDictionary<YouTubeQuotaCategory, int> CategoryUnits,
+    IReadOnlyDictionary<string, YouTubeMethodUsage>? Methods = null);

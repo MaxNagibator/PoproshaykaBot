@@ -22,6 +22,34 @@ public sealed class RunStateStoreTests
     }
 
     [Test]
+    public void История_сохраняет_исходную_версию_и_перезапуск_без_личного_пути()
+    {
+        var old = new RunStateStore(_markerPath);
+        var previousLaunch = RunLaunchInfo.Capture(_directory.FullName, afterUpdate: false);
+        old.BeginSession("3.2.5", "1111111", launch: previousLaunch);
+        old.ClearCleanExit(reason: AppExitReason.UpdatePending);
+
+        var restarted = new RunStateStore(_markerPath);
+        var nextLaunch = RunLaunchInfo.Capture(_directory.FullName + Path.DirectorySeparatorChar, afterUpdate: true);
+        var previousState = restarted.BeginSession("3.2.6", "2222222", launch: nextLaunch);
+        restarted.MarkFailure(RunStateStatus.MemoryWatchdog);
+
+        var history = new RunStateStore(_markerPath).ReadLaunchHistory().ToDictionary(record => record.Version);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(previousState.WasUnclean, Is.False);
+            Assert.That(history.Keys, Is.EquivalentTo(new[] { "3.2.5", "3.2.6" }));
+            Assert.That(history["3.2.5"].ExitReason, Is.EqualTo(AppExitReason.UpdatePending));
+            Assert.That(history["3.2.6"].Status, Is.EqualTo(RunStateStatus.MemoryWatchdog));
+            Assert.That(history["3.2.6"].Commit, Is.EqualTo("2222222"));
+            Assert.That(history["3.2.6"].Launch, Is.EqualTo(nextLaunch));
+            Assert.That(nextLaunch.ProfileId, Is.EqualTo(previousLaunch.ProfileId));
+            Assert.That(nextLaunch.ProfileId, Does.Not.Contain(_directory.FullName));
+            Assert.That(nextLaunch.ExecutableName, Is.EqualTo(Path.GetFileName(Environment.ProcessPath)));
+        }
+    }
+
+    [Test]
     public void Первый_запуск_и_штатный_выход_не_помечают_следующий_запуск_аварийным()
     {
         var store = new RunStateStore(_markerPath);

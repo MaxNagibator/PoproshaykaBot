@@ -43,6 +43,10 @@ public sealed class TwitchChatMessenger(
         ChatSendCategory category,
         CommandResponseMark? commandResponse) => chatSender.EnqueueTracked(text, commandResponse);
 
+    public TrackedChatSend SendTrackedTo(
+        ChatOrigin origin, string text, ChatSendCategory category, CommandResponseMark? commandResponse) =>
+        chatSender.EnqueueTracked(text, commandResponse, origin);
+
     public bool CanSendAs(ChatSenderAccount account) => chatSender.CanSendAs(account);
 
     public Task<ChatAccountSendResult> SendAsAsync(ChatSenderAccount account, string streamId, string text) =>

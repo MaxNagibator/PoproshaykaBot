@@ -2,8 +2,11 @@
 using KeepShell.Testing;
 using KeepShell.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Chat;
 using PoproshaykaBot.Core.Obs;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Obs;
 using PoproshaykaBot.Core.Settings.Stores;
@@ -19,6 +22,37 @@ namespace PoproshaykaBot.Wpf.Tests.Tiles;
 public class ObsTileTests
 {
     private const long TotalFrames = 1000;
+
+    [TestCase(AutomaticMessageOutcome.Accepted, "Площадка приняла сообщение")]
+    [TestCase(AutomaticMessageOutcome.Skipped, "Чат эфира недоступен или закрыт")]
+    [TestCase(AutomaticMessageOutcome.Rejected, "Площадка отклонила сообщение")]
+    [TestCase(AutomaticMessageOutcome.Unknown, "Площадка не подтвердила результат")]
+    public async Task Плитка_показывает_исход_последней_остановки_даже_без_уведомлений(
+        AutomaticMessageOutcome outcome, string detail)
+    {
+        var directory = Directory.CreateTempSubdirectory("obs-automatic-delivery");
+        try
+        {
+            var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+            var store = new ObsIntegrationStore(bus, filePath: Path.Combine(directory.FullName, "obs.json"));
+            var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(directory.FullName, "settings.json"));
+            var client = new FakeTileObsClient();
+            using var integration = new ObsIntegrationService(client, settings, NullLogger<ObsIntegrationService>.Instance);
+            using var tile = new ObsInfoTileViewModel(store, integration, client, bus,
+                NullLogger<ObsInfoTileViewModel>.Instance, new ManualUiDispatcher());
+            var message = new AutomaticMessageDelivered(Guid.NewGuid(), "Приглашение", AutomaticMessageTrigger.ObsOutputStopped,
+                DateTimeOffset.UnixEpoch.AddMinutes(2), new(StreamingPlatform.YouTube, "education"), "Образование", outcome, detail);
+
+            await bus.PublishAsync(message);
+            await bus.PublishAsync(message with { SourceTime = message.SourceTime.AddMinutes(-1), Detail = "Поздний старый ответ" });
+
+            Assert.That(tile.LastAutomaticMessage, Is.EqualTo($"«Приглашение» · YouTube · Образование. {detail}"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 
     [TestCase(0L, null, "Кадры не теряются", TestName = "Дропов_нет_нейтрально")]
     [TestCase(3L, null, "Пропущено кадров: 3 (0,3 %)", TestName = "Доли_процента_нейтрально")]

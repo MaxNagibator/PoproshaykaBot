@@ -1,5 +1,6 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Users;
@@ -16,7 +17,10 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
     private static readonly PointTerm MessageTerm = ChatMessageTerm.Instance;
 
     private readonly PointTerm _pointTerm;
+    private readonly ChannelsSettings? _channelCatalog;
+    private DateTimeOffset _asOf = DateTimeOffset.Now;
     private UserRankLadder? _rankLadder;
+    private IReadOnlyList<UserChannelBreakdownRowViewModel>? _channelBreakdowns;
 
     [ObservableProperty]
     private int _position;
@@ -47,15 +51,15 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
         UserRankStanding standing,
         PointTerm pointTerm,
         ChannelCatalogStore? channelCatalog = null)
-        : this(aggregate, standing, pointTerm, channelCatalog, legacySource: null)
+        : this(aggregate, standing, pointTerm, channelCatalog?.Load(), legacySource: null)
     {
     }
 
-    private UserStatisticsRowViewModel(
+    internal UserStatisticsRowViewModel(
         ViewerAggregateStatistics aggregate,
         UserRankStanding standing,
         PointTerm pointTerm,
-        ChannelCatalogStore? channelCatalog,
+        ChannelsSettings? channelCatalog,
         UserStatistics? legacySource)
     {
         ArgumentNullException.ThrowIfNull(aggregate);
@@ -108,39 +112,10 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
         IsBonusTrackTiny = IsBelowVisibleShare(bonus, earned);
 
         _pointTerm = pointTerm;
-
-        var now = DateTimeOffset.Now;
-        var firstSeen = RelativeTime.ToOffset(aggregate.FirstSeen);
-        var lastSeen = RelativeTime.ToOffset(aggregate.LastSeen);
-        var days = Math.Max(1, (int)(now.Date - firstSeen.ToLocalTime().Date).TotalDays + 1);
-
-        FirstSeenDisplay = RelativeTime.FormatDate(firstSeen);
-        FirstSeenMoment = RelativeTime.FormatMoment(firstSeen);
-        LastSeenDisplay = RelativeTime.DescribeMoment(lastSeen, now);
-        LastSeenMoment = RelativeTime.FormatMoment(lastSeen);
-        DaysInChatDisplay = days.ToString("N0", UiCulture.Russian);
-        DailyRateDisplay = ((double)messageCount / days).ToString("N1", UiCulture.Russian);
-
-        ChannelBreakdowns = aggregate.ChannelBreakdowns
-            .Select(b => CreateBreakdownRow(b, pointTerm, channelCatalog))
-            .ToList();
-
-        LinkedAccounts = aggregate.Accounts
-            .Select(a => new UserLinkedAccountRowViewModel(
-                a.Key,
-                PlatformVisuals.GetDisplayName(a.Key.Platform),
-                a.Name,
-                a.LinkOrigin switch
-                {
-                    AccountLinkOrigin.ViewerConfirmed => "подтверждено зрителем",
-                    AccountLinkOrigin.StreamerManual => "вручную стримером",
-                    _ => string.Empty,
-                },
-                aggregate.IsLinked))
-            .ToList();
+        _channelCatalog = channelCatalog;
     }
 
-    public ViewerAggregateStatistics Aggregate { get; }
+    public ViewerAggregateStatistics Aggregate { get; private set; }
     public UserStatistics Source { get; }
     public UserRankStanding Standing { get; }
     public UserAvatarViewModel Avatar { get; init; } = UserAvatarViewModel.None;
@@ -175,26 +150,100 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
     public int Place { get; set; }
     public UserRankLadder? RankLadder => _rankLadder ??= UserRankLadder.Build(Points, Standing, _pointTerm);
     public bool HasRankLadder => RankLadder is not null;
-    public string FirstSeenDisplay { get; }
-    public string FirstSeenMoment { get; }
-    public string LastSeenDisplay { get; }
-    public string LastSeenMoment { get; }
-    public string DaysInChatDisplay { get; }
-    public string DailyRateDisplay { get; }
+    // Подробности нужны только открытой карточке. Дата и справочник взяты из того же снимка, что и рейтинг.
+    private DateTimeOffset FirstSeen => RelativeTime.ToOffset(Aggregate.FirstSeen);
+    private DateTimeOffset LastSeen => RelativeTime.ToOffset(Aggregate.LastSeen);
+    private int DaysInChat => Math.Max(1, (int)(_asOf.Date - FirstSeen.ToLocalTime().Date).TotalDays + 1);
+
+    public string FirstSeenDisplay => field ??= RelativeTime.FormatDate(FirstSeen);
+    public string FirstSeenMoment => field ??= RelativeTime.FormatMoment(FirstSeen);
+    public string LastSeenDisplay => RelativeTime.DescribeMoment(LastSeen, _asOf);
+    public string LastSeenMoment => field ??= RelativeTime.FormatMoment(LastSeen);
+    public string DaysInChatDisplay => DaysInChat.ToString("N0", UiCulture.Russian);
+    public string DailyRateDisplay =>
+        ((double)Math.Min(MessageCount, (ulong)long.MaxValue) / DaysInChat).ToString("N1", UiCulture.Russian);
     public bool IsLinked => Aggregate.IsLinked;
-    public IReadOnlyList<UserChannelBreakdownRowViewModel> ChannelBreakdowns { get; }
-    public bool HasChannelBreakdowns => ChannelBreakdowns.Count > 1 || IsLinked;
-    public IReadOnlyList<UserLinkedAccountRowViewModel> LinkedAccounts { get; }
+    public bool HasChannelBreakdowns => Aggregate.ChannelBreakdowns.Count > 1 || IsLinked;
+
+    public IReadOnlyList<UserChannelBreakdownRowViewModel> ChannelBreakdowns => _channelBreakdowns ??= Aggregate.ChannelBreakdowns
+        .Select(b => CreateBreakdownRow(b, _pointTerm, _channelCatalog))
+        .ToList();
+
+    public IReadOnlyList<UserLinkedAccountRowViewModel> LinkedAccounts => field ??= Aggregate.Accounts
+        .Select(a => new UserLinkedAccountRowViewModel(
+            a.Key,
+            PlatformVisuals.GetDisplayName(a.Key.Platform),
+            a.Name,
+            a.LinkOrigin switch
+            {
+                AccountLinkOrigin.ViewerConfirmed => "подтверждено зрителем",
+                AccountLinkOrigin.StreamerManual => "вручную стримером",
+                _ => string.Empty,
+            },
+            IsLinked))
+        .ToList();
 
     public bool IsTopThree => Position is > 0 and <= 3;
 
     public bool MatchesAccount(PlatformUserKey key) => Aggregate.MatchesAccount(key);
 
+    internal bool TryRefreshChannels(ViewerAggregateStatistics data)
+    {
+        if (Aggregate.IdentityKey != data.IdentityKey
+            || Key != data.PrimaryKey
+            || Name != data.DisplayName
+            || MessageCount != data.MessageCount
+            || BonusPoints != data.BonusPoints
+            || PenaltyPoints != data.PenaltyPoints
+            || Aggregate.FirstSeen != data.FirstSeen
+            || Aggregate.LastSeen != data.LastSeen
+            || Aggregate.LinkGroupId != data.LinkGroupId
+            || !Aggregate.Accounts.SequenceEqual(data.Accounts))
+        {
+            return false;
+        }
+
+        if (!Aggregate.ChannelBreakdowns.SequenceEqual(data.ChannelBreakdowns))
+        {
+            var hadBreakdowns = HasChannelBreakdowns;
+            Aggregate = data;
+            _channelBreakdowns = null;
+            OnPropertyChanged(nameof(Aggregate));
+            OnPropertyChanged(nameof(ChannelBreakdowns));
+            if (hadBreakdowns != HasChannelBreakdowns)
+            {
+                OnPropertyChanged(nameof(HasChannelBreakdowns));
+            }
+        }
+
+        return true;
+    }
+
+    internal void RefreshActivity(DateTimeOffset now, bool isSelected)
+    {
+        _asOf = now;
+        if (isSelected)
+        {
+            OnPropertyChanged(nameof(LastSeenDisplay));
+            OnPropertyChanged(nameof(DaysInChatDisplay));
+            OnPropertyChanged(nameof(DailyRateDisplay));
+        }
+    }
+
     public bool MatchesQuery(string query)
     {
-        return Aggregate.Accounts.Any(account =>
-            account.Name.Contains(query, StringComparison.InvariantCultureIgnoreCase)
-            || account.Key.UserId.Contains(query, StringComparison.InvariantCultureIgnoreCase));
+        var accounts = Aggregate.Accounts;
+        for (var index = 0; index < accounts.Count; index++)
+        {
+            var account = accounts[index];
+            if (account.Name.Contains(query, StringComparison.InvariantCultureIgnoreCase)
+                || account.Key.UserId.Contains(query, StringComparison.InvariantCultureIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static ViewerAggregateStatistics ToAggregate(UserStatistics source)
@@ -225,11 +274,11 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
     private static UserChannelBreakdownRowViewModel CreateBreakdownRow(
         ViewerChannelBreakdown breakdown,
         PointTerm pointTerm,
-        ChannelCatalogStore? channelCatalog)
+        ChannelsSettings? channelCatalog)
     {
         var platformLabel = PlatformVisuals.GetDisplayName(breakdown.Target.Platform);
         var label = breakdown.Target.AsChannelKey is { } channelKey
-            ? $"{platformLabel} · {channelCatalog?.ResolveDisplayName(channelKey) ?? channelKey.ChannelId}"
+            ? $"{platformLabel} · {UserStatisticsChannelCatalog.ResolveChannelName(channelKey, channelCatalog)}"
             : $"{platformLabel} · без канала";
 
         var messageText = $"{breakdown.MessageCount.ToString("N0", UiCulture.Russian)} {MessageTerm.ForCount((long)breakdown.MessageCount)}";

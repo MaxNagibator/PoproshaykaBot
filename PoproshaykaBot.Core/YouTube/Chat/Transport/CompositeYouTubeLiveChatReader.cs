@@ -15,10 +15,11 @@ internal readonly record struct InnerTubeFailureOutcome(
 
 internal sealed class CompositeYouTubeLiveChatReader(
     InnerTubeYouTubeLiveChatReader? innerTubeReader,
-    OfficialGrpcYouTubeLiveChatReader grpcReader,
+    OfficialYouTubeLiveChatStreamReader grpcReader,
     OfficialRestYouTubeLiveChatReader restReader,
     TimeProvider? timeProvider = null,
-    ILogger<CompositeYouTubeLiveChatReader>? logger = null)
+    ILogger<CompositeYouTubeLiveChatReader>? logger = null,
+    YouTubeHttpLiveChatStreamClient? httpStreamClient = null)
     : IYouTubeLiveChatReader
 {
     private const int MaxConsecutiveInnerTubeTransientFailures = 2;
@@ -28,8 +29,10 @@ internal sealed class CompositeYouTubeLiveChatReader(
     private static readonly TimeSpan InnerTubeCooldownDuration = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan MaxConsentCooldownDuration = TimeSpan.FromMinutes(60);
     private static readonly TimeSpan BlockedVideoDuration = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan GrpcRetryInterval = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan StreamRetryInterval = TimeSpan.FromMinutes(10);
 
+    private readonly OfficialYouTubeLiveChatStreamReader? _httpStreamReader = httpStreamClient is null
+        ? null : new(httpStreamClient, YouTubeChatTransportKind.OfficialHttpStream);
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly Lock _sync = new();
     private readonly Dictionary<string, DateTimeOffset> _blockedInnerTubeVideos = new(StringComparer.Ordinal);
@@ -42,6 +45,7 @@ internal sealed class CompositeYouTubeLiveChatReader(
     private int _consecutiveInnerTubeTransientFailures;
     private int _consecutiveConsentFailures;
     private DateTimeOffset? _grpcFallbackUntilUtc;
+    private DateTimeOffset? _httpFallbackUntilUtc;
     private int _consecutiveGrpcFailures;
     private string? _lastLoggedSharedVideoId;
 
@@ -153,6 +157,8 @@ internal sealed class CompositeYouTubeLiveChatReader(
                 => innerTubeReader.ReadBatchesAsync(target, cursor, maxBatches, cancellationToken),
             YouTubeChatTransportKind.OfficialGrpc
                 => grpcReader.ReadBatchesAsync(target, cursor, maxBatches, cancellationToken),
+            YouTubeChatTransportKind.OfficialHttpStream when _httpStreamReader is not null
+                => _httpStreamReader.ReadBatchesAsync(target, cursor, maxBatches, cancellationToken),
             YouTubeChatTransportKind.OfficialRest
                 => restReader.ReadBatchesAsync(target, cursor, maxBatches, cancellationToken),
             _ => EmptyBatchesAsync(),
@@ -311,27 +317,28 @@ internal sealed class CompositeYouTubeLiveChatReader(
             ShouldUseTransientBackoff: true);
     }
 
-    internal void SwitchToRestFallback()
+    internal bool RecordStreamFailure(YouTubeChatTransportKind transport, YouTubeApiErrorKind kind)
     {
-        lock (_sync)
+        if (!transport.IsOfficialStream() || kind is not (YouTubeApiErrorKind.TransportUnsupported
+            or YouTubeApiErrorKind.Transient or YouTubeApiErrorKind.Unknown
+            or YouTubeApiErrorKind.NotFound or YouTubeApiErrorKind.BadRequest))
         {
-            _grpcFallbackUntilUtc = _timeProvider.GetUtcNow() + GrpcRetryInterval;
-            _consecutiveGrpcFailures = 0;
+            return false;
         }
-    }
 
-    internal bool RecordGrpcTransientFailure()
-    {
         lock (_sync)
         {
-            _consecutiveGrpcFailures++;
-
-            if (_consecutiveGrpcFailures < MaxConsecutiveGrpcFailures)
+            if (transport == YouTubeChatTransportKind.OfficialHttpStream)
+            {
+                _httpFallbackUntilUtc = _timeProvider.GetUtcNow() + StreamRetryInterval;
+                return true;
+            }
+            if (kind != YouTubeApiErrorKind.TransportUnsupported && ++_consecutiveGrpcFailures < MaxConsecutiveGrpcFailures)
             {
                 return false;
             }
 
-            _grpcFallbackUntilUtc = _timeProvider.GetUtcNow() + GrpcRetryInterval;
+            _grpcFallbackUntilUtc = _timeProvider.GetUtcNow() + StreamRetryInterval;
             _consecutiveGrpcFailures = 0;
             return true;
         }
@@ -390,9 +397,9 @@ internal sealed class CompositeYouTubeLiveChatReader(
 
                     throw;
                 }
-                catch (YouTubeApiException ex) when (transport == YouTubeChatTransportKind.OfficialGrpc)
+                catch (YouTubeApiException ex) when (transport.IsOfficialStream())
                 {
-                    if (TryHandleGrpcFallbackException(ex, target))
+                    if (RecordStreamFailure(transport, ex.Kind) && restReader.CanRead(target))
                     {
                         retryWithFallback = true;
                         break;
@@ -400,9 +407,9 @@ internal sealed class CompositeYouTubeLiveChatReader(
 
                     throw;
                 }
-                catch (HttpRequestException) when (transport == YouTubeChatTransportKind.OfficialGrpc)
+                catch (HttpRequestException) when (transport.IsOfficialStream())
                 {
-                    if (RecordGrpcTransientFailure() && restReader.CanRead(target))
+                    if (RecordStreamFailure(transport, YouTubeApiErrorKind.Transient) && restReader.CanRead(target))
                     {
                         retryWithFallback = true;
                         break;
@@ -438,27 +445,6 @@ internal sealed class CompositeYouTubeLiveChatReader(
                 yield break;
             }
         }
-    }
-
-    private bool TryHandleGrpcFallbackException(YouTubeApiException exception, YouTubeChatTarget target)
-    {
-        if (exception.Kind == YouTubeApiErrorKind.TransportUnsupported)
-        {
-            SwitchToRestFallback();
-            return restReader.CanRead(target);
-        }
-
-        if (exception.Kind is YouTubeApiErrorKind.InvalidPageToken
-            or YouTubeApiErrorKind.LiveChatEnded
-            or YouTubeApiErrorKind.QuotaExceeded
-            or YouTubeApiErrorKind.LocalQuotaBudgetReached
-            or YouTubeApiErrorKind.Unauthorized
-            or YouTubeApiErrorKind.RateLimitExceeded)
-        {
-            return false;
-        }
-
-        return RecordGrpcTransientFailure() && restReader.CanRead(target);
     }
 
     private bool TrySelectInnerTubeLocked(
@@ -512,6 +498,12 @@ internal sealed class CompositeYouTubeLiveChatReader(
             return YouTubeChatTransportKind.OfficialGrpc;
         }
 
+        if ((_httpFallbackUntilUtc is null || nowUtc >= _httpFallbackUntilUtc)
+            && _httpStreamReader?.CanRead(target) == true)
+        {
+            return YouTubeChatTransportKind.OfficialHttpStream;
+        }
+
         if (restReader.CanRead(target))
         {
             return YouTubeChatTransportKind.OfficialRest;
@@ -559,16 +551,13 @@ internal sealed class CompositeYouTubeLiveChatReader(
             return cursor.Mode == targetMode ? cursor : null;
         }
 
-        if (IsOfficial(cursor.Transport) && IsOfficial(targetTransport))
+        if (cursor.Transport.IsOfficial() && targetTransport.IsOfficial())
         {
             return cursor with { Transport = targetTransport };
         }
 
         return null;
     }
-
-    private static bool IsOfficial(YouTubeChatTransportKind transport) =>
-        transport is YouTubeChatTransportKind.OfficialGrpc or YouTubeChatTransportKind.OfficialRest;
 
     private static async IAsyncEnumerable<YouTubeLiveChatBatch> EmptyBatchesAsync()
     {

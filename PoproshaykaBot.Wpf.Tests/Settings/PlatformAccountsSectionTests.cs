@@ -290,6 +290,40 @@ public sealed class PlatformAccountsSectionTests
         });
     }
 
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public async Task Failed_removal_preserves_saved_account_draft_and_authorization(bool removeRole, bool locked)
+    {
+        var path = Path.Combine(_dir.FullName, "accounts.json");
+        var store = new AccountsStore(filePath: path);
+        store.SaveAll(new() { UserId = "100", Login = "alpha", AccessToken = "stored" }, new());
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "channels.json"));
+        using var section = new PlatformAccountsSectionViewModel(catalog, twitchAccountsStore: store,
+            accountDirectories: locked ? null : [new RefusingDirectory(store)],
+            dialogService: DispatchProxy.Create<IDialogService, TrueProxy>(), uiDispatcher: new ManualUiDispatcher());
+        section.Load();
+        var card = section.Accounts.Single();
+        var role = card.Grants.Single();
+        role.AccessTokenValue = "draft";
+        var changes = 0;
+        section.AccountsChanged += (_, _) => changes++;
+        using (locked ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+        {
+            await (removeRole ? role.RemoveRoleCommand : card.SignOutCommand).ExecuteAsync(null);
+        }
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(new AccountsStore(filePath: path).LoadBot().AccessToken, Is.EqualTo("stored"));
+            Assert.That(section.Accounts.Single().Grants.Single().AccessTokenValue, Is.EqualTo("draft"));
+            Assert.That(section.StatusNotice, Does.Contain("Не удалось записать"));
+            Assert.That(section.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Error));
+            Assert.That(changes, Is.Zero);
+        }
+    }
+
     [Test]
     public async Task Combined_youtube_login_writes_both_roles_and_supports_signout()
     {
@@ -325,6 +359,52 @@ public sealed class PlatformAccountsSectionTests
             Assert.That(vm.HasAccounts, Is.False);
             Assert.That(ytAccounts.ListAccounts(), Is.Empty);
         });
+    }
+
+    [Test]
+    public async Task Account_edits_survive_switching_platforms_and_reopening_both_stores()
+    {
+        var catalogPath = Path.Combine(_dir.FullName, "channels.json");
+        var twitchPath = Path.Combine(_dir.FullName, "twitch.json");
+        var youtubePath = Path.Combine(_dir.FullName, "youtube.json");
+        new AccountsStore(filePath: twitchPath).SaveAll(
+            new() { UserId = "100", Login = "alpha", AccessToken = "tw-first" },
+            new() { UserId = "101", Login = "beta", AccessToken = "tw-second" });
+        new YouTubeAccountsStore(filePath: youtubePath).SaveAll("fixture",
+            new() { ChannelId = "UC1", ChannelTitle = "First", AccessToken = "yt-first" },
+            new() { ChannelId = "UC2", ChannelTitle = "Second", AccessToken = "yt-second" });
+
+        PlatformAccountsSectionViewModel Open()
+        {
+            var section = new PlatformAccountsSectionViewModel(new ChannelCatalogStore(filePath: catalogPath),
+                twitchAccountsStore: new AccountsStore(filePath: twitchPath),
+                youtubeAccountsStore: new YouTubeAccountsStore(filePath: youtubePath));
+            section.Load();
+            return section;
+        }
+
+        using (var section = Open())
+        {
+            foreach (var (platform, before, after) in new[]
+            {
+                (StreamingPlatform.Twitch, "tw-first", "tw-edited"),
+                (StreamingPlatform.YouTube, "yt-second", "yt-edited"),
+            })
+            {
+                section.SelectedPlatform = platform;
+                var grant = section.Accounts.SelectMany(account => account.Grants).Single(item => item.AccessTokenValue == before);
+                grant.AccessTokenValue = after;
+                await grant.SaveManualEditsCommand.ExecuteAsync(null);
+            }
+        }
+
+        using var reopened = Open();
+        reopened.SelectedPlatform = StreamingPlatform.YouTube;
+        Assert.That(reopened.Accounts.SelectMany(account => account.Grants).Select(grant => grant.AccessTokenValue),
+            Is.EquivalentTo(new[] { "yt-first", "yt-edited" }));
+        reopened.SelectedPlatform = StreamingPlatform.Twitch;
+        Assert.That(reopened.Accounts.SelectMany(account => account.Grants).Select(grant => grant.AccessTokenValue),
+            Is.EquivalentTo(new[] { "tw-edited", "tw-second" }));
     }
 
     [Test]
@@ -552,7 +632,8 @@ public sealed class PlatformAccountsSectionTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(vm.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+            Assert.That(vm.StatusNotice, Is.Null.Or.Empty);
+            Assert.That(vm.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.None));
             Assert.That(vm.Accounts.Single().Grants.Single().AccessTokenValue, Is.EqualTo("yt-edited-unsaved"));
         });
 
@@ -563,6 +644,10 @@ public sealed class PlatformAccountsSectionTests
             Assert.That(ytGrant.ActionStatusSeverity, Is.EqualTo(StatusSeverity.Success));
             Assert.That(ytGrant.ActionStatusText, Does.Contain("YTChan"));
         });
+
+        vm.SelectedPlatform = StreamingPlatform.Twitch;
+        Assert.That(vm.StatusNoticeSeverity, Is.EqualTo(StatusSeverity.Warning));
+        Assert.That(vm.StatusNotice, Does.Contain("Не удалось записать"));
     }
 
     [TestCase(StreamingPlatform.Twitch)]
@@ -1037,6 +1122,21 @@ public sealed class PlatformAccountsSectionTests
         }
     }
 
+    private sealed class RefusingDirectory(IPlatformAccountDirectory store) : IPlatformAccountDirectory
+    {
+        public StreamingPlatform Platform => store.Platform;
+        public bool CanRemove => true;
+        public IReadOnlyList<PlatformAccount> ListAccounts() => store.ListAccounts();
+        public IRoleAccountSettings? LoadAuthorization(PlatformAuthRole role, string contextId) => store.LoadAuthorization(role, contextId);
+        public IReadOnlyList<PlatformAccountOperation> GetPermissions(PlatformAuthRole role) => store.GetPermissions(role);
+        public bool VerifyPersistedAuthorization(PlatformAuthRole role, string contextId, string accountId) =>
+            store.VerifyPersistedAuthorization(role, contextId, accountId);
+        public (IReadOnlyList<string> RemovedContextIds, bool Written) RemoveAccountRole(string accountId, PlatformAuthRole role) =>
+            ([AuthContextIds.Default], false);
+        public (IReadOnlyList<(PlatformAuthRole Role, string ContextId)> Removed, bool Written) RemoveAccount(string accountId) =>
+            ([(PlatformAuthRole.Bot, AuthContextIds.Default)], false);
+    }
+
     private sealed class WebChatAccountDirectory(IPlatformAccountDirectory store, PlatformChatBrowserProfile profile, bool allowWrite) : IPlatformAccountDirectory
     {
         public StreamingPlatform Platform => StreamingPlatform.Twitch;
@@ -1153,8 +1253,9 @@ public sealed class PlatformAccountsSectionTests
         });
     }
 
-    [Test]
-    public async Task PostLoginWebChat_when_platform_switches_mid_dialog_does_not_overwrite_new_platform_notice()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task PostLoginWebChat_when_platform_switches_mid_dialog_does_not_overwrite_new_platform_notice(bool returnToYouTube)
     {
         var catalog = new ChannelCatalogStore(filePath: Path.Combine(_dir.FullName, "ch-webchat-switch.json"));
         var ytSettings = new YouTubeSettingsStore(filePath: Path.Combine(_dir.FullName, "yts-webchat-switch.json"));
@@ -1185,12 +1286,16 @@ public sealed class PlatformAccountsSectionTests
         await webChatStarted.Task;
 
         vm.SelectedPlatform = StreamingPlatform.Twitch;
+        if (returnToYouTube)
+        {
+            vm.SelectedPlatform = StreamingPlatform.YouTube;
+        }
         Assert.That(vm.StatusNotice, Is.Null.Or.Empty);
 
         releaseWebChat.TrySetResult(PlatformWebChatLoginResult.Completed("yt-profile-1"));
         await authTask;
 
-        Assert.That(vm.SelectedPlatform, Is.EqualTo(StreamingPlatform.Twitch));
+        Assert.That(vm.SelectedPlatform, Is.EqualTo(returnToYouTube ? StreamingPlatform.YouTube : StreamingPlatform.Twitch));
         Assert.That(vm.StatusNotice, Is.Null.Or.Empty);
     }
 

@@ -88,6 +88,7 @@ public sealed class StatisticsFileStore
                 return Task.FromResult(StatisticsReadResult<UserStatisticsCatalogDocument>.Failure);
             }
 
+            data.ValidateLinkGroups();
             return Task.FromResult(StatisticsReadResult<UserStatisticsCatalogDocument>.FromFile(data));
         }
         catch (Exception exception)

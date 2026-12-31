@@ -17,6 +17,16 @@ public sealed class TwitchEventSubClient(ILogger<TwitchEventSubClient> logger) :
     private CancellationTokenSource? _internalCts;
     private Task? _runnerTask;
     private EventSubSession? _pendingMigration;
+    private long _lastKeepaliveAtUtcTicks;
+
+    public DateTimeOffset? LastKeepaliveAt
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _lastKeepaliveAtUtcTicks);
+            return ticks == 0 ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+        }
+    }
 
     public event EventSubAsyncHandler<EventSubDisconnectedArgs>? OnDisconnected;
 
@@ -372,6 +382,7 @@ public sealed class TwitchEventSubClient(ILogger<TwitchEventSubClient> logger) :
                 break;
 
             case "session_keepalive":
+                Interlocked.Exchange(ref _lastKeepaliveAtUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
                 break;
 
             case "notification":

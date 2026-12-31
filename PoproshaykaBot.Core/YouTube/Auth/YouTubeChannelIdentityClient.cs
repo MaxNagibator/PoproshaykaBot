@@ -1,4 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
+using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.YouTube.Client;
+using PoproshaykaBot.Core.YouTube.Quota;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -9,14 +12,15 @@ namespace PoproshaykaBot.Core.YouTube.Auth;
 public sealed class YouTubeChannelIdentityClient(
     IHttpClientFactory httpClientFactory,
     YouTubeOAuthOptions options,
-    ILogger<YouTubeChannelIdentityClient> logger)
+    ILogger<YouTubeChannelIdentityClient> logger,
+    IYouTubeQuotaGovernor? quota = null)
     : IYouTubeChannelIdentityClient
 {
-    public async Task<YouTubeChannelIdentity> GetOwnChannelAsync(string accessToken, CancellationToken ct = default)
+    public async Task<YouTubeChannelIdentity> GetOwnChannelAsync(string accessToken, PlatformAuthRole role = PlatformAuthRole.None, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
 
-        return await FetchFirstChannelAsync("part=snippet&mine=true", accessToken, ct).ConfigureAwait(false)
+        return await FetchFirstChannelAsync("part=snippet&mine=true", accessToken, role, ct).ConfigureAwait(false)
             ?? throw new YouTubeOAuthException("У выбранного Google-аккаунта не найден канал YouTube.");
     }
 
@@ -30,10 +34,10 @@ public sealed class YouTubeChannelIdentityClient(
 
         var trimmed = handle.Trim();
         var normalized = trimmed.StartsWith('@') ? trimmed : "@" + trimmed;
-        return FetchFirstChannelAsync($"part=snippet&forHandle={Uri.EscapeDataString(normalized)}", accessToken, ct);
+        return FetchFirstChannelAsync($"part=snippet&forHandle={Uri.EscapeDataString(normalized)}", accessToken, PlatformAuthRole.None, ct);
     }
 
-    private async Task<YouTubeChannelIdentity?> FetchFirstChannelAsync(string query, string accessToken, CancellationToken ct)
+    private async Task<YouTubeChannelIdentity?> FetchFirstChannelAsync(string query, string accessToken, PlatformAuthRole role, CancellationToken ct)
     {
         using var client = httpClientFactory.CreateClient(YouTubeOAuthOptions.HttpClientName);
         var separator = options.ChannelsEndpoint.Contains('?', StringComparison.Ordinal) ? '&' : '?';
@@ -42,21 +46,37 @@ public sealed class YouTubeChannelIdentityClient(
         using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
-        using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
-        var content = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-
-        if (!response.IsSuccessStatusCode)
+        ct.ThrowIfCancellationRequested();
+        YouTubeQuotaLease? reservation = null;
+        if (quota is not null && !quota.TryReserve(role, YouTubeQuotaPriority.CriticalReadAndMonitor,
+                YouTubeQuotaCosts.ChannelLookupUnits, out reservation, YouTubeQuotaCategory.ChannelAndBroadcastInfo))
         {
-            var reason = TryExtractErrorReason(content);
-
-            logger.LogWarning(
-                "YouTube Data API channels.list вернул {StatusCode} (reason={Reason})",
-                (int)response.StatusCode,
-                reason ?? "-");
-
-            throw CreateApiException(response.StatusCode, reason);
+            logger.LogWarning("Проверка канала YouTube пропущена из-за исчерпания бюджета квоты");
+            throw new YouTubeOAuthException("Суточный бюджет YouTube исчерпан. Повторите проверку канала после сброса квоты.");
         }
 
+        using var lease = reservation ?? YouTubeQuotaLease.Empty;
+        string content;
+        try
+        {
+            content = await YouTubeApiRead.SendForStringAsync(client, request, "channels.list", lease, ct).ConfigureAwait(false);
+        }
+        catch (YouTubeApiException ex) when (ex.StatusCode is { } status)
+        {
+            if (ex.Kind == YouTubeApiErrorKind.QuotaExceeded)
+            {
+                lease.MarkExhaustedFromServer();
+            }
+
+            logger.LogWarning(ex, "YouTube Data API channels.list вернул {StatusCode} (reason={Reason})",
+                (int)status, ex.Reason ?? "-");
+            throw CreateApiException(status, ex.Reason);
+        }
+        catch (YouTubeApiException ex)
+        {
+            logger.LogWarning(ex, "Не удалось получить сведения о канале YouTube");
+            throw new YouTubeOAuthException("Не удалось получить сведения о канале YouTube. Повторите проверку.", innerException: ex);
+        }
         var dto = JsonSerializer.Deserialize<YouTubeChannelsResponseDto>(content);
         var channel = dto?.Items?.FirstOrDefault();
         if (channel is null || string.IsNullOrWhiteSpace(channel.Id))
@@ -89,41 +109,6 @@ public sealed class YouTubeChannelIdentityClient(
             isPermanentRejection: isPermanentRejection);
     }
 
-    private static string? TryExtractErrorReason(string body)
-    {
-        if (string.IsNullOrWhiteSpace(body))
-        {
-            return null;
-        }
-
-        try
-        {
-            var dto = JsonSerializer.Deserialize<GoogleApiErrorEnvelopeDto>(body);
-            return dto?.Error?.Errors?.FirstOrDefault(static item => !string.IsNullOrWhiteSpace(item.Reason))?.Reason;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    private sealed class GoogleApiErrorEnvelopeDto
-    {
-        [JsonPropertyName("error")]
-        public GoogleApiErrorBodyDto? Error { get; set; }
-    }
-
-    private sealed class GoogleApiErrorBodyDto
-    {
-        [JsonPropertyName("errors")]
-        public List<GoogleApiErrorItemDto>? Errors { get; set; }
-    }
-
-    private sealed class GoogleApiErrorItemDto
-    {
-        [JsonPropertyName("reason")]
-        public string? Reason { get; set; }
-    }
 
     private sealed class YouTubeChannelsResponseDto
     {

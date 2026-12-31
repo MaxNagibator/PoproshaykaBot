@@ -3,6 +3,7 @@ using PoproshaykaBot.Core.Settings.Ui;
 using PoproshaykaBot.Wpf.Infrastructure.Dashboard;
 using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
+using PoproshaykaBot.Wpf.ViewModels.Settings.Contributors;
 using PoproshaykaBot.Wpf.ViewModels.Tiles;
 
 namespace PoproshaykaBot.Wpf.Tests.Dashboard;
@@ -120,6 +121,45 @@ public class DashboardLayoutSectionTests
             default:
                 return null;
         }
+    }
+
+    [Test]
+    public void Reentering_settings_reuses_only_an_unedited_preview_of_the_same_revision()
+    {
+        var coordinator = new DashboardLayoutCoordinator(new FakeLayoutStore(TwoColumnLayout()));
+        var section = CreateSection();
+        var contributor = new DashboardSettingsSectionContributor(section, coordinator);
+        var session = new SettingsSessionState { Settings = new() };
+        contributor.Load(session);
+        using var dirty = contributor.SubscribeDirty(session, static () => { }, static () => { });
+
+        var drawn = section.Pane;
+        contributor.Load(session);
+        Assert.That(section.Pane, Is.SameAs(drawn));
+
+        // Ограничение ширины не меняет версию дерева, но отмена обязана убрать его.
+        section.SetMaxWidth("stream-info", 500);
+        contributor.Load(session);
+        Assert.That(section.Record("stream-info")!.MaxWidth, Is.Null);
+
+        section.Remove([0]);
+        Assert.That(section.CanUndo, Is.True);
+        contributor.Load(session);
+        Assert.That(section.CanUndo, Is.False);
+        Assert.That(section.Record("stream-info")!.IsVisible, Is.True);
+
+        coordinator.Mutate(layout =>
+        {
+            layout!.Tiles[0].IsCollapsed = true;
+            return layout;
+        });
+        contributor.Load(session);
+        Assert.That(section.Record("stream-info")!.IsCollapsed, Is.True);
+
+        section.UndoCommand.Execute(null);
+        Assert.That(section.Notice, Is.Not.Empty);
+        contributor.Load(session);
+        Assert.That(section.Notice, Is.Empty);
     }
 
     [Test]

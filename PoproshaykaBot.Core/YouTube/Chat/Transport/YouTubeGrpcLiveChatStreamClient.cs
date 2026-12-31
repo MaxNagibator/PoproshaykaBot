@@ -97,7 +97,7 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
 
                     if (ShouldCommitOnError(classified.Kind))
                     {
-                        lease.Commit();
+                        lease.Commit("liveChatMessages.streamList", classified.Kind);
                     }
 
                     throw classified;
@@ -107,12 +107,13 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
                     throw YouTubeErrorClassifier.FromTransportException(ex, "StreamList");
                 }
 
+                // Успешный RPC учитывается один раз, даже если сервер не прислал ни одной порции.
+                lease.Commit("liveChatMessages.streamList");
                 if (!hasNext)
                 {
                     break;
                 }
 
-                lease.Commit();
                 yield return MapResponse(call.ResponseStream.Current);
             }
         }
@@ -121,6 +122,7 @@ internal sealed class YouTubeGrpcLiveChatStreamClient(
     private static bool ShouldCommitOnError(YouTubeApiErrorKind kind)
     {
         return kind is YouTubeApiErrorKind.InvalidPageToken
+            or YouTubeApiErrorKind.Unauthorized
             or YouTubeApiErrorKind.LiveChatEnded
             or YouTubeApiErrorKind.BadRequest
             or YouTubeApiErrorKind.Forbidden

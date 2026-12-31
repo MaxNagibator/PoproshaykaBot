@@ -1,4 +1,4 @@
-namespace PoproshaykaBot.Core.Chat;
+﻿namespace PoproshaykaBot.Core.Chat;
 
 public readonly struct MessageTemplate
 {
@@ -24,6 +24,20 @@ public readonly struct MessageTemplate
         };
 
         return new(_template, copy);
+    }
+
+    public MessageTemplate WithValues(IReadOnlyDictionary<string, string>? values)
+    {
+        var template = this;
+        if (values is not null)
+        {
+            foreach (var (key, value) in values)
+            {
+                template = template.With(key, value);
+            }
+        }
+
+        return template;
     }
 
     public string Render()

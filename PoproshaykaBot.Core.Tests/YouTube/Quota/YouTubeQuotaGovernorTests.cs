@@ -3,6 +3,7 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.YouTube;
+using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
 
 namespace PoproshaykaBot.Core.Tests.YouTube.Quota;
@@ -66,6 +67,49 @@ public class YouTubeQuotaGovernorTests
             Assert.That(status.ReservedUnits, Is.EqualTo(0));
             Assert.That(status.Tier1RemainingUnits, Is.EqualTo(9_940));
         });
+    }
+
+    [Test]
+    public void Previous_Pacific_Day_Survives_Restart_Without_Charging_The_New_Budget()
+    {
+        using var send = ReserveOrFail(PlatformAuthRole.Bot, YouTubeQuotaPriority.CommandReply, 20, YouTubeQuotaCategory.ChatSend);
+        send.Commit("liveChatMessages.insert");
+        send.Commit("liveChatMessages.insert");
+        using var rejected = ReserveOrFail(PlatformAuthRole.Bot, YouTubeQuotaPriority.CommandReply, 20, YouTubeQuotaCategory.ChatSend);
+        rejected.Commit("liveChatMessages.insert", YouTubeApiErrorKind.Unauthorized);
+        Assert.That(_governor.CaptureDiagnostics().ReservedUnits, Is.Zero);
+        _governor.MarkExhaustedFromServer(PlatformAuthRole.Bot);
+        var exhaustedAt = _clock.UtcNow;
+        _clock.UtcNow = exhaustedAt.AddDays(1);
+        Assert.That(_governor.CaptureDiagnostics().LastChangeUtc, Is.Null);
+        using var read = ReserveOrFail(PlatformAuthRole.Broadcaster, YouTubeQuotaPriority.CriticalReadAndMonitor, 1, YouTubeQuotaCategory.StreamMonitoring);
+        read.Commit("videos.list");
+
+        using var store = new YouTubeQuotaStore(NullLogger<YouTubeQuotaStore>.Instance, _store.FilePath);
+        var restarted = new YouTubeQuotaGovernor(store, _settingsStore, _clock, NullLogger<YouTubeQuotaGovernor>.Instance);
+        var status = restarted.CaptureDiagnostics();
+        Assert.That(status.PreviousDay, Is.Not.Null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(status.PreviousDay!.PacificDate, Is.EqualTo(new DateOnly(2026, 11, 15)));
+            Assert.That(status.PreviousDay.LastChangeUtc, Is.EqualTo(exhaustedAt));
+            Assert.That(status.PreviousDay.Methods!["liveChatMessages.insert"].Calls, Is.EqualTo(2));
+            Assert.That(status.PreviousDay.Methods["liveChatMessages.insert"].Units, Is.EqualTo(21));
+            Assert.That(status.PreviousDay.Methods["liveChatMessages.insert"].MinimumCostCalls, Is.EqualTo(1));
+            Assert.That(status.Methods!["videos.list"].Units, Is.EqualTo(1));
+            Assert.That(status.Methods, Has.Count.EqualTo(1));
+            Assert.That(status.PreviousDay.CategoryUnits[YouTubeQuotaCategory.ChatSend], Is.EqualTo(21));
+            Assert.That(status.PreviousDay.ExhaustedByServer, Is.True);
+            Assert.That(status.ExhaustedByServer, Is.False);
+            Assert.That(status.CommittedUnits, Is.EqualTo(1));
+            Assert.That(status.Tier1RemainingUnits, Is.EqualTo(9999));
+        }
+
+        _settingsStore.Mutate(s => s.ProjectId = "Other");
+        Assert.That(restarted.CaptureDiagnostics().PreviousDay, Is.Null);
+        _settingsStore.Mutate(s => s.ProjectId = "Project-One");
+        _clock.UtcNow = exhaustedAt.AddDays(3);
+        Assert.That(restarted.CaptureDiagnostics().PreviousDay, Is.Null);
     }
 
     [Test]

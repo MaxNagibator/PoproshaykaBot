@@ -49,6 +49,14 @@
             </DockPanel>
         </Grid>
 
+        <TextBlock Text="{Binding LastAutomaticMessage}"
+                   ToolTip="{Binding LastAutomaticMessage}"
+                   Visibility="{Binding LastAutomaticMessage, Converter={StaticResource NullToVisibility}}"
+                   AutomationProperties.LiveSetting="Polite"
+                   TextTrimming="CharacterEllipsis"
+                   Style="{StaticResource TextBlock.Subtle}"
+                   Margin="0,0,0,8" />
+
         <Border Background="{DynamicResource State.WarningSoft}"
                 BorderBrush="{DynamicResource State.Warning}"
                 BorderThickness="1"

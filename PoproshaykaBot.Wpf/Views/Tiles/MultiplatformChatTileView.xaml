@@ -632,6 +632,13 @@
                                 Command="{Binding CopyMessageCommand}"
                                 CommandParameter="{Binding SelectedItem, ElementName=FeedListBox}" />
                 </ListBox.InputBindings>
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <!-- Без нижней границы ширина панели меняется вместе с самой длинной
+                             строкой. WPF тогда заново форматирует весь видимый текст ленты. -->
+                        <VirtualizingStackPanel MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ScrollContentPresenter}}" />
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />

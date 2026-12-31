@@ -59,7 +59,6 @@ public sealed class MultistreamLayoutTests
     {
         TestResources.Ensure(Dictionaries);
         RuntimeHelpers.RunModuleConstructor(typeof(MultistreamPageView).Module.ModuleHandle);
-        ViewLocator.InstallIntoApplication();
     }
 
     [SetUp]
@@ -77,6 +76,31 @@ public sealed class MultistreamLayoutTests
         {
             Directory.Delete(_directory, recursive: true);
         }
+    }
+
+    [Test]
+    public async Task Reopening_channels_hides_previously_revealed_credentials()
+    {
+        await using var harness = CreateHarness();
+        harness.Page.OpenPlatform(StreamingPlatform.YouTube);
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Access);
+        var view = new MultistreamPageView { DataContext = harness.Page };
+        var parent = HostWithMainWindowFont(view);
+        using var host = VisualTestHost.Show(new Window { Content = parent });
+        host.Settle();
+
+        var inputs = Descendants<KeepShell.Views.Controls.RevealableTextBox>(view).Where(input => input.IsVisible).ToArray();
+        Assert.That(inputs, Is.Not.Empty);
+        foreach (var input in inputs)
+        {
+            input.IsRevealed = true;
+        }
+
+        parent.Visibility = Visibility.Collapsed;
+        parent.Visibility = Visibility.Visible;
+        host.Settle();
+
+        Assert.That(inputs.Select(input => input.IsRevealed), Is.All.False);
     }
 
     [TestCase(1660, 980, 1.0, Description = "1920x1080 wide")]
@@ -465,10 +489,14 @@ public sealed class MultistreamLayoutTests
         var host = HostWithMainWindowFont(view);
         Size viewport = new(1180, 620);
 
+        ArrangeWithResponsivePass(host, view, viewport);
+        var automationSection = (GroupBox)view.FindName("AutomationSection")!;
+        Assert.That(VisualTreeHelper.GetChildrenCount(automationSection), Is.Zero);
+
         harness.Page.OpenAutomationCommand.Execute(null);
         ArrangeWithResponsivePass(host, view, viewport);
 
-        var tabsList = (ListBox)view.FindName("AutomationTabsList")!;
+        var tabsList = (ListBox)automationSection.Template.FindName("AutomationTabsList", automationSection);
         var items = Descendants<ListBoxItem>(tabsList).ToList();
 
         Assert.Multiple(() =>
@@ -496,6 +524,14 @@ public sealed class MultistreamLayoutTests
             Assert.That(tabsList.SelectedValue, Is.EqualTo(MultistreamAutomationTab.Groups));
             Assert.That(items[2].IsSelected, Is.True);
         });
+
+        harness.Page.SelectPlatformCommand.Execute(harness.Page.Cards[0]);
+        ArrangeWithResponsivePass(host, view, viewport);
+        Assert.That(automationSection.Visibility, Is.EqualTo(Visibility.Collapsed));
+
+        harness.Page.OpenAutomationCommand.Execute(null);
+        ArrangeWithResponsivePass(host, view, viewport);
+        Assert.That(automationSection.Template.FindName("AutomationTabsList", automationSection), Is.SameAs(tabsList));
     }
 
     [Test]
@@ -906,6 +942,7 @@ public sealed class MultistreamLayoutTests
     private static ContentControl HostWithMainWindowFont(FrameworkElement content)
     {
         var host = new ContentControl { Content = content };
+        ViewLocator.InstallInto(host.Resources);
         if (Application.Current?.TryFindResource("Font.Sans") is FontFamily fontFamily)
         {
             host.FontFamily = fontFamily;

@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Broadcast;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Chat.History;
 using PoproshaykaBot.Core.Debugging;
@@ -39,6 +40,7 @@ public sealed class ChatPipelineHandler :
     private readonly ITargetChannelProvider? _targetChannelProvider;
     private readonly IBroadcastState? _broadcastState;
     private readonly ChatHistoryManager? _chatHistoryManager;
+    private readonly AutomaticMessageDispatcher? _automaticMessages;
     private readonly List<IDisposable> _subscriptions;
 
     public ChatPipelineHandler(
@@ -54,7 +56,8 @@ public sealed class ChatPipelineHandler :
         ILogger<ChatPipelineHandler> logger,
         ITargetChannelProvider? targetChannelProvider = null,
         IBroadcastState? broadcastState = null,
-        ChatHistoryManager? chatHistoryManager = null)
+        ChatHistoryManager? chatHistoryManager = null,
+        AutomaticMessageDispatcher? automaticMessages = null)
     {
         _platformRegistry = platformRegistry;
         _channels = channels;
@@ -69,6 +72,7 @@ public sealed class ChatPipelineHandler :
         _targetChannelProvider = targetChannelProvider;
         _broadcastState = broadcastState;
         _chatHistoryManager = chatHistoryManager;
+        _automaticMessages = automaticMessages;
 
         _subscriptions =
         [
@@ -245,12 +249,41 @@ public sealed class ChatPipelineHandler :
 
         var commandSettings = response is null ? null : _commandSettingsStore.Load();
         var imageId = commandSettings?.Commands.GetValueOrDefault(canonical)?.OverlayImageId;
+        imageId ??= response?.TemplateImageId;
         if (imageId is null && response?.TemplateKey is { } templateKey) imageId = messages.ImageFor(templateKey);
         var target = commandSettings != null
             ? commandSettings.ResolveResponseTarget(canonical)
             : CommandResponseTarget.None;
 
-        if (messages.WelcomeEnabled && isFirstSeen)
+        if (isFirstSeen && _automaticMessages is { } dispatcher)
+        {
+            var fact = new AutomaticMessageFact(AutomaticMessageTrigger.FirstViewerMessage, @event.Timestamp,
+                dispatcher.GetActiveProfile(), @event.ChannelKey ?? dispatcher.GetSelectedChannel(platform.Id),
+                origin?.ChatId, SourceStreamId: liveStream?.Id,
+                TemplateValues: new Dictionary<string, string>(StringComparer.Ordinal) { ["username"] = chatMessage.DisplayName });
+            var dispatch = dispatcher.DispatchAsync(fact, (rule, text) =>
+            {
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    return string.IsNullOrWhiteSpace(rule.ImageId);
+                }
+
+                if (response is not null && target.GoesToChat())
+                {
+                    imageId ??= rule.ImageId;
+                    response = response with { Text = $"{text} {response.Text}" };
+                }
+                else
+                {
+                    var targetMark = CommandResponseMark.ForImage(BotMessageKeys.Welcome, rule.ImageId);
+                    platform.Messenger.Reply(chatMessage.Id, chatMessage.DisplayName, text, targetMark,
+                        category: ChatSendCategory.Greeting, origin: origin);
+                }
+                return true;
+            }, cancellationToken);
+            _eventBus.ContinueAfterPublish(() => dispatch);
+        }
+        else if (messages.WelcomeEnabled && isFirstSeen)
         {
             var welcomeMessage = audience?.CreateWelcome(chatMessage.DisplayName);
 

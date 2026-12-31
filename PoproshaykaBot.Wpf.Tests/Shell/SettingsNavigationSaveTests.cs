@@ -9,6 +9,7 @@ using PoproshaykaBot.Core.Dashboard;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
+using PoproshaykaBot.Core.Infrastructure.Events.Moderation;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
@@ -19,11 +20,13 @@ using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Core.Twitch.Auth;
+using PoproshaykaBot.Core.Users;
 using KeepShell.Updates;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.Tests.Support;
 using PoproshaykaBot.Wpf.ViewModels;
+using PoproshaykaBot.Wpf.ViewModels.Dialogs;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
 using PoproshaykaBot.Wpf.ViewModels.Settings.Contributors;
 using PoproshaykaBot.Wpf.ViewModels.Tiles;
@@ -36,6 +39,105 @@ namespace PoproshaykaBot.Wpf.Tests.Shell;
 [Apartment(ApartmentState.STA)]
 public sealed class SettingsNavigationSaveTests
 {
+    [OneTimeSetUp]
+    public void RegisterPackUris() => PackScheme.Ensure();
+
+    [Test]
+    public async Task Close_waits_for_the_confirmed_transfer_while_the_dialog_is_busy()
+    {
+        await using var harness = new Harness();
+        var repository = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        var source = new ChannelKey(StreamingPlatform.Twitch, "source");
+        var target = new ChannelKey(StreamingPlatform.Twitch, "target");
+        var viewer = new PlatformUserKey(StreamingPlatform.Twitch, "viewer");
+        repository.TrackMessage(source, viewer, "Alice");
+        var entered = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = harness.Bus.Subscribe<UserPointsTransferred>(async (_, _) =>
+        {
+            entered.SetResult(Environment.CurrentManagedThreadId);
+            await release.Task;
+        });
+        var dialog = new TransferPointsDialogViewModel(
+            repository, new PointsTransferService(repository, harness.Bus), null,
+            new PointTerm(), DispatchProxy.Create<IDialogService, InertProxy>(), PointsTransferSource.ForChannel(source))
+        {
+            SelectedTarget = new(target, "Второй канал"),
+        };
+        var modal = harness.Shell.Modal;
+        var shown = modal.ShowAsync(dialog);
+        var caller = Environment.CurrentManagedThreadId;
+        var transfer = dialog.ExecuteTransferCommand.ExecuteAsync(null);
+        Task<bool> close;
+        try
+        {
+            await Task.WhenAny(entered.Task, transfer);
+            Assert.That(entered.Task.IsCompletedSuccessfully, Is.True);
+            modal.RequestCancel();
+            close = harness.Shell.RequestCloseAsync();
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(await entered.Task, Is.Not.EqualTo(caller));
+                Assert.That(dialog.CanEditOptions, Is.False);
+                Assert.That(dialog.CloseCommand.CanExecute(null), Is.False);
+                Assert.That(shown.IsCompleted, Is.False);
+                Assert.That(close.IsCompleted, Is.False);
+            }
+        }
+        finally
+        {
+            release.SetResult();
+        }
+
+        Assert.That(await close, Is.True);
+        Assert.That(transfer.IsCompletedSuccessfully, Is.True);
+        Assert.That(dialog.HasCompleted, Is.True);
+        Assert.That(dialog.CanCancel, Is.True);
+        dialog.CloseCommand.Execute(null);
+        Assert.That(await shown, Is.True);
+        Assert.That(repository.QuerySlice(StatisticsSlice.ForChannel(source)), Is.Empty);
+        Assert.That(repository.QuerySlice(StatisticsSlice.ForChannel(target)).Single().MessageCount, Is.EqualTo(1UL));
+    }
+
+    [Test]
+    public async Task Close_waits_for_the_stream_history_write_without_blocking_the_caller()
+    {
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var caller = Environment.CurrentManagedThreadId;
+        await using var harness = new Harness(historyFactory: root => new SlowHistory(root, caller, entered, release));
+        var page = harness.History;
+        await page.BoxArtLoading;
+        var row = page.Sessions.Single();
+        var command = page.SetSessionHiddenCommand;
+        harness.Settings.Dirty = true;
+        harness.Prompt.Answer = UnsavedChangesDecision.Stay;
+        Assert.That(await harness.Shell.RequestCloseAsync(), Is.False);
+        Assert.That(command.CanExecute(row), Is.True);
+        harness.Prompt.Answer = UnsavedChangesDecision.Discard;
+
+        var saving = command.ExecuteAsync(row);
+        Task<bool> close;
+        try
+        {
+            Assert.That(await entered.Task, Is.Not.EqualTo(caller));
+            Assert.That(command.CanExecute(row), Is.False);
+            Assert.That(command.ExecuteAsync(row), Is.SameAs(saving));
+            page.RefreshCommand.Execute(null);
+            close = harness.Shell.RequestCloseAsync();
+            Assert.That(close.IsCompleted, Is.False);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.That(await close, Is.True);
+        Assert.That(saving.IsCompletedSuccessfully, Is.True);
+        Assert.That(command.CanExecute(row), Is.False);
+        Assert.That(page.HiddenCount, Is.EqualTo(1));
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public async Task Pending_save_preserves_the_draft_and_the_confirmed_destination(bool saveOnLeave)
@@ -171,6 +273,16 @@ public sealed class SettingsNavigationSaveTests
             Assert.That(shell.StatusText, Is.EqualTo(initialStatus));
             Assert.That(shell.StatusSeverity, Is.EqualTo(initialSeverity));
         });
+    }
+
+    [Test]
+    public async Task Only_frequently_reopened_expensive_pages_keep_their_visual_tree()
+    {
+        await using var harness = new Harness();
+
+        Assert.That(harness.Shell.Sections.Where(section => section.KeepAlive).Select(section => section.Key),
+            Is.EquivalentTo(new[] { SectionKeys.Overview, SectionKeys.Multistream, SectionKeys.Users, SectionKeys.Streams, SectionKeys.Commands }));
+        Assert.That(harness.Shell.FindSectionByKey(SectionKeys.Settings)?.KeepAlive, Is.True);
     }
 
     [Test]
@@ -352,6 +464,42 @@ public sealed class SettingsNavigationSaveTests
         });
     }
 
+    private sealed class SlowHistory : BroadcastHistoryStore
+    {
+        private readonly int _caller;
+        private readonly TaskCompletionSource<int> _entered;
+        private readonly ManualResetEventSlim _release;
+
+        public SlowHistory(string root, int caller, TaskCompletionSource<int> entered, ManualResetEventSlim release)
+            : base(null, Path.Combine(root, "broadcasts.json"), Path.Combine(root, "sessions.json"))
+        {
+            _caller = caller;
+            _entered = entered;
+            _release = release;
+            var start = DateTimeOffset.UtcNow.AddHours(-1);
+            TryAppend(BroadcastRecord.FromTwitchSession(new()
+            {
+                StartedAt = start,
+                EndedAt = start.AddHours(1),
+                Channel = "channel",
+                Game = "Music",
+            }));
+        }
+
+        public override BroadcastVisibilityWriteResult SetHidden(Guid id, bool isHidden)
+        {
+            var thread = Environment.CurrentManagedThreadId;
+            _entered.SetResult(thread);
+            if (thread == _caller)
+            {
+                return BroadcastVisibilityWriteResult.Failed;
+            }
+
+            _release.Wait();
+            return base.SetHidden(id, isHidden);
+        }
+    }
+
     private sealed class Harness : IAsyncDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("poproshayka-settings-navigation-");
@@ -363,7 +511,7 @@ public sealed class SettingsNavigationSaveTests
         private readonly UpdateBannerViewModel _update;
         private readonly OnboardingBannerViewModel _onboarding;
 
-        public Harness(bool includeMultistreamContributors = false)
+        public Harness(bool includeMultistreamContributors = false, Func<string, BroadcastHistoryStore>? historyFactory = null)
         {
             Bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
             var bus = Bus;
@@ -431,7 +579,8 @@ public sealed class SettingsNavigationSaveTests
                 isHeadlessProvider: static () => true);
             var layout = new DashboardLayoutStore(filePath: Path.Combine(_root.FullName, "layout.json"));
             _overview = new([_tile, _chatTile], new DashboardLayoutCoordinator(layout), TimeProvider.System);
-            var history = new BroadcastHistoryStore(null, Path.Combine(_root.FullName, "broadcasts.json"), Path.Combine(_root.FullName, "sessions.json"));
+            var history = historyFactory?.Invoke(_root.FullName)
+                ?? new BroadcastHistoryStore(null, Path.Combine(_root.FullName, "broadcasts.json"), Path.Combine(_root.FullName, "sessions.json"));
             var boxArt = new GameBoxArtProvider(new FakeBoxArtCache(), NullLogger<GameBoxArtProvider>.Instance);
             _history = new(history, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance), store, boxArt, bus);
             _update = new(
@@ -464,6 +613,7 @@ public sealed class SettingsNavigationSaveTests
         public SettingsPageViewModel Settings { get; }
         public MultistreamPageViewModel Multistream { get; }
         public ChatDisplayTileViewModel ChatTile => _chatTile;
+        public StreamHistoryPageViewModel History => _history;
         public ShellViewModel Shell { get; }
 
         public async ValueTask DisposeAsync()

@@ -38,6 +38,12 @@ public sealed partial class BroadcastProfileItemViewModel : ObservableObject
         DriftedPlatformNames = isActive && syncSummary is not null
             ? syncSummary.DriftedPlatforms.Select(p => getPlatformName?.Invoke(p) ?? p.ToString()).ToArray()
             : [];
+        DriftDetails = isActive && syncSummary is not null && syncSummary.DriftReasons.Count > 0
+            ? string.Join(Environment.NewLine, syncSummary.DriftedPlatforms.Select((p, index) =>
+                syncSummary.DriftReasons.TryGetValue(p, out var reason)
+                    ? $"{DriftedPlatformNames[index]} · {reason}"
+                    : $"{DriftedPlatformNames[index]} · Данные отличаются"))
+            : null;
         PendingPlatformNames = isActive && syncSummary is not null
             ? syncSummary.PendingPlatforms.Select(p => getPlatformName?.Invoke(p) ?? p.ToString()).ToArray()
             : [];
@@ -110,6 +116,7 @@ public sealed partial class BroadcastProfileItemViewModel : ObservableObject
     public bool HasNumberPlaceholder { get; }
     public IReadOnlyList<BroadcastProfileTarget> TargetPlatforms { get; }
     public IReadOnlyList<string> DriftedPlatformNames { get; }
+    public string? DriftDetails { get; }
     public IReadOnlyList<string> PendingPlatformNames { get; }
 
     [ObservableProperty]
@@ -138,6 +145,7 @@ public sealed partial class BroadcastProfileItemViewModel : ObservableObject
 
             return SyncState switch
             {
+                BroadcastProfileSyncState.Drifted when DriftDetails is not null => $"Применён. {DriftDetails}",
                 BroadcastProfileSyncState.Drifted when DriftedPlatformNames.Count > 0 =>
                     $"Применён, расходится: {string.Join(", ", DriftedPlatformNames)}",
                 BroadcastProfileSyncState.Drifted => "Применён, расходится с каналом",
@@ -160,6 +168,7 @@ public sealed partial class BroadcastProfileItemViewModel : ObservableObject
 
             return SyncState switch
             {
+                BroadcastProfileSyncState.Drifted when DriftDetails is not null => DriftDetails,
                 BroadcastProfileSyncState.Drifted when DriftedPlatformNames.Count > 0 =>
                     $"Расходится: {string.Join(", ", DriftedPlatformNames)}",
                 BroadcastProfileSyncState.Drifted => "Расходится с каналом",

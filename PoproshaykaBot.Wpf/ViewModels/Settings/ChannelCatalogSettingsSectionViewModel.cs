@@ -282,6 +282,9 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
 
     public bool HasChannels => VisibleChannels.Count > 0;
 
+    public string ActiveChannelName => VisibleChannels.FirstOrDefault(static channel => channel.IsActive)?.DisplayName
+        ?? "не выбран";
+
     internal void SelectActiveChannel()
     {
         var activeId = _catalogStore.GetActiveChannel(SelectedPlatform)?.ChannelId;
@@ -297,6 +300,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         SelectedChannel = activeChannel
             ?? VisibleChannels.FirstOrDefault(channel => channel.IsActive)
             ?? VisibleChannels.FirstOrDefault();
+        OnPropertyChanged(nameof(ActiveChannelName));
     }
 
     public ChannelSwitchModeOption SelectedSwitchModeOption
@@ -595,6 +599,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
 
         _draft.SetActive(item, alreadySaved: _switchCoordinator is not null);
+        OnPropertyChanged(nameof(ActiveChannelName));
 
         RefreshPreselectedNextFlags(item.Platform);
         CommitCatalogChange(applyActive: _switchCoordinator is null, changedPlatform: item.Platform);
@@ -681,6 +686,7 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
             ?? VisibleChannels.FirstOrDefault();
         _obsOutputs.RefreshObsOutputDuplicateWarnings(SelectedPlatform);
         OnPropertyChanged(nameof(HasChannels));
+        OnPropertyChanged(nameof(ActiveChannelName));
         OnPropertyChanged(nameof(VisibleChannelCount));
         OnPropertyChanged(nameof(HasMultipleChannels));
         OnPropertyChanged(nameof(SwitchModeOptions));
@@ -850,8 +856,8 @@ public sealed partial class ChannelCatalogSettingsSectionViewModel : ObservableO
         }
     }
 
-    public string BuildCheckFingerprint(StreamingPlatform platform) =>
-        _roleVerification.BuildCheckFingerprint(platform, _accounts.ListAccounts);
+    public string BuildCheckFingerprint(StreamingPlatform platform, bool includeVerification = true) =>
+        _roleVerification.BuildCheckFingerprint(platform, _accounts.ListAccounts, includeVerification);
 
     public Task<MultistreamStepCheckState> CheckPlatformChannelsAsync(
         StreamingPlatform platform,

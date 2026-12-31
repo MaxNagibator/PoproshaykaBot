@@ -55,6 +55,20 @@ public class YouTubeErrorClassifierTests
         });
     }
 
+    [TestCase(StatusCode.NotFound, YouTubeApiErrorKind.LiveChatEnded, YouTubeApiErrorKind.NotFound)]
+    [TestCase(StatusCode.FailedPrecondition, YouTubeApiErrorKind.LiveChatEnded, YouTubeApiErrorKind.BadRequest)]
+    [TestCase(StatusCode.InvalidArgument, YouTubeApiErrorKind.InvalidPageToken, YouTubeApiErrorKind.BadRequest)]
+    [TestCase(StatusCode.PermissionDenied, YouTubeApiErrorKind.Forbidden, YouTubeApiErrorKind.Forbidden)]
+    public void Bare_stream_status_has_a_method_specific_meaning(StatusCode status,
+        YouTubeApiErrorKind expected, YouTubeApiErrorKind otherMethod)
+    {
+        var empty = new RpcException(new Status(status, ""));
+        Assert.That(YouTubeErrorClassifier.FromRpcException(empty, "StreamList").Kind, Is.EqualTo(expected));
+        Assert.That(YouTubeErrorClassifier.FromRpcException(empty, "Other").Kind, Is.EqualTo(otherMethod));
+        var quota = new RpcException(new Status(status, "quotaExceeded"));
+        Assert.That(YouTubeErrorClassifier.FromRpcException(quota, "StreamList").Kind, Is.EqualTo(YouTubeApiErrorKind.QuotaExceeded));
+    }
+
     [Test]
     public void Classifies_HttpProtocolException_As_TransportUnsupported()
     {

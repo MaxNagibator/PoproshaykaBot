@@ -14,6 +14,18 @@ public sealed class UserStatisticsCatalogDocument
     public List<ChannelUserCounterRecord> ChannelCounters { get; set; } = [];
     public List<UnattributedUserCounterRecord> UnattributedCounters { get; set; } = [];
     public List<AccountLinkGroupRecord> AccountLinks { get; set; } = [];
+
+    internal void ValidateLinkGroups()
+    {
+        var ids = new HashSet<Guid>();
+        foreach (var group in AccountLinks)
+        {
+            if (group.GroupId != Guid.Empty && !ids.Add(group.GroupId))
+            {
+                throw new InvalidDataException($"В каталоге статистики повторяется идентификатор группы аккаунтов {group.GroupId}.");
+            }
+        }
+    }
 }
 
 public sealed class UserStatisticsMigrationState

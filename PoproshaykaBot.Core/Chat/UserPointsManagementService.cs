@@ -161,11 +161,14 @@ public sealed class UserPointsManagementService(
 
     internal static string FormatMessage(string template, string userName, ulong count, PointTerm pointTerm)
     {
-        var signed = (long)count;
-        return MessageTemplate.For(template)
-            .With("username", userName)
-            .With("count", count.ToString())
-            .With("points", $"{FormattingUtils.FormatNumber(count)} {pointTerm.ForCount(signed)}")
-            .Render();
+        return MessageTemplate.For(template).WithValues(GetMessageValues(userName, count, pointTerm)).Render();
     }
+
+    internal static IReadOnlyDictionary<string, string> GetMessageValues(string userName, ulong count, PointTerm pointTerm) =>
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["username"] = userName,
+            ["count"] = count.ToString(),
+            ["points"] = $"{FormattingUtils.FormatNumber(count)} {pointTerm.ForCount((long)count)}",
+        };
 }

@@ -126,12 +126,12 @@ internal sealed class YouTubeChannelAdapter(
         }
 
         var token = await authService.GetAccessTokenAsync(role, normalizedContext, forceRefresh: false, cancellationToken).ConfigureAwait(false);
+        account = accountsStore.Load(role, normalizedContext);
         if (string.IsNullOrWhiteSpace(token))
         {
-            return new(false, null, $"Токен YouTube роли {PlatformAuthRoles.Describe(role)} отсутствует или просрочен.");
+            return ChannelAccessVerification.TokenUnavailable(role, account);
         }
 
-        account = accountsStore.Load(role, normalizedContext);
         if (!YouTubeScopes.ContainsUsableScopes(role, account.StoredScopes))
         {
             return new(false, account.ChannelId, $"Недостаточно прав (scopes) YouTube для роли {PlatformAuthRoles.Describe(role)}.");
@@ -147,7 +147,7 @@ internal sealed class YouTubeChannelAdapter(
 
         try
         {
-            var identity = await identityClient.GetOwnChannelAsync(token, cancellationToken).ConfigureAwait(false);
+            var identity = await identityClient.GetOwnChannelAsync(token, role, cancellationToken).ConfigureAwait(false);
             if (!string.Equals(identity.ChannelId, channel.ChannelId, StringComparison.Ordinal))
             {
                 return new(false, identity.ChannelId, $"Авторизованный аккаунт ведёт канал {identity.ChannelTitle} ({identity.ChannelId}), а не {channel.ChannelId}.");
@@ -158,7 +158,8 @@ internal sealed class YouTubeChannelAdapter(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "Ошибка проверки доступа YouTube для {ChannelId} (контекст {ContextId})", channel.ChannelId, normalizedContext);
-            return new(false, account.ChannelId, StreamingErrorMessages.SafeMessage(ex));
+            return new(false, account.ChannelId, StreamingErrorMessages.SafeMessage(ex),
+                IsInconclusive: ex is not YouTubeOAuthException { IsPermanentRejection: true });
         }
     }
 

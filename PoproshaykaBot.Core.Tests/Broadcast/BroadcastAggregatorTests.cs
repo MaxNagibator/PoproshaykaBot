@@ -140,26 +140,34 @@ public sealed class BroadcastAggregatorTests
         Assert.That(((BroadcastEnded)events[3]).LastPlatform, Is.EqualTo(StreamingPlatform.YouTube));
     }
 
-    [Test]
-    public async Task OfflineStopContinuation_RunsAfterBroadcastEnded()
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task OfflineStopContinuation_RunsAfterAnyBroadcastEnded(bool hasLiveBroadcast)
     {
         var order = new List<string>();
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var subEnded = _eventBus.Subscribe<BroadcastEnded>(_ => order.Add("BroadcastEnded"));
         using var subOffline = _eventBus.Subscribe<StreamWentOffline>((e, _) =>
         {
-            _aggregator.ScheduleOfflineStop(e.Platform, _ =>
+            _aggregator.ScheduleOfflineStop(e, _ =>
             {
                 order.Add($"Stop:{e.Platform}");
                 return Task.CompletedTask;
             });
+            SignalAfterPublish(finished);
             return Task.CompletedTask;
         });
 
-        await _eventBus.PublishAsync(new StreamWentOnline(StreamingPlatform.Twitch, "twitch-chan", null));
-        await _eventBus.PublishAsync(new StreamWentOffline(StreamingPlatform.Twitch, "twitch-chan"));
-        await WaitUntilAsync(() => order.Count == 2);
+        if (hasLiveBroadcast)
+        {
+            await _eventBus.PublishAsync(new StreamWentOnline(StreamingPlatform.Twitch, "twitch-chan", null));
+        }
 
-        Assert.That(order, Is.EqualTo(new[] { "BroadcastEnded", "Stop:Twitch" }));
+        await _eventBus.PublishAsync(new StreamWentOffline(StreamingPlatform.Twitch, "twitch-chan"));
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        string[] expected = hasLiveBroadcast ? ["BroadcastEnded", "Stop:Twitch"] : ["Stop:Twitch"];
+        Assert.That(order, Is.EqualTo(expected));
     }
 
     [Test]
@@ -167,25 +175,72 @@ public sealed class BroadcastAggregatorTests
     {
         var endedCount = 0;
         var stopCount = 0;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var subEnded = _eventBus.Subscribe<BroadcastEnded>(_ => endedCount++);
         using var subOffline = _eventBus.Subscribe<StreamWentOffline>(async (e, ct) =>
         {
-            _aggregator.ScheduleOfflineStop(e.Platform, _ =>
+            _aggregator.ScheduleOfflineStop(e, _ =>
             {
                 stopCount++;
                 return Task.CompletedTask;
             });
+            SignalAfterPublish(finished);
             await _eventBus.PublishAsync(new StreamWentOnline(e.Platform, e.Channel, null), ct);
         });
 
         await _eventBus.PublishAsync(new StreamWentOnline(StreamingPlatform.Twitch, "twitch-chan", null));
         await _eventBus.PublishAsync(new StreamWentOffline(StreamingPlatform.Twitch, "twitch-chan"));
-        await Task.Delay(50);
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.That(endedCount, Is.EqualTo(0));
         Assert.That(stopCount, Is.EqualTo(0));
         Assert.That(_aggregator.IsAnyLive, Is.True);
         Assert.That(_aggregator.IsPlatformLive(StreamingPlatform.Twitch), Is.True);
+    }
+
+    [TestCase(StreamingPlatform.YouTube, "yt-chan")]
+    [TestCase(StreamingPlatform.Twitch, "twitch-chan")]
+    public async Task EarlierOffline_DoesNotCloseStreamWhileLaterOfflineHandlersAreRunning(
+        StreamingPlatform firstPlatform, string firstChannel)
+    {
+        var laterStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var earlierFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var laterFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stops = 0;
+        using var offline = _eventBus.Subscribe<StreamWentOffline>(async (e, ct) =>
+        {
+            if (e.IsCatchUp)
+            {
+                SignalAfterPublish(earlierFinished);
+                await laterStarted.Task;
+                return;
+            }
+
+            _aggregator.ScheduleOfflineStop(e, _ =>
+            {
+                stops++;
+                return Task.CompletedTask;
+            });
+            SignalAfterPublish(laterFinished);
+            laterStarted.SetResult();
+            await earlierFinished.Task;
+            await _eventBus.PublishAsync(new StreamWentOnline(e.Platform, e.Channel, null), ct);
+        });
+
+        await _eventBus.PublishAsync(new StreamWentOnline(StreamingPlatform.Twitch, "twitch-chan", null));
+        if (firstPlatform != StreamingPlatform.Twitch)
+        {
+            await _eventBus.PublishAsync(new StreamWentOnline(firstPlatform, firstChannel, null));
+        }
+
+        var id = _aggregator.CurrentBroadcastId;
+        var earlier = _eventBus.PublishAsync(new StreamWentOffline(firstPlatform, firstChannel, IsCatchUp: true));
+        var later = _eventBus.PublishAsync(new StreamWentOffline(StreamingPlatform.Twitch, "twitch-chan"));
+        await Task.WhenAll(earlier, later, laterFinished.Task).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.That(stops, Is.Zero);
+        Assert.That(_aggregator.CurrentBroadcastId, Is.EqualTo(id));
+        Assert.That(_aggregator.LivePlatforms, Is.EquivalentTo(new[] { StreamingPlatform.Twitch }));
     }
 
     [Test]
@@ -269,6 +324,15 @@ public sealed class BroadcastAggregatorTests
 
         Assert.That(started, Is.Not.Null);
         Assert.That(started!.BroadcastId, Is.EqualTo(draftId));
+    }
+
+    private void SignalAfterPublish(TaskCompletionSource signal)
+    {
+        _eventBus.ContinueAfterPublish(() =>
+        {
+            signal.SetResult();
+            return Task.CompletedTask;
+        });
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

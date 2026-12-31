@@ -58,8 +58,11 @@ public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger, TimeP
     private Task? _receiveTask;
     private long _lastExchangeAtUtcTicks;
     private long _lastEventAtUtcTicks;
+    private long _connectionGeneration;
 
     public event EventHandler<ObsWebSocketEventArgs>? EventReceived;
+
+    public long ConnectionGeneration => Interlocked.Read(ref _connectionGeneration);
 
     public DateTimeOffset? LastExchangeAt
     {
@@ -117,6 +120,7 @@ public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger, TimeP
                 _receiveCts?.Dispose();
                 _socket = socket;
                 _receiveCts = receiveCts;
+                Interlocked.Increment(ref _connectionGeneration);
                 _receiveTask = Task.Run(() => ReceiveLoopAsync(socket, receiveCts.Token), CancellationToken.None);
             }
 
@@ -353,6 +357,7 @@ public sealed class ObsWebSocketClient(ILogger<ObsWebSocketClient> logger, TimeP
             while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
             {
                 var json = await ReceiveTextMessageAsync(socket, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
                 DispatchMessage(json);
             }
         }

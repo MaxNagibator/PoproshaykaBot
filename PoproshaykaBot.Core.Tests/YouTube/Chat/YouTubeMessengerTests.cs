@@ -7,7 +7,10 @@ using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
+using PoproshaykaBot.Core.Tests.Chat;
 using PoproshaykaBot.Core.Tests.Polls;
+using PoproshaykaBot.Core.Tests.Twitch.Helix;
+using PoproshaykaBot.Core.Tests.YouTube.Quota;
 using PoproshaykaBot.Core.Twitch.Chat;
 using PoproshaykaBot.Core.YouTube;
 using PoproshaykaBot.Core.YouTube.Auth;
@@ -118,6 +121,72 @@ public class YouTubeMessengerTests
         await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
     }
 
+    [TestCase(null, ChatDeliveryStatus.Sent)]
+    [TestCase(YouTubeApiErrorKind.LiveChatEnded, ChatDeliveryStatus.ChatUnavailable)]
+    [TestCase(YouTubeApiErrorKind.Forbidden, ChatDeliveryStatus.Rejected)]
+    [TestCase(YouTubeApiErrorKind.Transient, ChatDeliveryStatus.Unconfirmed)]
+    public async Task Addressed_send_uses_the_bound_chat_when_another_channel_is_selected(
+        YouTubeApiErrorKind? error, ChatDeliveryStatus expected)
+    {
+        var channel = new ChannelKey(StreamingPlatform.YouTube, "UCeducation");
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_directory, "channels.json"));
+        catalog.Mutate(data => data.Channels.Add(new()
+        {
+            Platform = channel.Platform,
+            ChannelId = channel.ChannelId,
+            IsConfigured = true,
+            BotAccountId = "UCbot",
+            BotVerifiedSubjectId = "UCbot",
+            BotContextId = "education-bot",
+        }));
+        var accounts = new YouTubeAccountsStore(filePath: Path.Combine(_directory, "youtube-accounts.json"));
+        accounts.UpsertContext(PlatformAuthRole.Bot, "education-bot", "Education", new()
+        {
+            ChannelId = "UCbot",
+            AccessToken = "fixture-token",
+            StoredScopes = [YouTubeScopes.ForceSsl],
+        });
+        _broadcastSource.GetActiveBroadcast(channel).Returns(
+            new YouTubeBroadcastSummary("video-a", channel.ChannelId, "Education", "chat-a", "Live", _clock.GetUtcNow()));
+        _broadcastSource.CurrentBroadcast.Returns(
+            new YouTubeBroadcastSummary("video-b", "UCgame", "Games", "chat-b", "Live", _clock.GetUtcNow()));
+        var requests = new ConcurrentQueue<(string Chat, string? Context)>();
+        var client = new StubSendClient((chat, _, _, _) =>
+        {
+            requests.Enqueue((chat, PlatformAuthRequestOptions.CurrentContextId));
+            if (error is { } kind)
+            {
+                throw new YouTubeApiException(kind, "fixture");
+            }
+
+            return Task.FromResult(new YouTubeInsertMessageResult("sent-id", null));
+        });
+        var metrics = new ChatDeliveryMetrics();
+        using var messenger = CreateMessenger(client, accounts, metrics, catalog);
+        await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
+
+        var unauthorized = messenger.SendTrackedTo(new(new ChannelKey(StreamingPlatform.YouTube, "UCunknown"), "unknown-chat"),
+            "https://youtube.com/@games", ChatSendCategory.EventNotification, null);
+        var stale = messenger.SendTrackedTo(new(channel, "previous-chat"), "https://youtube.com/@games",
+            ChatSendCategory.EventNotification, null);
+        var send = messenger.SendTrackedTo(new(channel, "chat-a"), "https://youtube.com/@games",
+            ChatSendCategory.EventNotification, null);
+        var delivery = await send.Delivery!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(unauthorized.EnqueueResult, Is.EqualTo(ChatEnqueueResult.AuthorizationRequired));
+            Assert.That(stale.EnqueueResult, Is.EqualTo(ChatEnqueueResult.NotConnected));
+            Assert.That(delivery.DeliveryStatus, Is.EqualTo(expected));
+            Assert.That(requests, Is.EqualTo(new[] { ("chat-a", "education-bot") }));
+            Assert.That(metrics.Capture([StreamingPlatform.YouTube]).Single(),
+                Is.EqualTo(new ChatDeliveryCounts(StreamingPlatform.YouTube, 2, 1,
+                    expected == ChatDeliveryStatus.Sent ? 1 : 0, expected == ChatDeliveryStatus.Sent ? 0 : 1)));
+        }
+
+        await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
+    }
+
     [TestCase(YouTubeApiErrorKind.Unauthorized, ChatDeliveryStatus.AuthorizationRequired)]
     [TestCase(YouTubeApiErrorKind.Forbidden, ChatDeliveryStatus.Rejected)]
     [TestCase(YouTubeApiErrorKind.Transient, ChatDeliveryStatus.Unconfirmed)]
@@ -221,6 +290,235 @@ public class YouTubeMessengerTests
     }
 
     [Test]
+    [Category("YouTubeQuotaBench")]
+    public async Task Replayed_reply_is_sent_once_but_another_message_or_another_answer_is_not_suppressed()
+    {
+        var sent = new ConcurrentQueue<string>();
+        using var messenger = CreateMessenger(new StubSendClient((_, text, _, _) =>
+        {
+            sent.Enqueue(text);
+            return Task.FromResult(new YouTubeInsertMessageResult($"id-{sent.Count}", _clock.GetUtcNow()));
+        }));
+        await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
+        messenger.Reply("m-1", "Alice", "A");
+        messenger.Reply("m-1", "Alice", "A");
+        messenger.Reply("m-1", "Alice", "B");
+        messenger.Reply("m-2", "Alice", "A");
+        await WaitAndAdvanceUntilAsync(() => sent.Count >= 3);
+        await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
+        Assert.That(sent.ToArray(), Is.EqualTo(new[] { "@Alice A", "@Alice B", "@Alice A" }));
+        Assert.That(_quotaGovernor.CaptureDiagnostics().DuplicateWrites, Is.EqualTo(1));
+        await YouTubeQuotaBenchTests.ReportAsync("Четыре ответа, один повтор", "Текущий", sent.Count,
+            sent.Count * YouTubeQuotaCosts.ChatSendUnits, sent.Count, period: "Эпизод");
+    }
+
+    [TestCase(12, 3, 2)]
+    [TestCase(120, 1, 0)]
+    [Category("YouTubeQuotaBench")]
+    public async Task Rate_limited_outgoing_queue_respects_the_server_window_and_the_original_expiry(
+        int seconds, int expectedCalls, int expectedSent)
+    {
+        DateTimeOffset? retryAt = null;
+        using var handler = new StubHttpMessageHandler
+        {
+            Responder = _ =>
+            {
+                var now = _clock.GetUtcNow();
+                retryAt ??= now.AddSeconds(seconds);
+                return now < retryAt
+                    ? new(System.Net.HttpStatusCode.TooManyRequests) { Headers = { RetryAfter = new(retryAt.Value) } }
+                    : new(System.Net.HttpStatusCode.OK) { Content = new StringContent("{\"id\":\"sent\"}") };
+            },
+        };
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(YouTubeEndpoints.BotApiHttpClient).Returns(_ =>
+            new HttpClient(handler, disposeHandler: false) { BaseAddress = YouTubeEndpoints.RestApiBaseUri });
+        var metrics = new ChatDeliveryMetrics();
+        using var messenger = CreateMessenger(new YouTubeRestLiveChatSendClient(factory, _quotaGovernor), metrics: metrics);
+        await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
+        var first = messenger.SendTracked("first", ChatSendCategory.CommandReply).Delivery!;
+        var second = messenger.SendTracked("second", ChatSendCategory.CommandReply).Delivery!;
+        await WaitAndAdvanceUntilAsync(() => first.IsCompleted && second.IsCompleted);
+        await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
+        var deliveries = await Task.WhenAll(first, second);
+        var calls = handler.Requests.Count;
+        var quota = _quotaGovernor.CaptureDiagnostics();
+        await YouTubeQuotaBenchTests.ReportAsync($"Два ответа, Retry-After {seconds} с", "Текущий", calls, quota.CommittedUnits,
+            deliveries.Sum(result => result.SentParts), period: "Эпизод");
+        Assert.That(calls, Is.EqualTo(expectedCalls));
+        Assert.That(quota.CommittedUnits, Is.EqualTo(expectedCalls * YouTubeQuotaCosts.ChatSendUnits));
+        Assert.That(quota.SendRetryAfterResponses, Is.EqualTo(1));
+        Assert.That(quota.SendsExpiringBeforeRetry, Is.EqualTo(2 - expectedSent));
+        Assert.That(deliveries.Select(result => result.DeliveryStatus),
+            Is.All.EqualTo(expectedSent > 0 ? ChatDeliveryStatus.Sent : ChatDeliveryStatus.Rejected));
+        Assert.That(metrics.Capture([StreamingPlatform.YouTube]).Single(),
+            Is.EqualTo(new ChatDeliveryCounts(StreamingPlatform.YouTube, 0, 2, expectedSent, 2 - expectedSent)));
+        if (expectedSent > 0)
+        {
+            Assert.That(handler.RequestBodies[1], Does.Contain("first"));
+            Assert.That(handler.RequestBodies[2], Does.Contain("second"));
+        }
+    }
+
+    [TestCase(0, 2, 4)]
+    [TestCase(3, 3, 4)]
+    [Category("YouTubeQuotaBench")]
+    public async Task Rate_limit_retries_stay_bounded_and_keep_the_longer_backoff(int header, int firstWait, int secondWait)
+    {
+        var attempts = new List<DateTimeOffset>();
+        var client = new StubSendClient((_, _, _, _) =>
+        {
+            attempts.Add(_clock.GetUtcNow());
+            throw new YouTubeApiException(YouTubeApiErrorKind.RateLimitExceeded, "429")
+            {
+                RetryAfter = header == 0 ? null : new(TimeSpan.FromSeconds(header)),
+            };
+        });
+        using var messenger = CreateMessenger(client);
+        await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
+        var result = messenger.SendTracked("first", ChatSendCategory.CommandReply).Delivery!;
+        await WaitAndAdvanceUntilAsync(() => result.IsCompleted);
+        await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
+        Assert.That((await result).DeliveryStatus, Is.EqualTo(ChatDeliveryStatus.Rejected));
+        Assert.That(attempts, Has.Count.EqualTo(3));
+        Assert.That(attempts[1] - attempts[0], Is.GreaterThanOrEqualTo(TimeSpan.FromSeconds(firstWait)));
+        Assert.That(attempts[2] - attempts[1], Is.GreaterThanOrEqualTo(TimeSpan.FromSeconds(secondWait)));
+        Assert.That(_quotaGovernor.CaptureDiagnostics().SendRetryAfterResponses, Is.EqualTo(header == 0 ? 0 : 3));
+    }
+
+    [Test]
+    [Category("YouTubeQuotaBench")]
+    public async Task Uncertain_post_is_not_replayed_but_subsequent_writes_respect_retry_after()
+    {
+        var attempts = new List<(string Text, DateTimeOffset At)>();
+        var client = new StubSendClient((_, text, _, _) =>
+        {
+            attempts.Add((text, _clock.GetUtcNow()));
+            if (attempts.Count == 1)
+            {
+                throw new YouTubeApiException(YouTubeApiErrorKind.Transient, "503")
+                {
+                    RetryAfter = new(TimeSpan.FromSeconds(12)),
+                };
+            }
+            return Task.FromResult(new YouTubeInsertMessageResult("sent", _clock.GetUtcNow()));
+        });
+        using var messenger = CreateMessenger(client);
+        await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
+        var first = messenger.SendTracked("first", ChatSendCategory.CommandReply).Delivery!;
+        var second = messenger.SendTracked("second", ChatSendCategory.CommandReply).Delivery!;
+        await WaitAndAdvanceUntilAsync(() => first.IsCompleted && second.IsCompleted);
+        await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
+        Assert.That((await first).DeliveryStatus, Is.EqualTo(ChatDeliveryStatus.Unconfirmed));
+        Assert.That((await second).DeliveryStatus, Is.EqualTo(ChatDeliveryStatus.Sent));
+        Assert.That(attempts.Select(a => a.Text), Is.EqualTo(new[] { "first", "second" }));
+        Assert.That(attempts[1].At - attempts[0].At, Is.GreaterThanOrEqualTo(TimeSpan.FromSeconds(12)));
+        Assert.That(_quotaGovernor.CaptureDiagnostics().SendRetryAfterResponses, Is.EqualTo(1));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    [Category("YouTubeQuotaBench")]
+    public async Task Waiting_for_one_destination_does_not_hold_another_or_replay_the_first_part(bool changeChat)
+    {
+        var accounts = new YouTubeAccountsStore(filePath: Path.Combine(_directory, "retry-accounts.json"));
+        accounts.UpsertContext(PlatformAuthRole.Bot, "selected", "Selected", new()
+        {
+            ChannelId = "UCselected", AccessToken = "fixture-token", StoredScopes = [YouTubeScopes.ForceSsl],
+        });
+        var attempts = new ConcurrentQueue<(string Text, DateTimeOffset At)>();
+        var text = new string('x', 200) + "tail";
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new StubSendClient((_, chunk, _, _) =>
+        {
+            attempts.Enqueue((chunk, _clock.GetUtcNow()));
+            if (attempts.Count == 2)
+            {
+                blocked.SetResult();
+                throw new YouTubeApiException(YouTubeApiErrorKind.RateLimitExceeded, "429")
+                {
+                    RetryAfter = new(TimeSpan.FromSeconds(15)),
+                };
+            }
+            return Task.FromResult(new YouTubeInsertMessageResult($"out-{attempts.Count}", _clock.GetUtcNow()));
+        });
+        using var messenger = CreateMessenger(client, accounts);
+        await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
+        var first = messenger.SendTracked(text, ChatSendCategory.CommandReply).Delivery!;
+        await WaitAndAdvanceUntilAsync(() => blocked.Task.IsCompleted && messenger.QueueLength == 1);
+        Task<ChatAccountSendResult> other;
+        if (changeChat)
+        {
+            _broadcastSource.CurrentBroadcast.Returns(_broadcastSource.CurrentBroadcast! with { LiveChatId = "other-chat" });
+            other = messenger.SendTracked("other", ChatSendCategory.CommandReply).Delivery!;
+        }
+        else
+        {
+            other = messenger.SendAsAsync(new("UCselected", PlatformAuthRole.Bot, "selected"), "vid-1", "other");
+        }
+
+        await WaitAndAdvanceUntilAsync(() => other.IsCompleted && first.IsCompleted);
+        var firstResult = await first;
+        Assert.That((await other).DeliveryStatus, Is.EqualTo(ChatDeliveryStatus.Sent));
+        Assert.That(firstResult.DeliveryStatus, Is.EqualTo(changeChat ? ChatDeliveryStatus.ChatUnavailable : ChatDeliveryStatus.Sent));
+        Assert.That(firstResult.SentParts, Is.EqualTo(changeChat ? 1 : 2));
+        var actual = attempts.ToArray();
+        Assert.That(actual.Select(a => a.Text), Is.EqualTo(changeChat
+            ? new[] { new string('x', 200), "tail", "other" } : new[] { new string('x', 200), "tail", "other", "tail" }));
+        Assert.That(actual[2].At - actual[1].At, Is.LessThan(TimeSpan.FromSeconds(15)));
+        if (!changeChat)
+        {
+            Assert.That(actual[3].At - actual[1].At, Is.GreaterThanOrEqualTo(TimeSpan.FromSeconds(15)));
+        }
+        await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    [Category("YouTubeQuotaBench")]
+    public async Task Deferred_queue_remains_bounded_and_closes_all_tracked_sends_on_dispose(bool fillInFlight)
+    {
+        var attempts = 0;
+        var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new StubSendClient(async (_, _, _, ct) =>
+        {
+            Interlocked.Increment(ref attempts);
+            await response.Task.WaitAsync(ct);
+            throw new YouTubeApiException(YouTubeApiErrorKind.RateLimitExceeded, "429")
+            {
+                RetryAfter = new(TimeSpan.FromSeconds(45)),
+            };
+        });
+        using var messenger = CreateMessenger(client);
+        await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
+        var deliveries = new List<Task<ChatAccountSendResult>>
+        {
+            messenger.SendTracked("first", ChatSendCategory.CommandReply).Delivery!,
+        };
+        await WaitAndAdvanceUntilAsync(() => Volatile.Read(ref attempts) > 0);
+        if (!fillInFlight)
+        {
+            response.SetResult();
+            await WaitAndAdvanceUntilAsync(() => messenger.QueueLength == 1);
+        }
+        while (deliveries.Count < YouTubeMessenger.QueueCapacity)
+        {
+            deliveries.Add(messenger.SendTracked("next", ChatSendCategory.CommandReply).Delivery!);
+        }
+        Assert.That(messenger.Send("overflow"), Is.EqualTo(ChatEnqueueResult.QueueFull));
+        if (fillInFlight)
+        {
+            response.SetResult();
+            await WaitAndAdvanceUntilAsync(() => messenger.QueueLength == YouTubeMessenger.QueueCapacity);
+        }
+        messenger.Dispose();
+        var results = await Task.WhenAll(deliveries);
+        Assert.That(results.Select(result => result.DeliveryStatus), Is.All.EqualTo(ChatDeliveryStatus.QueueClosed));
+        Assert.That(messenger.QueueLength, Is.Zero);
+        Assert.That(attempts, Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task Reply_Avoids_Duplicate_Mention_And_Whisper_Falls_Back_To_Mention()
     {
         var texts = new ConcurrentQueue<string>();
@@ -242,7 +540,7 @@ public class YouTubeMessengerTests
         await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
 
         messenger.Reply("m-1", "Alice", "Добро пожаловать, Alice!", category: ChatSendCategory.Greeting);
-        await WaitAndAdvanceUntilAsync(() => texts.Count >= 1);
+        await WaitAndAdvanceUntilAsync(() => !texts.IsEmpty);
         messenger.Reply("m-2", "Bob", "Рады видеть на стриме!", category: ChatSendCategory.Greeting);
         await WaitAndAdvanceUntilAsync(() => texts.Count >= 2);
         messenger.Whisper("u-3", "m-3", "Carol", "Твой ранг: Новичок", new CommandResponseMark("ранг", CommandResponseTarget.Whisper), ChatSendCategory.CommandReply);
@@ -369,21 +667,50 @@ public class YouTubeMessengerTests
         Assert.That(calls, Is.EqualTo(1), "Просроченные и относящиеся к старому liveChatId элементы не должны отправляться");
     }
 
+    [TestCaseSource(typeof(ChatParityCases), nameof(ChatParityCases.Messages))]
+    public async Task OutboundChat_ForwardsEachMessageToYouTube(string first, string second, string third)
+    {
+        var texts = new[] { first, second, third };
+        var sent = new ConcurrentQueue<string>();
+        using var messenger = CreateMessenger(new StubSendClient((_, text, _, _) =>
+        {
+            sent.Enqueue(text);
+            return Task.FromResult(new YouTubeInsertMessageResult($"id-{sent.Count}", _clock.GetUtcNow()));
+        }));
+        var progress = new Progress<string>();
+        await messenger.StartAsync(progress, CancellationToken.None);
+        var deliveries = texts.Select(text => messenger.SendTracked(text, ChatSendCategory.ScheduledBroadcast).Delivery!).ToArray();
+        await WaitAndAdvanceUntilAsync(() => deliveries.All(task => task.IsCompleted));
+        await messenger.StopAsync(progress, CancellationToken.None);
+        foreach (var delivery in deliveries)
+        {
+            Assert.That((await delivery).DeliveryStatus, Is.EqualTo(ChatDeliveryStatus.Sent));
+        }
+
+        Assert.That(sent, Is.EqualTo(texts));
+    }
+
     [Test]
     public async Task TrackedBroadcast_ConfirmsOnlyAfterYouTubeAcceptsMessage()
     {
         var response = new TaskCompletionSource<YouTubeInsertMessageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var messenger = CreateMessenger(new StubSendClient((_, _, _, _) => response.Task));
+        var metrics = new ChatDeliveryMetrics();
+        using var messenger = CreateMessenger(new StubSendClient((_, _, _, _) => response.Task), metrics: metrics);
         var progress = new Progress<string>();
         await messenger.StartAsync(progress, CancellationToken.None);
+        Assert.That(messenger.Send(string.Empty), Is.EqualTo(ChatEnqueueResult.EmptyMessage));
         var receipt = messenger.SendTracked("рассылка", ChatSendCategory.ScheduledBroadcast);
 
         Assert.That(receipt.EnqueueResult, Is.EqualTo(ChatEnqueueResult.Queued));
         Assert.That(receipt.Delivery!.IsCompleted, Is.False);
+        Assert.That(metrics.Capture([StreamingPlatform.YouTube]).Single(),
+            Is.EqualTo(new ChatDeliveryCounts(StreamingPlatform.YouTube, 1, 1, 0, 0)));
         response.SetResult(new("confirmed-id", _clock.GetUtcNow()));
 
         var delivery = await receipt.Delivery.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.That(delivery, Is.EqualTo(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent, 1)));
+        Assert.That(metrics.Capture([StreamingPlatform.YouTube]).Single(),
+            Is.EqualTo(new ChatDeliveryCounts(StreamingPlatform.YouTube, 1, 1, 1, 0)));
         await messenger.StopAsync(progress, CancellationToken.None);
     }
 
@@ -575,7 +902,7 @@ public class YouTubeMessengerTests
 
         public ValueTask<string?> GetAccessTokenAsync(
             PlatformAuthRole role, string? contextId, bool forceRefresh = false, CancellationToken ct = default) =>
-            ValueTask.FromResult(tokens.FirstOrDefault(t => t.Role == role && t.ContextId == contextId).Token);
+            ValueTask.FromResult<string?>(tokens.FirstOrDefault(t => t.Role == role && t.ContextId == contextId).Token);
 
         public bool HasUsableAccessToken(PlatformAuthRole role) => true;
 
@@ -605,7 +932,9 @@ public class YouTubeMessengerTests
         Assert.That(condition(), Is.True, "Ожидание завершения отправки с продвижением ManualTimeProvider истекло");
     }
 
-    private YouTubeMessenger CreateMessenger(IYouTubeLiveChatSendClient sendClient, YouTubeAccountsStore? accountsStore = null)
+    private YouTubeMessenger CreateMessenger(
+        IYouTubeLiveChatSendClient sendClient, YouTubeAccountsStore? accountsStore = null,
+        ChatDeliveryMetrics? metrics = null, ChannelCatalogStore? catalog = null)
     {
         return new YouTubeMessenger(
             sendClient,
@@ -616,7 +945,9 @@ public class YouTubeMessengerTests
             _responseTracker,
             _clock,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<YouTubeMessenger>.Instance,
-            accountsStore: accountsStore);
+            accountsStore: accountsStore,
+            deliveryMetrics: metrics,
+            channelCatalog: catalog);
     }
 
     private sealed class StubSendClient(

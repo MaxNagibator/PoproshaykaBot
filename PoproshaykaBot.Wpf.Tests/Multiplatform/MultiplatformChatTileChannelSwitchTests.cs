@@ -40,10 +40,11 @@ internal sealed class MultiplatformChatTileChannelSwitchTests
             });
 
             var historySettings = new StaticChatHistorySettingsProvider(new ChatSettings { ShowHistoryInApp = true });
-            using var history = new ChatHistoryManager(settings, bus, historySettings, channelCatalogStore: catalog);
+            var clock = new Support.ManualTimeProvider();
+            using var history = new ChatHistoryManager(settings, bus, historySettings, timeProvider: clock, channelCatalogStore: catalog);
             using var tile = new MultiplatformChatTileViewModel(history, bus, historySettings);
 
-            var t0 = new DateTime(2026, 11, 21, 16, 0, 0, DateTimeKind.Utc);
+            var t0 = clock.GetUtcNow().UtcDateTime.AddMinutes(-1);
             var msgA = new ChatMessageData
             {
                 Platform = StreamingPlatform.Twitch,

@@ -359,7 +359,8 @@
                       CommandParameter="{Binding}"
                       CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource Mode=FindAncestor, AncestorType={x:Type ContextMenu}}}" />
             <MenuItem Header="{Binding HiddenMenuCaption}"
-                      Click="OnSessionHiddenClick" />
+                      Command="{Binding SetHiddenCommand}"
+                      CommandParameter="{Binding}" />
         </ContextMenu>
 
         <Style x:Key="SessionRow"
@@ -372,12 +373,41 @@
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsHidden}"
                              Value="True">
-                    <Setter Property="Opacity"
-                            Value="0.55" />
                     <Setter Property="ToolTip"
                             Value="{Binding HiddenHint}" />
                 </DataTrigger>
             </Style.Triggers>
+        </Style>
+
+        <Style x:Key="StreamTitleColumn" TargetType="ColumnDefinition">
+            <Setter Property="Width" Value="2*" />
+            <Setter Property="MinWidth" Value="72" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding TableColumnVisibility[2], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}" Value="Collapsed">
+                    <Setter Property="MinWidth" Value="0" />
+                    <Setter Property="Width" Value="0" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="StreamGameColumn" TargetType="ColumnDefinition">
+            <Setter Property="Width" Value="*" />
+            <Setter Property="MinWidth" Value="72" />
+            <Setter Property="MaxWidth" Value="260" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding TableColumnVisibility[3], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}" Value="Collapsed">
+                    <Setter Property="MinWidth" Value="0" />
+                    <Setter Property="Width" Value="0" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="HiddenSessionLabel"
+               TargetType="TextBlock"
+               BasedOn="{StaticResource TextBlock.Subtle}">
+            <Setter Property="Text" Value="Убран из статистики" />
+            <Setter Property="Foreground" Value="{DynamicResource Fg.Secondary}" />
+            <Setter Property="Visibility" Value="{Binding IsHidden, Converter={StaticResource BoolToVisibility}}" />
         </Style>
 
         <DataTemplate x:Key="SessionRowTemplate">
@@ -387,11 +417,8 @@
                                       SharedSizeGroup="StreamStart" />
                     <ColumnDefinition Width="Auto"
                                       SharedSizeGroup="StreamDuration" />
-                    <ColumnDefinition Width="2*"
-                                      MinWidth="72" />
-                    <ColumnDefinition Width="*"
-                                      MinWidth="72"
-                                      MaxWidth="260" />
+                    <ColumnDefinition Style="{StaticResource StreamTitleColumn}" />
+                    <ColumnDefinition Style="{StaticResource StreamGameColumn}" />
                     <ColumnDefinition Width="Auto"
                                       SharedSizeGroup="StreamMessages" />
                     <ColumnDefinition Width="Auto"
@@ -402,18 +429,24 @@
                                       SharedSizeGroup="StreamAverage" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Column="0"
-                           Style="{StaticResource MonoCell}"
-                           Margin="10,0,10,0"
-                           Text="{Binding StartedAtFormatted}" />
+                <StackPanel Grid.Column="0"
+                            Margin="10,0,10,0"
+                            VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource MonoCell}"
+                               Margin="0"
+                               Text="{Binding StartedAtFormatted}" />
+                    <TextBlock Style="{StaticResource HiddenSessionLabel}" />
+                </StackPanel>
 
                 <TextBlock Grid.Column="1"
                            Style="{StaticResource RightCell}"
+                           Visibility="{Binding TableColumnVisibility[1], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                            Margin="10,0,8,0"
                            Text="{Binding DurationFormatted}" />
 
                 <DockPanel Grid.Column="2"
-                           Margin="10,0,10,0">
+                           Margin="10,0,10,0"
+                           Visibility="{Binding TableColumnVisibility[2], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}">
                     <ItemsControl DockPanel.Dock="Left"
                                   ItemsSource="{Binding Platforms}"
                                   Focusable="False"
@@ -440,6 +473,7 @@
                 </DockPanel>
 
                 <ContentPresenter Grid.Column="3"
+                                  Visibility="{Binding TableColumnVisibility[3], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                                   Margin="10,0,10,0"
                                   VerticalAlignment="Center"
                                   Content="{Binding}"
@@ -447,21 +481,25 @@
 
                 <TextBlock Grid.Column="4"
                            Style="{StaticResource NumericCell}"
+                           Visibility="{Binding TableColumnVisibility[4], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                            Margin="10,0,8,0"
                            Text="{Binding MessageCountFormatted}" />
 
                 <TextBlock Grid.Column="5"
                            Style="{StaticResource NumericCell}"
+                           Visibility="{Binding TableColumnVisibility[5], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                            Margin="10,0,8,0"
                            Text="{Binding ChatterCountFormatted}" />
 
                 <TextBlock Grid.Column="6"
                            Style="{StaticResource NumericCell}"
+                           Visibility="{Binding TableColumnVisibility[6], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                            Margin="10,0,8,0"
                            Text="{Binding PeakViewersFormatted}" />
 
                 <TextBlock Grid.Column="7"
                            Style="{StaticResource NumericCell}"
+                           Visibility="{Binding TableColumnVisibility[7], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                            Margin="10,0,8,0"
                            Text="{Binding AverageViewersFormatted}" />
             </Grid>
@@ -700,6 +738,8 @@
                     Value="{Binding Hint}" />
             <Setter Property="AutomationProperties.Name"
                     Value="{Binding Hint}" />
+            <EventSetter Event="PreviewMouseLeftButtonDown"
+                         Handler="OnChatterRowPressed" />
             <EventSetter Event="MouseLeftButtonUp"
                          Handler="OnChatterRowActivated" />
             <EventSetter Event="KeyDown"
@@ -861,8 +901,6 @@
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsHidden}"
                              Value="True">
-                    <Setter Property="Opacity"
-                            Value="0.55" />
                     <Setter Property="ToolTip"
                             Value="{Binding HiddenHint}" />
                 </DataTrigger>
@@ -920,6 +958,7 @@
 
                     <TextBlock Style="{StaticResource StatLabel}"
                                Text="{Binding CardMetaText}" />
+                    <TextBlock Style="{StaticResource HiddenSessionLabel}" />
 
                     <TextBlock Style="{StaticResource StatLabel}"
                                TextTrimming="CharacterEllipsis"
@@ -1303,13 +1342,25 @@
                 </Button>
 
                 <Button x:Name="SortMenuButton"
-                        Style="{StaticResource Button.Icon}"
                         Click="OnSortMenuClick"
                         VerticalAlignment="Center"
                         Margin="0,0,6,4"
                         AutomationProperties.Name="{Binding SortCaption}"
-                        ToolTip="{Binding SortCaption}"
-                        Visibility="{Binding IsCardsView, Converter={StaticResource BoolToVisibility}}">
+                        ToolTip="{Binding SortCaption}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource Button.Icon}">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsCardsView}" Value="False" />
+                                        <Condition Binding="{Binding TableDetailsCaption, RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}" Value="" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
                     <iconPacks:PackIconLucide Kind="{x:Static iconPacks:PackIconLucideKind.ArrowUpDown}"
                                               Width="14"
                                               Height="14" />
@@ -1681,6 +1732,8 @@
                         Visibility="{Binding HasTrend, Converter={StaticResource BoolToVisibility}}" />
 
                 <ListBox x:Name="SessionCards"
+                         infrastructure:ListBoundaryNavigation.IsEnabled="True"
+                         infrastructure:ListInsertionAnchor.IsEnabled="True"
                          Grid.Row="4"
                          BorderThickness="0"
                          Background="Transparent"
@@ -1718,11 +1771,8 @@
                                               SharedSizeGroup="StreamStart" />
                             <ColumnDefinition Width="Auto"
                                               SharedSizeGroup="StreamDuration" />
-                            <ColumnDefinition Width="2*"
-                                              MinWidth="72" />
-                            <ColumnDefinition Width="*"
-                                              MinWidth="72"
-                                              MaxWidth="260" />
+                            <ColumnDefinition Style="{StaticResource StreamTitleColumn}" />
+                            <ColumnDefinition Style="{StaticResource StreamGameColumn}" />
                             <ColumnDefinition Width="Auto"
                                               SharedSizeGroup="StreamMessages" />
                             <ColumnDefinition Width="Auto"
@@ -1753,6 +1803,7 @@
                                 Margin="2,0,0,0"
                                 Command="{Binding SortByColumnCommand}"
                                 CommandParameter="{x:Static vm:StreamSortKey.Duration}"
+                                Visibility="{Binding TableColumnVisibility[1], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                                 AutomationProperties.Name="Сортировать по длительности эфира">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Эфир" />
@@ -1767,6 +1818,7 @@
                                 Margin="2,0,0,0"
                                 Command="{Binding SortByColumnCommand}"
                                 CommandParameter="{x:Static vm:StreamSortKey.Title}"
+                                Visibility="{Binding TableColumnVisibility[2], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                                 AutomationProperties.Name="Сортировать по названию стрима">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Стрим" />
@@ -1781,6 +1833,7 @@
                                 Margin="2,0,0,0"
                                 Command="{Binding SortByColumnCommand}"
                                 CommandParameter="{x:Static vm:StreamSortKey.Game}"
+                                Visibility="{Binding TableColumnVisibility[3], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                                 AutomationProperties.Name="Сортировать по игре">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Игра" />
@@ -1795,6 +1848,7 @@
                                 Margin="2,0,0,0"
                                 Command="{Binding SortByColumnCommand}"
                                 CommandParameter="{x:Static vm:StreamSortKey.Messages}"
+                                Visibility="{Binding TableColumnVisibility[4], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                                 AutomationProperties.Name="Сортировать по сообщениям"
                                 ToolTip="Сообщения">
                             <StackPanel Orientation="Horizontal">
@@ -1810,6 +1864,7 @@
                                 Margin="2,0,0,0"
                                 Command="{Binding SortByColumnCommand}"
                                 CommandParameter="{x:Static vm:StreamSortKey.Chatters}"
+                                Visibility="{Binding TableColumnVisibility[5], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                                 AutomationProperties.Name="Сортировать по чаттерам">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Чаттеры" />
@@ -1824,6 +1879,7 @@
                                 Margin="2,0,0,0"
                                 Command="{Binding SortByColumnCommand}"
                                 CommandParameter="{x:Static vm:StreamSortKey.PeakViewers}"
+                                Visibility="{Binding TableColumnVisibility[6], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                                 AutomationProperties.Name="Сортировать по пику зрителей"
                                 ToolTip="Пик зрителей">
                             <StackPanel Orientation="Horizontal">
@@ -1839,6 +1895,7 @@
                                 Margin="2,0,0,0"
                                 Command="{Binding SortByColumnCommand}"
                                 CommandParameter="{x:Static vm:StreamSortKey.AverageViewers}"
+                                Visibility="{Binding TableColumnVisibility[7], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
                                 AutomationProperties.Name="Сортировать по средним зрителям"
                                 ToolTip="Средние зрители">
                             <StackPanel Orientation="Horizontal">
@@ -1849,12 +1906,21 @@
                         </Button>
                     </Grid>
 
-                    <Border Grid.Row="1"
-                            Height="1"
-                            Background="{DynamicResource Border.Subtle}" />
+                    <StackPanel Grid.Row="1">
+                        <TextBlock Style="{StaticResource TextBlock.Subtle}"
+                                   Margin="12,0,12,4"
+                                   Text="{Binding TableDetailsCaption, RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding Text, RelativeSource={RelativeSource Self}, Converter={StaticResource NullToVisibility}}" />
+                        <Border Height="1"
+                                Background="{DynamicResource Border.Subtle}" />
+                    </StackPanel>
 
                     <ListBox x:Name="SessionsList"
+                             infrastructure:ListBoundaryNavigation.IsEnabled="True"
+                             infrastructure:ListInsertionAnchor.IsEnabled="True"
                              Grid.Row="2"
+                             VirtualizingPanel.CacheLength="0"
                              AutomationProperties.Name="Список сессий стрима"
                              SelectionMode="Single"
                              ItemContainerStyle="{StaticResource SessionRow}"
@@ -1893,6 +1959,7 @@
         </Border>
 
         <GridSplitter x:Name="LayoutSplitter"
+                      AutomationProperties.Name="Размер списка и подробностей стримов"
                       Grid.Row="2"
                       ResizeDirection="Rows"
                       Height="8"
@@ -2003,7 +2070,76 @@
                                            MinHeight="80" />
                         </Grid.RowDefinitions>
 
-                        <controls:CardColumnsPanel Grid.Row="0"
+                        <StackPanel Grid.Row="0">
+                        <WrapPanel Margin="0,6,0,0"
+                                   Visibility="{Binding TableDetailsCaption, RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}, Converter={StaticResource NullToVisibility}}">
+                            <TextBlock Text="{Binding SelectedRow.DurationFormatted, StringFormat='Длительность: {0}'}"
+                                       Margin="0,0,12,4">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Subtle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding TableColumnVisibility[1], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}" Value="Collapsed">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding SelectedRow.MessageCountFormatted, StringFormat='Сообщения: {0}'}"
+                                       Margin="0,0,12,4">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Subtle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding TableColumnVisibility[4], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}" Value="Collapsed">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding SelectedRow.ChatterCountFormatted, StringFormat='Чаттеры: {0}'}"
+                                       Margin="0,0,12,4">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Subtle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding TableColumnVisibility[5], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}" Value="Collapsed">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding SelectedRow.PeakViewersFormatted, StringFormat='Пик: {0}'}"
+                                       Margin="0,0,12,4">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Subtle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding TableColumnVisibility[6], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}" Value="Collapsed">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding SelectedRow.AverageViewersFormatted, StringFormat='В среднем: {0}'}"
+                                       Margin="0,0,12,4">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Subtle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding TableColumnVisibility[7], RelativeSource={RelativeSource AncestorType=views:StreamHistoryPageView}}" Value="Collapsed">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </WrapPanel>
+                        <controls:CardColumnsPanel
                                                    MinColumnWidth="136"
                                                    Spacing="8"
                                                    Margin="0,12,0,0"
@@ -2048,6 +2184,7 @@
                                            Text="{Binding DetailAverageViewersDelta}" />
                             </StackPanel>
                         </controls:CardColumnsPanel>
+                        </StackPanel>
 
                         <ItemsControl Grid.Row="1"
                                       Margin="0,12,0,0"
@@ -2194,6 +2331,7 @@
                             </Grid>
 
                             <GridSplitter x:Name="DetailSplitter"
+                                          AutomationProperties.Name="Размер списков сегментов и чаттеров"
                                           Grid.Column="1"
                                           ResizeDirection="Columns"
                                           PreviewMouseLeftButtonDown="OnDetailSplitterMouseDown"

@@ -190,7 +190,7 @@ public sealed class BotLifecycleAutomationHandler :
         _logger.LogInformation("⚫ Стрим офлайн ({Platform}, {Channel}) – автоматически отключаю бота", @event.Platform, @event.Channel);
 
         var platform = @event.Platform;
-        _offlineStopCoordinator.ScheduleOfflineStop(platform, _ => StopBotAsync(platform));
+        _offlineStopCoordinator.ScheduleOfflineStop(@event, _ => StopBotAsync(platform));
 
         return Task.CompletedTask;
     }

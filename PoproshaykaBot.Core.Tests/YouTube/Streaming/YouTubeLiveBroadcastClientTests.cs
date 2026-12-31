@@ -3,6 +3,7 @@ using NSubstitute;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Tests.Polls;
+using PoproshaykaBot.Core.Tests.YouTube.Fixtures;
 using PoproshaykaBot.Core.YouTube;
 using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Core.YouTube.Quota;
@@ -175,7 +176,7 @@ public class YouTubeLiveBroadcastClientTests
     }
 
     [Test]
-    public void Unauthorized_Refunds_Quota_Lease()
+    public void Unauthorized_Counts_One_Channel_Lookup()
     {
         var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
         {
@@ -188,7 +189,8 @@ public class YouTubeLiveBroadcastClientTests
         Assert.Multiple(() =>
         {
             Assert.That(ex!.Kind, Is.EqualTo(YouTubeApiErrorKind.Unauthorized));
-            Assert.That(quota.CommittedUnits, Is.EqualTo(0));
+            Assert.That(quota.CommittedUnits, Is.EqualTo(1));
+            Assert.That(quota.Methods!["channels.list"].MinimumCostCalls, Is.EqualTo(1));
             Assert.That(quota.ReservedUnits, Is.EqualTo(0));
         });
     }
@@ -356,6 +358,7 @@ public class YouTubeLiveBroadcastClientTests
               "items": [
                 {
                   "id": "vid-meta",
+                  "statistics": { "concurrentViewers": "73" },
                   "snippet": {
                     "channelId": "UC0000000000000000000001",
                     "channelTitle": "MainChannel",
@@ -379,13 +382,14 @@ public class YouTubeLiveBroadcastClientTests
         {
             Assert.That(broadcasts, Has.Count.EqualTo(1));
             Assert.That(broadcasts[0].Description, Is.EqualTo("Описание стрима"));
+            Assert.That(broadcasts[0].DiscoveredViewers, Is.EqualTo(73));
             Assert.That(broadcasts[0].PrivacyStatus, Is.EqualTo("unlisted"));
             Assert.That(broadcasts[0].ScheduledStartTimeUtc, Is.EqualTo(new DateTimeOffset(2026, 11, 15, 17, 30, 0, TimeSpan.Zero)));
         });
     }
 
     [Test]
-    public async Task UpdateBroadcastMetadata_Sends_SnippetOnly_And_SnippetWithStatus_And_Commits_50_Units()
+    public async Task UpdateBroadcastMetadata_Sends_SnippetOnly_And_SnippetWithStatus_And_Commits_One_Unit_Each()
     {
         var capturedBodies = new List<string>();
         var capturedContexts = new List<string?>();
@@ -434,12 +438,43 @@ public class YouTubeLiveBroadcastClientTests
             Assert.That(secondDoc.RootElement.GetProperty("snippet").TryGetProperty("scheduledStartTime", out _), Is.False);
             Assert.That(secondDoc.RootElement.GetProperty("status").GetProperty("privacyStatus").GetString(), Is.EqualTo("public"));
 
-            Assert.That(quota.BroadcasterCommittedUnits, Is.EqualTo(YouTubeLiveBroadcastClient.YouTubeQuotaCost * 2));
+            Assert.That(quota.BroadcasterCommittedUnits, Is.EqualTo(2));
         });
     }
 
+    [TestCase(HttpStatusCode.OK, YouTubeApiErrorKind.None)]
+    [TestCase(HttpStatusCode.Unauthorized, YouTubeApiErrorKind.Unauthorized)]
+    [Category("YouTubeQuotaBench")]
+    public async Task Update_with_interrupted_body_preserves_http_result_and_cost(HttpStatusCode status, YouTubeApiErrorKind kind)
+    {
+        var client = CreateClient(_ => new(status) { Content = new InterruptedContent() });
+        var result = await client.UpdateBroadcastMetadataAsync(new("vid-1", "Заголовок", null, null, null), null, CancellationToken.None);
+        var quota = _governor.CaptureDiagnostics();
+        Assert.That(_requests, Has.Count.EqualTo(1));
+        Assert.That(result.IsSuccess, Is.EqualTo(status == HttpStatusCode.OK));
+        Assert.That(result.ErrorKind, Is.EqualTo(kind));
+        Assert.That(quota.CommittedUnits, Is.EqualTo(1));
+        Assert.That(quota.Methods!["liveBroadcasts.update"].MinimumCostCalls, Is.EqualTo(status == HttpStatusCode.OK ? 0 : 1));
+        Assert.That(quota.ReservedUnits, Is.Zero);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Update_without_response_counts_uncertain_write_but_not_local_auth_failure(bool attempted)
+    {
+        var client = CreateClient(_ => throw (attempted
+            ? new HttpRequestException("Connection interrupted")
+            : new YouTubeApiException(YouTubeApiErrorKind.Unauthorized, "No token")));
+        var result = await client.UpdateBroadcastMetadataAsync(new("vid-1", "Заголовок", null, null, null), null, CancellationToken.None);
+        var quota = _governor.CaptureDiagnostics();
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(quota.ReservedUnits, Is.Zero);
+        Assert.That(quota.CommittedUnits, Is.EqualTo(attempted ? 1 : 0));
+        Assert.That(quota.Methods?.GetValueOrDefault("liveBroadcasts.update")?.Calls ?? 0, Is.EqualTo(attempted ? 1 : 0));
+    }
+
     [Test]
-    public async Task UpdateBroadcastMetadata_Unauthorized_Refunds_Quota_Lease()
+    public async Task UpdateBroadcastMetadata_Unauthorized_Counts_One_Attempt()
     {
         var client = CreateClient(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
         {
@@ -457,7 +492,8 @@ public class YouTubeLiveBroadcastClientTests
             Assert.That(result.IsSuccess, Is.False);
             Assert.That(result.ErrorKind, Is.EqualTo(YouTubeApiErrorKind.Unauthorized));
             Assert.That(result.ErrorMessage, Does.Contain("авторизации"));
-            Assert.That(quota.CommittedUnits, Is.EqualTo(0));
+            Assert.That(quota.CommittedUnits, Is.EqualTo(1));
+            Assert.That(quota.Methods!["liveBroadcasts.update"].MinimumCostCalls, Is.EqualTo(1));
             Assert.That(quota.ReservedUnits, Is.EqualTo(0));
         });
     }
@@ -508,7 +544,7 @@ public class YouTubeLiveBroadcastClientTests
             Assert.That(quotaExceeded.ErrorKind, Is.EqualTo(YouTubeApiErrorKind.QuotaExceeded));
             Assert.That(quotaExceeded.ErrorMessage, Is.EqualTo("Исчерпана квота YouTube API"));
             Assert.That(quota.ExhaustedByServer, Is.True);
-            Assert.That(quota.BroadcasterCommittedUnits, Is.EqualTo(YouTubeLiveBroadcastClient.YouTubeQuotaCost * 2));
+            Assert.That(quota.BroadcasterCommittedUnits, Is.EqualTo(YouTubeLiveBroadcastClient.YouTubeQuotaCost * 2 + 1));
         });
     }
 

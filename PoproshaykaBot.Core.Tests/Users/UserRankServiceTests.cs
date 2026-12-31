@@ -35,6 +35,24 @@ public sealed class UserRankServiceTests
     }
 
     [Test]
+    public void GetRank_UsesHighestReachedThresholdAndFirstRankOnATie()
+    {
+        var ranks = new List<UserRank>
+        {
+            new("A", "A", 10),
+            new("B", "B", 200),
+            new("C", "C", 100),
+            new("D", "D", 200),
+            new("E", "E", 300),
+        };
+        var service = CreateService(ranks);
+
+        Assert.That(service.GetRank(250), Is.SameAs(ranks[1]));
+        Assert.That(service.GetRank(100), Is.SameAs(ranks[2]));
+        Assert.That(ranks.Select(rank => rank.Name), Is.EqualTo(new[] { "A", "B", "C", "D", "E" }));
+    }
+
+    [Test]
     public void GetRank_EmptyList_KeepsBuiltInPawn()
     {
         var service = CreateService([]);

@@ -10,6 +10,7 @@
                 <ResourceDictionary Source="pack://application:,,,/KeepShell;component/Resources/Styles/Controls.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/PoproshaykaBot.Wpf;component/Infrastructure/Converters/AppConverters.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/PoproshaykaBot.Wpf;component/Resources/TableStyles.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/PoproshaykaBot.Wpf;component/Resources/EmbeddedBrowserDialog.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/PoproshaykaBot.Wpf;component/Resources/RatingStyles.xaml" />
                 <ResourceDictionary Source="pack://application:,,,/PoproshaykaBot.Wpf;component/Resources/PlatformIcons.xaml" />
             </ResourceDictionary.MergedDictionaries>

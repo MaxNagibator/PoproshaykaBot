@@ -16,6 +16,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
     private readonly Lock _syncLock = new();
 
     private BroadcastHistoryDocument _state = new();
+    private volatile BroadcastHistoryIndex _index;
     private HashSet<Guid> _persistedSourceIds = [];
     private List<StreamSessionRecord> _lastPersistedProjection = [];
 
@@ -42,6 +43,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
         _projectionReadState = projectionRead.State;
 
         InitializeFromReads(sourceRead, projectionRead);
+        _index = BroadcastHistoryIndex.Build(_state.Broadcasts, 0);
 
         _logger?.LogDebug(
             "BroadcastHistoryStore инициализирован (broadcasts={SourceState}, projection={ProjectionState}, эфиров={Count}, запись источника={CanWriteSource}, запись проекции={CanWriteProjection})",
@@ -98,6 +100,10 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
 
     public bool IsLoaded => CanWriteSource;
 
+    // Меняется при добавлении эфира или смене видимости, включая изменения только в памяти.
+    // Повторная запись тех же данных и обслуживание проекции версию не меняют.
+    public long RecordsVersion => _index.Version;
+
     public bool HasPendingFlush
     {
         get
@@ -135,7 +141,9 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                             segments.Count,
                             segmentsTotal,
                             b.TrackedDuration,
-                            b.IsHidden);
+                            b.IsHidden,
+                            [.. b.Platforms.Select(static p => new BroadcastObservationSummary(p.Platform,
+                                p.TrackedIntervals is null ? null : StreamSessionInterval.Normalize(p.TrackedIntervals, p.StartedAt, p.EndedAt)))]);
                     })
                     .ToArray();
 
@@ -151,11 +159,15 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
         }
     }
 
+    public IReadOnlyDictionary<ChannelKey, string> GetChannelNames() => _index.ChannelNames;
+
+    public IReadOnlyList<BroadcastTimelineEntry> GetVisibleTimeline() => _index.VisibleTimeline;
+
     public virtual BroadcastHistoryDocument Load()
     {
         lock (_syncLock)
         {
-            return JsonStoreClone.DeepClone(_state);
+            return SnapshotLocked(visibleOnly: false);
         }
     }
 
@@ -163,10 +175,29 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
     {
         lock (_syncLock)
         {
-            var visible = JsonStoreClone.DeepClone(_state);
-            visible.Broadcasts.RemoveAll(static b => b.IsHidden);
-            return visible;
+            return SnapshotLocked(visibleOnly: true);
         }
+    }
+
+    private BroadcastHistoryDocument SnapshotLocked(bool visibleOnly)
+    {
+        // Читатели получают независимые изменяемые записи. Пропускаем скрытые эфиры до копирования.
+        var snapshot = new BroadcastHistoryDocument
+        {
+            SchemaVersion = _state.SchemaVersion,
+            ProjectionOutOfDate = _state.ProjectionOutOfDate,
+            Broadcasts = new(_state.Broadcasts.Count),
+        };
+
+        foreach (var broadcast in _state.Broadcasts)
+        {
+            if (!visibleOnly || !broadcast.IsHidden)
+            {
+                snapshot.Broadcasts.Add(broadcast.Clone());
+            }
+        }
+
+        return snapshot;
     }
 
     public StreamSessionHistory LoadSessionsProjection()
@@ -243,6 +274,9 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
             _sourceDirty = true;
             _projectionDirty = stored.TryProjectToTwitchSession(out _) || _projectionDirty;
 
+            var sourceSaved = _canWriteSource && TrySaveSourceAndProjectionLocked();
+            _index = BroadcastHistoryIndex.Build(_state.Broadcasts, _index.Version + 1);
+
             if (!_canWriteSource)
             {
                 _logger?.LogWarning(
@@ -252,8 +286,6 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
 
                 return false;
             }
-
-            var sourceSaved = TrySaveSourceAndProjectionLocked();
 
             if (sourceSaved)
             {
@@ -267,7 +299,10 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
         }
     }
 
-    public virtual bool TrySetHidden(Guid id, bool isHidden)
+    public virtual bool TrySetHidden(Guid id, bool isHidden) =>
+        SetHidden(id, isHidden) != BroadcastVisibilityWriteResult.Failed;
+
+    public virtual BroadcastVisibilityWriteResult SetHidden(Guid id, bool isHidden)
     {
         lock (_syncLock)
         {
@@ -276,12 +311,12 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
             if (broadcast == null)
             {
                 _logger?.LogWarning("BroadcastHistoryStore: эфир {BroadcastId} не найден, признак скрытия не изменён", id);
-                return false;
+                return BroadcastVisibilityWriteResult.Failed;
             }
 
             if (broadcast.IsHidden == isHidden)
             {
-                return true;
+                return _canWriteSource ? BroadcastVisibilityWriteResult.Saved : BroadcastVisibilityWriteResult.InMemoryOnly;
             }
 
             var previous = broadcast.IsHidden;
@@ -297,6 +332,21 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                 _projectionDirty = true;
             }
 
+            if (_canWriteSource && !TrySaveSourceLocked())
+            {
+                broadcast.IsHidden = previous;
+                _sourceDirty = hadSourceDirty;
+                _projectionDirty = hadProjectionDirty;
+                return BroadcastVisibilityWriteResult.Failed;
+            }
+
+            if (_canWriteSource && _projectionDirty && _canWriteProjection)
+            {
+                TrySaveProjectionLocked();
+            }
+
+            _index = _index.WithUpdatedVisibility(_state.Broadcasts);
+
             if (!_canWriteSource)
             {
                 _logger?.LogWarning(
@@ -304,20 +354,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                     _broadcastsPath,
                     id);
 
-                return true;
-            }
-
-            if (!TrySaveSourceLocked())
-            {
-                broadcast.IsHidden = previous;
-                _sourceDirty = hadSourceDirty;
-                _projectionDirty = hadProjectionDirty;
-                return false;
-            }
-
-            if (_projectionDirty && _canWriteProjection)
-            {
-                TrySaveProjectionLocked();
+                return BroadcastVisibilityWriteResult.InMemoryOnly;
             }
 
             _logger?.LogInformation(
@@ -325,7 +362,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                 id,
                 isHidden ? "скрыт из статистики" : "возвращён в статистику");
 
-            return true;
+            return BroadcastVisibilityWriteResult.Saved;
         }
     }
 
@@ -923,7 +960,9 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
             for (var i = 0; i < a.TrackedIntervals.Count; i++)
             {
                 if (a.TrackedIntervals[i].StartedAt != b.TrackedIntervals[i].StartedAt
-                    || a.TrackedIntervals[i].EndedAt != b.TrackedIntervals[i].EndedAt)
+                    || a.TrackedIntervals[i].EndedAt != b.TrackedIntervals[i].EndedAt
+                    || a.TrackedIntervals[i].OpenReason != b.TrackedIntervals[i].OpenReason
+                    || a.TrackedIntervals[i].CloseReason != b.TrackedIntervals[i].CloseReason)
                 {
                     return false;
                 }

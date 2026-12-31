@@ -41,6 +41,7 @@ public sealed class SseChatBridgeHandler :
     private readonly IDisposable _youtubeBroadcastSubscription;
     private readonly IDisposable _streamOnlineSubscription;
     private readonly IDisposable _streamOfflineSubscription;
+    private string? _lastTwitchStreamId;
 
     public SseChatBridgeHandler(
         SseService sseService,
@@ -113,6 +114,16 @@ public sealed class SseChatBridgeHandler :
 
     public Task HandleAsync(StreamWentOnline @event, CancellationToken cancellationToken)
     {
+        if (@event.Platform == StreamingPlatform.Twitch)
+        {
+            var streamId = @event.Stream?.Id;
+            var previousStreamId = Interlocked.Exchange(ref _lastTwitchStreamId, streamId);
+            if (!string.IsNullOrWhiteSpace(streamId) && string.Equals(streamId, previousStreamId, StringComparison.Ordinal))
+            {
+                return Task.CompletedTask;
+            }
+        }
+
         ReloadOverlayClients();
         return Task.CompletedTask;
     }

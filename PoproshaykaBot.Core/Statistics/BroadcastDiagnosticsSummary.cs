@@ -12,7 +12,12 @@ public sealed record BroadcastHistoryRecentItemSummary(
     int SegmentCount,
     TimeSpan SegmentsTotalDuration,
     TimeSpan? TrackedDuration,
-    bool IsHidden);
+    bool IsHidden,
+    IReadOnlyList<BroadcastObservationSummary> Observations);
+
+public sealed record BroadcastObservationSummary(
+    StreamingPlatform Platform,
+    IReadOnlyList<StreamSessionInterval>? Intervals);
 
 public sealed record BroadcastHistoryDiagnosticsSummary(
     FileReadState SourceReadState,

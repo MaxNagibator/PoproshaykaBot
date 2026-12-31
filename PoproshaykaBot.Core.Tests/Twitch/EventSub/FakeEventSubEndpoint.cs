@@ -1,5 +1,8 @@
 ﻿using System.Net;
-using System.Net.Sockets;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using System.Net.WebSockets;
 using System.Text;
 
@@ -7,16 +10,38 @@ namespace PoproshaykaBot.Core.Tests.Twitch.EventSub;
 
 internal sealed class FakeEventSubEndpoint : IAsyncDisposable
 {
-    public FakeEventSubEndpoint()
+    private readonly WebApplication _app;
+    private readonly CancellationTokenSource _cts = new();
+    private readonly TaskCompletionSource<WebSocket> _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<WebSocketCloseStatus?> _closedByClient = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private FakeEventSubEndpoint(WebApplication app)
     {
-        var port = GetFreePort();
-        Uri = new($"ws://localhost:{port}/eventsub/");
-        _listener.Prefixes.Add($"http://localhost:{port}/eventsub/");
-        _listener.Start();
-        _acceptTask = Task.Run(AcceptAsync);
+        _app = app;
     }
 
-    public Uri Uri { get; }
+    public static async Task<FakeEventSubEndpoint> StartAsync()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        var app = builder.Build();
+        var endpoint = new FakeEventSubEndpoint(app);
+        app.UseWebSockets();
+        app.Run(endpoint.AcceptAsync);
+        try
+        {
+            await app.StartAsync();
+            return endpoint;
+        }
+        catch
+        {
+            await endpoint.DisposeAsync();
+            throw;
+        }
+    }
+
+    public Uri Uri => new UriBuilder(_app.Urls.Single()) { Scheme = "ws", Path = "/eventsub/" }.Uri;
 
     public Task<WebSocket> Connected => _connected.Task;
 
@@ -37,61 +62,39 @@ internal sealed class FakeEventSubEndpoint : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _cts.CancelAsync();
-        _listener.Close();
-
         try
         {
-            await _acceptTask;
+            await _app.StopAsync();
+            await _app.DisposeAsync();
         }
-        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or HttpListenerException or ObjectDisposedException)
+        finally
         {
+            _cts.Dispose();
         }
-
-        _socket?.Dispose();
-        _cts.Dispose();
     }
 
-    private readonly HttpListener _listener = new();
-    private readonly CancellationTokenSource _cts = new();
-    private readonly TaskCompletionSource<WebSocket> _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource<WebSocketCloseStatus?> _closedByClient = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly Task _acceptTask;
-
-    private WebSocket? _socket;
-
-    private static int GetFreePort()
-    {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
-        return port;
-    }
-
-    private async Task AcceptAsync()
+    private async Task AcceptAsync(HttpContext context)
     {
         try
         {
-            var context = await _listener.GetContextAsync();
-            var webSocketContext = await context.AcceptWebSocketAsync(null);
-            _socket = webSocketContext.WebSocket;
-            _connected.TrySetResult(_socket);
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            _connected.TrySetResult(socket);
 
             var buffer = new byte[8 * 1024];
 
-            while (_socket.State == WebSocketState.Open && !_cts.IsCancellationRequested)
+            while (socket.State == WebSocketState.Open && !_cts.IsCancellationRequested)
             {
-                var result = await _socket.ReceiveAsync(buffer, _cts.Token);
+                var result = await socket.ReceiveAsync(buffer, _cts.Token);
 
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
                     _closedByClient.TrySetResult(result.CloseStatus);
-                    await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
                     return;
                 }
             }
         }
-        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or HttpListenerException or ObjectDisposedException)
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException)
         {
         }
         finally

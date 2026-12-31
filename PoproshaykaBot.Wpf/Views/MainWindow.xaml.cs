@@ -106,7 +106,7 @@ public partial class MainWindow : Window
 
                 if (Application.Current is App app)
                 {
-                    await app.StopMcpBeforeExitAsync();
+                    await Task.WhenAll(app.StopStartupWorkBeforeExitAsync(), app.StopMcpBeforeExitAsync());
                 }
 
                 _closeConfirmed = true;

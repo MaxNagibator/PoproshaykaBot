@@ -56,6 +56,14 @@ public sealed partial class RankEntryViewModel : ObservableObject
 
     public bool HasError => HasEmojiError || HasNameError || HasThresholdError;
 
+    // При отмене важен исходный текст полей. ToRank убирает пробелы и теряет ошибки ввода.
+    internal bool Matches(UserRank rank)
+    {
+        return Emoji == rank.Emoji && Name == rank.Name && Tier == rank.Tier
+            && ThresholdText == rank.MinMessages.ToString(CultureInfo.InvariantCulture)
+            && TierOptions.SequenceEqual(RankTierOption.For(rank.Tier));
+    }
+
     public static string? ParseThreshold(string? text, out ulong value)
     {
         value = 0;

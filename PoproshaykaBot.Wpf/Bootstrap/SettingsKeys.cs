@@ -9,6 +9,7 @@ public static class SettingsKeys
     public const string LastPage = "ui.shell.last_page";
     public const string SettingsSection = "ui.settings.section";
     public const string ChatTileDisplayMode = "ui.chat_tile.display_mode";
+    public const string ChatTileYouTubeMode = "ui.chat_tile.youtube_mode";
     public const string ChatTileAccountPrefix = "ui.chat_tile.account.";
     public const string ChatFeedFontSize = "ui.chat_feed.font_size";
     public const string ChatFeedCompactMode = "ui.chat_feed.compact_mode";
@@ -17,6 +18,10 @@ public static class SettingsKeys
     public const string ChatFeedShowRoleBadges = "ui.chat_feed.show_role_badges";
     public const string ChatFeedAnimateEmotes = "ui.chat_feed.animate_emotes";
     public const string LegacyImportDismissed = "ui.migration.legacy_import_dismissed";
+
+    public const string DonateStreamAccountNamePrefix = "ui.donations.account_name.";
+    public const string DonateStreamLiveAccount = "ui.donations.live_account";
+    public const string DonateStreamStartupAccount = "ui.donations.startup_account";
 
     public const string StreamTrendMetric = "ui.streams.trend_metric";
     public const string StreamTrendLength = "ui.streams.trend_length";

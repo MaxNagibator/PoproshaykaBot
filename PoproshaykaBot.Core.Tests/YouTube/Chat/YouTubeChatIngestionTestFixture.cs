@@ -123,7 +123,8 @@ public abstract class YouTubeChatIngestionTestFixture
         IYouTubeLiveChatStreamClient streamClient,
         IYouTubeLiveChatPollingClient pollingClient,
         IYouTubeActiveBroadcastSource? broadcastSource = null,
-        IYouTubeSentMessageTracker? sentMessageTracker = null)
+        IYouTubeSentMessageTracker? sentMessageTracker = null,
+        Func<YouTubeChatTransportKind, TimeSpan, TimeSpan>? idleSchedule = null)
     {
         return new(
             streamClient,
@@ -137,7 +138,8 @@ public abstract class YouTubeChatIngestionTestFixture
             _eventBus,
             _clock,
             NullLogger<YouTubeChatIngestionService>.Instance,
-            sentMessageTracker: sentMessageTracker);
+            sentMessageTracker: sentMessageTracker,
+            idleSchedule: idleSchedule);
     }
 
     private protected static YouTubeLiveChatItem TextItem(string id, DateTimeOffset publishedAt, string text)

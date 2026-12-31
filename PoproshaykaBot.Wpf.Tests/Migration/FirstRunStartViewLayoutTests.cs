@@ -55,7 +55,8 @@ public sealed class FirstRunStartViewLayoutTests
                 new("OBS и аудиоисточники", "Настройки OBS в старой папке не найдены – при необходимости подключите OBS в Настройках."),
                 new("Вход в Twitch", "Для работы бота нужно войти в Twitch.", IsWarning: true),
             ],
-            IsPartial: true));
+            IsPartial: true,
+            RequiresTwitchSetup: true));
 
         var view = new FirstRunStartView { DataContext = vm };
         var host = new ContentControl { Content = view };
@@ -84,9 +85,12 @@ public sealed class FirstRunStartViewLayoutTests
             Assert.That(view.ActualWidth, Is.LessThanOrEqualTo(width + 0.5));
             Assert.That(connectBounds.Right, Is.LessThanOrEqualTo(width + 0.5),
                 $"Кнопка «Подключить YouTube» обрезана справа при {width}x{height} @ {scale}: Right={connectBounds.Right:F1}");
+            Assert.That(openBtn.Content, Is.EqualTo("Настроить Twitch"));
             Assert.That(openBounds.Right, Is.LessThanOrEqualTo(width + 0.5),
-                $"Кнопка «Открыть панель» обрезана справа при {width}x{height} @ {scale}: Right={openBounds.Right:F1}");
+                $"Кнопка «Настроить Twitch» обрезана справа при {width}x{height} @ {scale}: Right={openBounds.Right:F1}");
         });
+        openBtn.Command.Execute(null);
+        Assert.That(vm.Outcome, Is.EqualTo(FirstRunStartOutcome.ConnectTwitch));
     }
 
     [TestCase(460, 560, 1.0)]

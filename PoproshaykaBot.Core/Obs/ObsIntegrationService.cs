@@ -3,6 +3,7 @@ using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Obs;
 using System.Globalization;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text.Json;
 
 namespace PoproshaykaBot.Core.Obs;
@@ -54,6 +55,10 @@ public sealed class ObsIntegrationService(
     private volatile ObsConnectionSnapshot _currentStatus = ObsConnectionSnapshot.Disconnected();
 
     private volatile bool _statusObserved;
+    private volatile Diagnostics.ObsConnectionAttempts _connectionAttempts =
+        new(null, Diagnostics.ObsConnectionFailure.None, 0);
+
+    public Diagnostics.ObsConnectionAttempts ConnectionAttempts => _connectionAttempts;
 
     public ObsConnectionSnapshot CurrentStatus
     {
@@ -99,6 +104,7 @@ public sealed class ObsIntegrationService(
         {
             await client.DisconnectAsync(cancellationToken).ConfigureAwait(false);
             _multistreamClient.ResetVendorCache();
+            _connectionAttempts = new(_connectionAttempts.LastConnectedAt, Diagnostics.ObsConnectionFailure.None, 0);
             CurrentStatus = ObsConnectionSnapshot.Disconnected();
         }
         finally
@@ -726,7 +732,7 @@ public sealed class ObsIntegrationService(
         }
 
         _multistreamClient.ResetVendorCache();
-        var snapshot = await client.ConnectAsync(CreateOptions(settings), cancellationToken).ConfigureAwait(false);
+        var snapshot = await ConnectClientAsync(settings, cancellationToken).ConfigureAwait(false);
         CurrentStatus = await RefreshVersionSnapshotAsync(snapshot, cancellationToken).ConfigureAwait(false);
         _connectFailureLogged = false;
         _summaryFailureLogged = false;
@@ -768,7 +774,7 @@ public sealed class ObsIntegrationService(
         try
         {
             _multistreamClient.ResetVendorCache();
-            var snapshot = await client.ConnectAsync(CreateOptions(settings), cancellationToken).ConfigureAwait(false);
+            var snapshot = await ConnectClientAsync(settings, cancellationToken).ConfigureAwait(false);
             CurrentStatus = await RefreshVersionSnapshotAsync(snapshot, cancellationToken).ConfigureAwait(false);
             _connectFailureLogged = false;
             _summaryFailureLogged = false;
@@ -793,6 +799,34 @@ public sealed class ObsIntegrationService(
             }
 
             return CurrentStatus;
+        }
+    }
+
+    private async Task<ObsConnectionSnapshot> ConnectClientAsync(
+        ObsIntegrationSettings settings, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var snapshot = await client.ConnectAsync(CreateOptions(settings), cancellationToken).ConfigureAwait(false);
+            _connectionAttempts = new(DateTimeOffset.UtcNow, Diagnostics.ObsConnectionFailure.None, 0);
+            return snapshot;
+        }
+        catch (Exception exception)
+        {
+            var failure = exception switch
+            {
+                OperationCanceledException => Diagnostics.ObsConnectionFailure.Interrupted,
+                _ when exception.GetBaseException() is SocketException => Diagnostics.ObsConnectionFailure.Network,
+                InvalidOperationException or WebSocketException or JsonException => Diagnostics.ObsConnectionFailure.WebSocket,
+                _ => Diagnostics.ObsConnectionFailure.Other,
+            };
+            var previous = _connectionAttempts;
+            _connectionAttempts = previous with
+            {
+                Failure = failure,
+                RetryCount = previous.Failure == Diagnostics.ObsConnectionFailure.None ? 0 : previous.RetryCount + 1,
+            };
+            throw;
         }
     }
 

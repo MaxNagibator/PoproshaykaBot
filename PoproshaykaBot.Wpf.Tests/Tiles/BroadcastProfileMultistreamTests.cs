@@ -354,20 +354,7 @@ public sealed class BroadcastProfileMultistreamTests
         var platformsStore = new BroadcastProfilePlatformsStore(null, Path.Combine(_root, "broadcast-profile-platforms.json"));
         var youtubeStore = new BroadcastProfileYouTubeStore(null, Path.Combine(_root, "broadcast-profile-youtube.json"));
 
-        var twitchApplier = new StubSyncApplier(
-            StreamingPlatform.Twitch,
-            (profile, stream) =>
-            {
-                if (stream is null or { IsBare: true })
-                {
-                    return new(StreamingPlatform.Twitch, BroadcastProfileSyncState.Pending);
-                }
-
-                return string.Equals(profile.Title, stream.Title, StringComparison.Ordinal)
-                    && string.Equals(profile.GameId, stream.GameId, StringComparison.Ordinal)
-                    ? new(StreamingPlatform.Twitch, BroadcastProfileSyncState.Synced)
-                    : new(StreamingPlatform.Twitch, BroadcastProfileSyncState.Drifted);
-            });
+        var twitchApplier = new StubSyncApplier(StreamingPlatform.Twitch, BroadcastProfileSyncMatcher.EvaluateTwitch);
         var youtubeApplier = new StubSyncApplier(
             StreamingPlatform.YouTube,
             (profile, stream) =>
@@ -380,7 +367,7 @@ public sealed class BroadcastProfileMultistreamTests
                 var expected = youtubeStore.GetMetadata(profile.Id)?.TitleOverride ?? profile.Title;
                 return string.Equals(expected, stream.Title, StringComparison.Ordinal)
                     ? new(StreamingPlatform.YouTube, BroadcastProfileSyncState.Synced)
-                    : new(StreamingPlatform.YouTube, BroadcastProfileSyncState.Drifted);
+                    : new(StreamingPlatform.YouTube, BroadcastProfileSyncState.Drifted, "Название отличается");
             });
 
         var manager = new BroadcastProfilesManager(
@@ -451,16 +438,31 @@ public sealed class BroadcastProfileMultistreamTests
         {
             Assert.That(driftedItem.SyncState, Is.EqualTo(BroadcastProfileSyncState.Drifted));
             Assert.That(driftedItem.HasDrift, Is.True);
-            Assert.That(driftedItem.SyncToolTip, Is.EqualTo("Расходится: YouTube"));
+            Assert.That(driftedItem.SyncToolTip, Is.EqualTo("YouTube · Название отличается"));
             Assert.That(tile.HeaderStatus?.Severity, Is.EqualTo(StatusSeverity.Warning));
-            Assert.That(tile.HeaderStatus?.Text, Is.EqualTo("Мультистрим · расходится: YouTube"));
+            Assert.That(tile.HeaderStatus?.Description, Does.Contain(driftedItem.SyncToolTip!));
             Assert.That(driftedEdgeBrush, Is.SameAs(warningBrush));
         });
 
+        twitchPlatform.SetStream(new() { Title = "Другая игра", GameId = "200", ViewerCount = 5 });
+        await bus.PublishAsync(new StreamMetadataResolved(StreamingPlatform.Twitch, "1", twitchPlatform.StreamStatus.CurrentStream!));
+        var view = new BroadcastProfilesTileView { DataContext = tile };
+        view.Measure(new(320, 245));
+        view.Arrange(new(0, 0, 320, 245));
+        view.UpdateLayout();
+        var warning = (TextBlock)view.FindName("DriftWarning");
+        Assert.That(warning.Visibility, Is.EqualTo(Visibility.Visible));
+        Assert.That(warning.Text, Does.Contain("Twitch · Название и категория отличаются").And.Contain("YouTube · Название отличается"));
+        Assert.That(tile.Items.Single().ActiveStatusText, Does.Contain(warning.Text));
+        Assert.That(tile.HeaderStatus?.Description, Does.Contain(warning.Text));
+
+        twitchPlatform.SetStream(new() { Title = "Общий эфир", GameId = "100", ViewerCount = 5 });
         youtubePlatform.SetStream(new() { Title = "YouTube эфир", ViewerCount = 8 });
         await bus.PublishAsync(new StreamMetadataResolved(StreamingPlatform.YouTube, "UC1", youtubePlatform.StreamStatus.CurrentStream!));
 
         var syncedItem = tile.Items.Single();
+        view.UpdateLayout();
+        Assert.That(warning.Visibility, Is.EqualTo(Visibility.Collapsed));
         var syncedEdgeBrush = ResolveActiveEdgeBrush(syncedItem);
 
         Assert.Multiple(() =>

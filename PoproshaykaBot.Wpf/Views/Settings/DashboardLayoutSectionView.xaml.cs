@@ -44,8 +44,8 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
     private Border? _dropFill;
     private TextBlock? _shareHint;
     private double _scale = 1;
-    private double _builtWidth;
     private Size _canvas;
+    private bool _refreshOnShow;
 
     public DashboardLayoutSectionView()
     {
@@ -54,8 +54,9 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         PreviewArea.SizeChanged += OnPreviewAreaSizeChanged;
-        PreviewArea.LayoutUpdated += OnPreviewAreaLayoutUpdated;
+        PreviewBox.SizeChanged += OnPreviewSizeChanged;
 
         foreach (var slider in new[] { ColumnSlider, RowSlider })
         {
@@ -194,21 +195,22 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
         RebuildPreview();
     }
 
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible && _refreshOnShow)
+        {
+            RebuildPreview();
+        }
+    }
+
     private void OnPreviewAreaSizeChanged(object sender, SizeChangedEventArgs e)
     {
         RebuildPreview();
     }
 
-    private void OnPreviewAreaLayoutUpdated(object? sender, EventArgs e)
+    private void OnPreviewSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (Math.Abs(PreviewArea.ActualWidth - _builtWidth) > 0.5)
-        {
-            RebuildPreview();
-
-            return;
-        }
-
-        if (_viewModel is null || PreviewBox.Child is not FrameworkElement { ActualWidth: > 0 } canvas)
+        if (_viewModel is null || PreviewBox.ActualWidth <= 0 || PreviewBox.Child is not FrameworkElement { ActualWidth: > 0 } canvas)
         {
             return;
         }
@@ -240,6 +242,8 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
             Height = _canvas.Height,
         };
 
+        // При смене эталона меняется размер холста, даже если Viewbox остался прежним.
+        canvas.SizeChanged += OnPreviewSizeChanged;
         canvas.Children.Add(BuildContent(_viewModel));
 
         PreviewBox.Child = canvas;
@@ -421,6 +425,15 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
 
     private void RebuildPreview()
     {
+        // Общий черновик перечитывается и при входе на страницу каналов.
+        // Для скрытого раздела достаточно отрисовать последнюю версию при показе.
+        _refreshOnShow = _viewModel is not null && IsLoaded && !IsVisible;
+
+        if (_refreshOnShow)
+        {
+            return;
+        }
+
         HideDropHint();
 
         PreviewBox.Child = null;
@@ -445,8 +458,7 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
 
         PreviewBox.MaxHeight = ceiling;
 
-        _builtWidth = PreviewArea.ActualWidth;
-        _scale = Math.Min(_builtWidth / canvas.Width, ceiling / canvas.Height);
+        _scale = Math.Min(PreviewArea.ActualWidth / canvas.Width, ceiling / canvas.Height);
 
         RebuildMiniatures();
     }
@@ -700,13 +712,21 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
             Cursor = Cursors.SizeAll,
             Tag = tile.TypeId,
             Child = content,
-            ContextMenu = BuildContextMenu(tile),
+            ContextMenu = new ContextMenu(),
         };
 
         border.SetResourceReference(Border.BackgroundProperty, ThemeKeys.BgSurface);
         border.SetResourceReference(Border.BorderBrushProperty, ThemeKeys.BorderSubtle);
 
         border.PreviewMouseLeftButtonDown += OnMiniatureMouseDown;
+        border.ContextMenuOpening += (_, _) =>
+        {
+            // WPF ищет меню до события открытия. Сами пункты нужны только при первом вызове.
+            if (!border.ContextMenu.HasItems)
+            {
+                PopulateContextMenu(border.ContextMenu, tile);
+            }
+        };
 
         return border;
     }
@@ -731,9 +751,8 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
         return line;
     }
 
-    private ContextMenu BuildContextMenu(DashboardTileViewModel tile)
+    private void PopulateContextMenu(ContextMenu menu, DashboardTileViewModel tile)
     {
-        var menu = new ContextMenu();
         var record = _viewModel?.Record(tile.TypeId);
         var meta = _viewModel?.Meta(tile.TypeId);
 
@@ -764,8 +783,6 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
         };
 
         menu.Items.Add(removeItem);
-
-        return menu;
     }
 
     private static MenuItem BuildMaxSizeMenu(string label, IReadOnlyList<int> presets, int? overrideValue, int? typeDefault, Action<int?> setValue)

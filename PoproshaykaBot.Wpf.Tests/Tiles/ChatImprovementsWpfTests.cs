@@ -17,6 +17,7 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Chat;
 using PoproshaykaBot.Core.Settings.Stores;
+using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Core.Streaming.Switching;
 using PoproshaykaBot.Core.Twitch.Chat;
@@ -128,17 +129,63 @@ internal sealed class ChatImprovementsWpfTests
     }
 
     [Test]
+    public async Task MultiplatformChatTile_RefreshesStreamMatchForExistingMessage()
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings.json"));
+        var clock = new Support.ManualTimeProvider();
+        using var history = new ChatHistoryManager(settings, bus, timeProvider: clock);
+        var store = new BroadcastHistoryStore(null, Path.Combine(_tempDir, "broadcasts.json"), Path.Combine(_tempDir, "sessions.json"));
+        var start = clock.GetUtcNow().AddMinutes(-1);
+        history.AddMessage(new()
+        {
+            Platform = StreamingPlatform.YouTube, ChannelId = "UC1", Channel = "YouTube",
+            MessageId = "message", UserId = "author", DisplayName = "Автор", Message = "Привет",
+            Timestamp = start.UtcDateTime.AddSeconds(42),
+        });
+        var launcher = new StubShellLauncher();
+        using var tile = new MultiplatformChatTileViewModel(history, bus, broadcastHistoryStore: store, shellLauncher: launcher);
+        var row = tile.Items.OfType<ChatFeedMessageItemViewModel>().Single();
+        var broadcast = new BroadcastRecord
+        {
+            StartedAt = start, EndedAt = start.AddHours(1),
+            Platforms =
+            [
+                new()
+                {
+                    Platform = StreamingPlatform.YouTube, ChannelId = "UC1", StreamId = "abc123",
+                    StartedAt = start, EndedAt = start.AddHours(1), Title = "Вечерний эфир",
+                },
+            ],
+        };
+        Assert.That(store.TryAppend(broadcast), Is.True);
+        var online = new StreamWentOnline(StreamingPlatform.YouTube, "YouTube", null);
+        await bus.PublishAsync(online);
+
+        Assert.That(tile.Items.OfType<ChatFeedStreamDividerItemViewModel>().Single().Label, Does.Contain("Вечерний эфир"));
+        await tile.OpenRecordingCommand.ExecuteAsync(row);
+        Assert.That(launcher.Opened, Is.EqualTo(new[] { "https://www.youtube.com/watch?v=abc123&t=42s" }));
+
+        Assert.That(store.TrySetHidden(broadcast.Id, true), Is.True);
+        await bus.PublishAsync(online);
+        Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Single(), Is.SameAs(row));
+        Assert.That(tile.Items.OfType<ChatFeedStreamDividerItemViewModel>().Any(d => d.IsStreamBoundary), Is.False);
+        Assert.That(tile.OpenRecordingCommand.CanExecute(row), Is.False);
+    }
+
+    [Test]
     public void MultiplatformChatTile_InsertsStreamAndDateDividersAcrossStreams()
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-div.json"));
         var historySettings = new StaticHistorySettings(new ChatSettings { ShowHistoryInApp = true });
-        using var history = new ChatHistoryManager(settings, bus, historySettings);
+        var clock = new Support.ManualTimeProvider();
+        using var history = new ChatHistoryManager(settings, bus, historySettings, timeProvider: clock);
 
         var stream1 = Guid.NewGuid();
         var stream2 = Guid.NewGuid();
-        var t1 = new DateTime(2026, 11, 21, 15, 0, 0, DateTimeKind.Utc);
-        var t2 = new DateTime(2026, 11, 23, 15, 0, 0, DateTimeKind.Utc);
+        var t2 = clock.GetUtcNow().UtcDateTime.AddHours(-1);
+        var t1 = t2.AddDays(-2);
 
         history.AddMessage(new ChatMessageData
         {
@@ -339,10 +386,11 @@ internal sealed class ChatImprovementsWpfTests
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-cap.json"));
         var historySettings = new StaticHistorySettings(new ChatSettings { ShowHistoryInApp = true });
-        using var history = new ChatHistoryManager(settings, bus, historySettings);
+        var clock = new Support.ManualTimeProvider();
+        using var history = new ChatHistoryManager(settings, bus, historySettings, timeProvider: clock);
 
         var streamId = Guid.NewGuid();
-        var start = new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc);
+        var start = clock.GetUtcNow().UtcDateTime.AddHours(-1);
         for (var i = 0; i < MultiplatformChatTileViewModel.MaxFeedItems; i++)
         {
             history.AddMessage(new ChatMessageData
@@ -370,7 +418,7 @@ internal sealed class ChatImprovementsWpfTests
         }
 
         // Verify moderation in one YouTube session does not delete another YouTube session of same user
-        using var ytHistory = new ChatHistoryManager(settings, bus, historySettings);
+        using var ytHistory = new ChatHistoryManager(settings, bus, historySettings, timeProvider: clock);
         var scope1 = ChatHistoryScope.ForYouTube("UC1", "live-1", "YT");
         var scope2 = ChatHistoryScope.ForYouTube("UC1", "live-2", "YT");
         ytHistory.ImportHistory(scope1,

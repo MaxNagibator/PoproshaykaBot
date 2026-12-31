@@ -2,10 +2,12 @@
 
 namespace PoproshaykaBot.Core.YouTube.Chat.Transport;
 
-internal sealed class OfficialGrpcYouTubeLiveChatReader(IYouTubeLiveChatStreamClient streamClient)
+internal sealed class OfficialYouTubeLiveChatStreamReader(
+    IYouTubeLiveChatStreamClient streamClient,
+    YouTubeChatTransportKind transport = YouTubeChatTransportKind.OfficialGrpc)
     : IYouTubeLiveChatReader
 {
-    public YouTubeChatTransportKind TransportKind => YouTubeChatTransportKind.OfficialGrpc;
+    public YouTubeChatTransportKind TransportKind => transport;
 
     public bool IsServerStream => true;
 
@@ -33,7 +35,7 @@ internal sealed class OfficialGrpcYouTubeLiveChatReader(IYouTubeLiveChatStreamCl
 
         if (string.IsNullOrWhiteSpace(target.LiveChatId))
         {
-            throw new ArgumentException("Требуется LiveChatId для чтения официального gRPC-потока.", nameof(target));
+            throw new ArgumentException("Требуется LiveChatId для потокового чтения чата YouTube.", nameof(target));
         }
 
         if (maxBatches is <= 0)
@@ -41,7 +43,7 @@ internal sealed class OfficialGrpcYouTubeLiveChatReader(IYouTubeLiveChatStreamCl
             return EmptyBatchesAsync();
         }
 
-        var pageToken = cursor is { Transport: YouTubeChatTransportKind.OfficialGrpc or YouTubeChatTransportKind.OfficialRest }
+        var pageToken = cursor is not null && cursor.Transport.IsOfficial()
             && !string.IsNullOrWhiteSpace(cursor.Value)
             ? cursor.Value
             : null;
@@ -59,7 +61,7 @@ internal sealed class OfficialGrpcYouTubeLiveChatReader(IYouTubeLiveChatStreamCl
 
         await foreach (var batch in streamClient.StreamBatchesAsync(liveChatId, pageToken, cancellationToken).ConfigureAwait(false))
         {
-            yield return NormalizeBatch(batch, YouTubeChatTransportKind.OfficialGrpc);
+            yield return NormalizeBatch(batch, transport);
             yielded++;
 
             if (maxBatches is not null && yielded >= maxBatches.Value)

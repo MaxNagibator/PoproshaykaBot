@@ -41,7 +41,7 @@ internal sealed class CompositeYouTubeLiveChatReaderTests
             timeProvider: clock);
 
         var grpcCalls = 0;
-        var grpc = new OfficialGrpcYouTubeLiveChatReader(new StubStreamClient((_, ct) =>
+        var grpc = new OfficialYouTubeLiveChatStreamReader(new StubStreamClient((_, ct) =>
         {
             grpcCalls++;
             return SingleBatch(new([CreateOfficialItem("off-1", clock.UtcNow)], "off-tok-1", TimeSpan.FromSeconds(5), null), ct);
@@ -87,7 +87,7 @@ internal sealed class CompositeYouTubeLiveChatReaderTests
         var innerTube = new InnerTubeYouTubeLiveChatReader(
             new InnerTubeLiveChatClient(new SingleHandlerHttpClientFactory(handler)),
             timeProvider: clock);
-        var grpc = new OfficialGrpcYouTubeLiveChatReader(new StubStreamClient((_, ct) =>
+        var grpc = new OfficialYouTubeLiveChatStreamReader(new StubStreamClient((_, ct) =>
             SingleBatch(new([], null, TimeSpan.FromSeconds(5), null), ct)));
         var rest = new OfficialRestYouTubeLiveChatReader(new StubPollingClient((_, _) =>
             Task.FromResult(new YouTubeLiveChatBatch([], null, TimeSpan.FromSeconds(5), null))), clock);
@@ -131,7 +131,7 @@ internal sealed class CompositeYouTubeLiveChatReaderTests
         using var handler = new QueueHttpMessageHandler((_, _) => throw new InvalidOperationException());
         var clock = new TestTimeProvider();
         var innerTube = new InnerTubeYouTubeLiveChatReader(new InnerTubeLiveChatClient(new SingleHandlerHttpClientFactory(handler)), timeProvider: clock);
-        var grpc = new OfficialGrpcYouTubeLiveChatReader(new StubStreamClient((_, ct) =>
+        var grpc = new OfficialYouTubeLiveChatStreamReader(new StubStreamClient((_, ct) =>
             SingleBatch(new([CreateOfficialItem("LCC.1", clock.UtcNow)], "off-1", TimeSpan.FromSeconds(5), null), ct)));
         var rest = new OfficialRestYouTubeLiveChatReader(new StubPollingClient((_, _) => Task.FromResult(new YouTubeLiveChatBatch([], null, TimeSpan.FromSeconds(5), null))), clock);
 
@@ -159,7 +159,7 @@ internal sealed class CompositeYouTubeLiveChatReaderTests
         using var handler = new QueueHttpMessageHandler((_, _) => throw new InvalidOperationException());
         var clock = new TestTimeProvider();
         var innerTube = new InnerTubeYouTubeLiveChatReader(new InnerTubeLiveChatClient(new SingleHandlerHttpClientFactory(handler)), timeProvider: clock);
-        var grpc = new OfficialGrpcYouTubeLiveChatReader(new StubStreamClient((_, ct) => SingleBatch(new([], null, TimeSpan.FromSeconds(5), null), ct)));
+        var grpc = new OfficialYouTubeLiveChatStreamReader(new StubStreamClient((_, ct) => SingleBatch(new([], null, TimeSpan.FromSeconds(5), null), ct)));
         var rest = new OfficialRestYouTubeLiveChatReader(new StubPollingClient((_, _) => Task.FromResult(new YouTubeLiveChatBatch([], null, TimeSpan.FromSeconds(5), null))), clock);
 
         var composite = new CompositeYouTubeLiveChatReader(innerTube, grpc, rest, clock);

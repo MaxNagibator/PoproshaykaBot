@@ -11,7 +11,8 @@ public sealed record FirstRunImportSummary(
     string Headline,
     IReadOnlyList<FirstRunSummaryItem> TransferredItems,
     IReadOnlyList<FirstRunSummaryItem> AttentionItems,
-    bool IsPartial);
+    bool IsPartial,
+    bool RequiresTwitchSetup = false);
 
 public static class LegacyImportText
 {
@@ -34,6 +35,7 @@ public static class LegacyImportText
         [SettingsFileNames.ObsChatFileName] = "Оформление чата для OBS",
         [SettingsFileNames.ObsIntegrationFileName] = "Подключение к OBS",
         [SettingsFileNames.PollsFileName] = "Профили голосований",
+        [SettingsFileNames.AutomaticMessagesFileName] = "Правила автосообщений",
         [SettingsFileNames.PlatformLifecycleFileName] = "Автозапуск бота по площадкам",
         [SettingsFileNames.PollsHistoryFileName] = "История голосований",
         [SettingsFileNames.RecentCategoriesFileName] = "Недавние категории",
@@ -316,14 +318,15 @@ public static class LegacyImportText
             attention.Add(new("Файлы с прежними именами", unmigrated, IsWarning: true));
         }
 
-        if (BuildAuthorizationNotice(
+        var authNotice = BuildAuthorizationNotice(
                 result,
                 isSettingsEntry: false,
                 snapshot.TwitchEnabled,
                 snapshot.TwitchBotAuthMissing,
-                youtubeBotRequired: false) is { } authNotice)
+                youtubeBotRequired: false);
+        if (authNotice is not null)
         {
-            attention.Add(new("Вход в Twitch", authNotice, IsWarning: true));
+            attention.Insert(0, new("Вход в Twitch", authNotice, IsWarning: true));
         }
 
         var hasPartialFailures = result.Failures.Count > 0 || result.UnmigratedLegacyFiles.Count > 0;
@@ -334,7 +337,7 @@ public static class LegacyImportText
                 ? "Данные перенесены, есть заметки по настройке"
                 : "Данные успешно перенесены";
 
-        return new(headline, transferred, attention, isPartial);
+        return new(headline, transferred, attention, isPartial, RequiresTwitchSetup: authNotice is not null);
     }
 
     private static void AddBroadcastProfilesSummary(

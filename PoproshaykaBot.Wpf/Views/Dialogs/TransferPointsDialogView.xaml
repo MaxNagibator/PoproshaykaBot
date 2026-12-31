@@ -8,9 +8,8 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance vm:TransferPointsDialogViewModel}"
              MinWidth="540"
-             MinHeight="480"
              Width="660"
-             Height="620">
+             MaxHeight="620">
     <UserControl.Resources>
         <Style x:Key="TransferStatusText"
                TargetType="TextBlock">
@@ -63,10 +62,10 @@
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="3*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="4*" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -77,136 +76,125 @@
                    TextWrapping="Wrap"
                    Margin="0,0,0,14" />
 
-        <Grid Grid.Row="1"
-              Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+        <ScrollViewer Grid.Row="1"
+                      AutomationProperties.Name="Параметры переноса"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <Grid
+                      Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0">
-                <TextBlock Text="Источник"
-                           FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                           Margin="0,0,0,4" />
-                <ComboBox ItemsSource="{Binding SourceOptions}"
-                          SelectedItem="{Binding SelectedSource, Mode=TwoWay}"
-                          DisplayMemberPath="Label"
-                          IsEnabled="{Binding CanEditOptions}"
-                          AutomationProperties.Name="Источник переноса баллов" />
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Источник"
+                                   FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                   Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding SourceOptions}"
+                                  SelectedItem="{Binding SelectedSource, Mode=TwoWay}"
+                                  DisplayMemberPath="Label"
+                                  IsEnabled="{Binding CanEditOptions}"
+                                  AutomationProperties.Name="Источник переноса баллов" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Целевой канал"
+                                   FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                   Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding TargetOptions}"
+                                  SelectedItem="{Binding SelectedTarget, Mode=TwoWay}"
+                                  DisplayMemberPath="Label"
+                                  IsEnabled="{Binding CanEditOptions}"
+                                  AutomationProperties.Name="Целевой канал переноса баллов" />
+                    </StackPanel>
+                </Grid>
+
+                <Grid
+                      Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0"
+                            Padding="12"
+                            CornerRadius="{DynamicResource Radius.M}"
+                            Background="{DynamicResource Bg.SurfaceAlt}"
+                            BorderBrush="{DynamicResource Border.Subtle}"
+                            BorderThickness="1">
+                        <StackPanel IsEnabled="{Binding CanEditOptions}">
+                            <TextBlock Text="Кого перенести"
+                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                       Margin="0,0,0,6" />
+                            <RadioButton GroupName="TransferScope"
+                                         IsChecked="{Binding IsScopeAll, Mode=TwoWay}"
+                                         Margin="0,0,0,4">
+                                <TextBlock Text="Все пользователи источника" TextWrapping="Wrap" />
+                            </RadioButton>
+                            <RadioButton GroupName="TransferScope"
+                                         IsChecked="{Binding IsScopeFiltered, Mode=TwoWay}"
+                                         IsEnabled="{Binding CanUseFilteredScope}"
+                                         Margin="0,0,0,4">
+                                <TextBlock Text="Текущий отфильтрованный список" TextWrapping="Wrap" />
+                            </RadioButton>
+                            <RadioButton GroupName="TransferScope"
+                                         IsChecked="{Binding IsScopeSelected, Mode=TwoWay}">
+                                <TextBlock Text="Выбранные вручную" TextWrapping="Wrap" />
+                            </RadioButton>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2"
+                            Padding="12"
+                            CornerRadius="{DynamicResource Radius.M}"
+                            Background="{DynamicResource Bg.SurfaceAlt}"
+                            BorderBrush="{DynamicResource Border.Subtle}"
+                            BorderThickness="1">
+                        <StackPanel IsEnabled="{Binding CanEditOptions}">
+                            <TextBlock Text="Состав переноса"
+                                       FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                                       Margin="0,0,0,6" />
+                            <RadioButton GroupName="TransferMode"
+                                         IsChecked="{Binding IsModeAllCounters, Mode=TwoWay}"
+                                         Margin="0,0,0,4">
+                                <TextBlock Text="Все счётчики (сообщения, бонусы и штрафы)" TextWrapping="Wrap" />
+                            </RadioButton>
+                            <RadioButton GroupName="TransferMode"
+                                         IsChecked="{Binding IsModeAdjustmentsOnly, Mode=TwoWay}">
+                                <TextBlock Text="Только бонусы и штрафы" TextWrapping="Wrap" />
+                            </RadioButton>
+                            <TextBlock Text="Кросс-платформенный перенос идёт по связанным аккаунтам."
+                                       FontSize="{DynamicResource Font.Size.Caption}"
+                                       Foreground="{DynamicResource Fg.Muted}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,8,0,0"
+                                       Visibility="{Binding IsCrossPlatform, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </StackPanel>
+        </ScrollViewer>
 
-            <StackPanel Grid.Column="2">
-                <TextBlock Text="Целевой канал"
-                           FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                           Margin="0,0,0,4" />
-                <ComboBox ItemsSource="{Binding TargetOptions}"
-                          SelectedItem="{Binding SelectedTarget, Mode=TwoWay}"
-                          DisplayMemberPath="Label"
-                          IsEnabled="{Binding CanEditOptions}"
-                          AutomationProperties.Name="Целевой канал переноса баллов" />
-            </StackPanel>
-        </Grid>
+        <WrapPanel Grid.Row="2"
+                   HorizontalAlignment="Right"
+                   Margin="0,4,0,4"
+                   Visibility="{Binding IsManualSelection, Converter={StaticResource BoolToVisibility}}">
+            <Button Content="Выбрать всех"
+                    Style="{StaticResource Button.Ghost}"
+                    Command="{Binding SelectAllUsersCommand}"
+                    IsEnabled="{Binding CanEditOptions}"
+                    Margin="0,0,4,0" />
+            <Button Content="Снять выбор"
+                    Style="{StaticResource Button.Ghost}"
+                    Command="{Binding ClearSelectedUsersCommand}"
+                    IsEnabled="{Binding CanEditOptions}" />
+        </WrapPanel>
 
-        <Grid Grid.Row="2"
-              Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <Border Grid.Column="0"
-                    Padding="12"
-                    CornerRadius="{DynamicResource Radius.M}"
-                    Background="{DynamicResource Bg.SurfaceAlt}"
-                    BorderBrush="{DynamicResource Border.Subtle}"
-                    BorderThickness="1">
-                <StackPanel IsEnabled="{Binding CanEditOptions}">
-                    <TextBlock Text="Кого перенести"
-                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                               Margin="0,0,0,6" />
-                    <RadioButton GroupName="TransferScope"
-                                 Content="Все пользователи источника"
-                                 IsChecked="{Binding IsScopeAll, Mode=TwoWay}"
-                                 Margin="0,0,0,4" />
-                    <RadioButton GroupName="TransferScope"
-                                 Content="Текущий отфильтрованный список"
-                                 IsChecked="{Binding IsScopeFiltered, Mode=TwoWay}"
-                                 IsEnabled="{Binding CanUseFilteredScope}"
-                                 Margin="0,0,0,4" />
-                    <RadioButton GroupName="TransferScope"
-                                 Content="Выбранные вручную"
-                                 IsChecked="{Binding IsScopeSelected, Mode=TwoWay}" />
-                </StackPanel>
-            </Border>
-
-            <Border Grid.Column="2"
-                    Padding="12"
-                    CornerRadius="{DynamicResource Radius.M}"
-                    Background="{DynamicResource Bg.SurfaceAlt}"
-                    BorderBrush="{DynamicResource Border.Subtle}"
-                    BorderThickness="1">
-                <StackPanel IsEnabled="{Binding CanEditOptions}">
-                    <TextBlock Text="Состав переноса"
-                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                               Margin="0,0,0,6" />
-                    <RadioButton GroupName="TransferMode"
-                                 Content="Все счётчики (сообщения, бонусы и штрафы)"
-                                 IsChecked="{Binding IsModeAllCounters, Mode=TwoWay}"
-                                 Margin="0,0,0,4" />
-                    <RadioButton GroupName="TransferMode"
-                                 Content="Только бонусы и штрафы"
-                                 IsChecked="{Binding IsModeAdjustmentsOnly, Mode=TwoWay}" />
-                    <TextBlock Text="Кросс-платформенный перенос идёт по связанным аккаунтам."
-                               FontSize="{DynamicResource Font.Size.Caption}"
-                               Foreground="{DynamicResource Fg.Muted}"
-                               TextWrapping="Wrap"
-                               Margin="0,8,0,0"
-                               Visibility="{Binding IsCrossPlatform, Converter={StaticResource BoolToVisibility}}" />
-                </StackPanel>
-            </Border>
-        </Grid>
-
-        <Border Grid.Row="3"
-                Padding="12,10"
-                CornerRadius="{DynamicResource Radius.M}"
-                Background="{DynamicResource Bg.SurfaceAlt}"
-                BorderBrush="{DynamicResource Border.Default}"
-                BorderThickness="1"
-                Margin="0,0,0,10">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center"
-                            Visibility="{Binding IsManualSelection, Converter={StaticResource BoolToVisibility}}">
-                    <Button Content="Выбрать всех"
-                            Style="{StaticResource Button.Ghost}"
-                            Command="{Binding SelectAllUsersCommand}"
-                            IsEnabled="{Binding CanEditOptions}"
-                            Margin="0,0,4,0" />
-                    <Button Content="Снять выбор"
-                            Style="{StaticResource Button.Ghost}"
-                            Command="{Binding ClearSelectedUsersCommand}"
-                            IsEnabled="{Binding CanEditOptions}" />
-                </StackPanel>
-
-                <StackPanel>
-                    <TextBlock Text="{Binding PreviewSummaryText}"
-                               FontWeight="{DynamicResource Font.Weight.SemiBold}"
-                               Foreground="{DynamicResource Fg.Primary}"
-                               TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding PreviewDetailsText}"
-                               FontSize="{DynamicResource Font.Size.Caption}"
-                               Foreground="{DynamicResource Fg.Secondary}"
-                               TextWrapping="Wrap"
-                               Margin="0,2,0,0"
-                               Visibility="{Binding PreviewDetailsText, Converter={StaticResource NullToVisibility}}" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
-
-        <Grid Grid.Row="4">
+        <Grid Grid.Row="3">
             <ListBox ItemsSource="{Binding PreviewUsers}"
                      BorderBrush="{DynamicResource Border.Default}"
                      BorderThickness="1"
@@ -224,6 +212,7 @@
 
                             <CheckBox Grid.Column="0"
                                       IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                      AutomationProperties.Name="{Binding DisplayName}"
                                       VerticalAlignment="Center"
                                       Margin="0,0,8,0"
                                       IsEnabled="{Binding DataContext.CanEditOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -261,6 +250,27 @@
                        VerticalAlignment="Center"
                        Visibility="{Binding HasPreviewUsers, Converter={StaticResource InverseBoolToVisibility}}" />
         </Grid>
+
+        <Border Grid.Row="4"
+                Padding="12,10"
+                CornerRadius="{DynamicResource Radius.M}"
+                Background="{DynamicResource Bg.SurfaceAlt}"
+                BorderBrush="{DynamicResource Border.Default}"
+                BorderThickness="1"
+                Margin="0,10,0,0">
+            <StackPanel>
+                <TextBlock Text="{Binding PreviewSummaryText}"
+                           FontWeight="{DynamicResource Font.Weight.SemiBold}"
+                           Foreground="{DynamicResource Fg.Primary}"
+                           TextWrapping="Wrap" />
+                <TextBlock Text="{Binding PreviewDetailsText}"
+                           FontSize="{DynamicResource Font.Size.Caption}"
+                           Foreground="{DynamicResource Fg.Secondary}"
+                           TextWrapping="Wrap"
+                           Margin="0,2,0,0"
+                           Visibility="{Binding PreviewDetailsText, Converter={StaticResource NullToVisibility}}" />
+            </StackPanel>
+        </Border>
 
         <Border Grid.Row="5"
                 Style="{StaticResource TransferCompletionBorder}"

@@ -1,4 +1,5 @@
 ﻿using KeepShell.Services.Platform;
+using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -8,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace PoproshaykaBot.Wpf.Views;
@@ -85,6 +87,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     private const double TrendLabelGap = 6;
 
     private readonly IClipboardService _clipboard;
+    private readonly DispatcherTimer _chatterAvailabilityTimer;
 
     private bool _sideBySide;
     private bool _layoutApplied;
@@ -105,7 +108,9 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     private double? _detailShare;
     private GridLength? _stackedDetailHeight;
     private StreamHistoryPageViewModel? _viewModel;
+    private StreamSessionChatterRowViewModel? _pressedChatter;
     private INotifyCollectionChanged? _trendCollection;
+    private DispatcherOperation? _sessionScroll;
 
     public StreamHistoryPageView()
         : this(new ClipboardService())
@@ -115,19 +120,33 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     public StreamHistoryPageView(IClipboardService clipboard)
     {
         _clipboard = clipboard;
+        _chatterAvailabilityTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(1),
+        };
+        _chatterAvailabilityTimer.Tick += (_, _) => UpdateVisibleChatterAvailability();
 
         InitializeComponent();
+        ChatterList.IsVisibleChanged += (_, _) => UpdateChatterAvailabilityTimer();
         ApplyScaledFloors();
 
         DataContextChanged += OnDataContextChanged;
         SizeChanged += OnSizeChanged;
         HeaderStack.SizeChanged += OnHeaderOrTableChromeSizeChanged;
         SessionsHeader.SizeChanged += OnHeaderOrTableChromeSizeChanged;
+        SessionsTable.SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged)
+            {
+                QueueTableColumns();
+            }
+        };
         DetailSplit.SizeChanged += OnDetailSplitSizeChanged;
         TrendStrip.SizeChanged += OnTrendGeometryChanged;
         TrendOverlay.SizeChanged += OnTrendGeometryChanged;
         TrendOverlayProbe.SizeChanged += OnTrendGeometryChanged;
         TrendStrip.ItemContainerGenerator.StatusChanged += OnTrendContainersStatusChanged;
+        IsVisibleChanged += OnIsVisibleChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -233,6 +252,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        UpdateChatterAvailabilityTimer();
         FontScaleManager.Changed -= OnFontScaleChanged;
         FontScaleManager.Changed += OnFontScaleChanged;
         ApplyScaledFloors();
@@ -245,25 +265,48 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             AttachTrendCollection(_viewModel.Trend);
             SyncSessionLists(_viewModel);
+            _viewModel.Sessions.CollectionChanged -= OnTableSessionsChanged;
+            _viewModel.Sessions.CollectionChanged += OnTableSessionsChanged;
+            InvalidateTableColumnMinimums();
 
             ScrollToSelection(_viewModel);
             UpdateTrendOverlayLabels();
         }
     }
 
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        _sessionScroll?.Abort();
+        if (!IsVisible || !IsLoaded || _viewModel is null)
+        {
+            return;
+        }
+
+        // Ручное деление панелей действует в пределах одного посещения страницы.
+        UpdateLayoutMode(resetSplit: true);
+        UpdateDetailMode(resetSplit: true);
+        DetailBodyScroll.ScrollToTop();
+        ScrollToSelection(_viewModel);
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _sessionScroll?.Abort();
+        _chatterAvailabilityTimer.Stop();
+        _pressedChatter = null;
         FontScaleManager.Changed -= OnFontScaleChanged;
         DetachTrendCollection();
 
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.Sessions.CollectionChanged -= OnTableSessionsChanged;
         }
     }
 
     private void OnFontScaleChanged(object? sender, double scale)
     {
+        InvalidateTableColumnMinimums();
         ApplyScaledFloors();
         _layoutApplied = false;
         _detailApplied = false;
@@ -307,9 +350,9 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void OnHeaderOrTableChromeSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_layoutApplied && !_sideBySide && _compactStack)
+        if (_layoutApplied && !_sideBySide && e.HeightChanged)
         {
-            UpdateCompactStackedBudget(FontScaleManager.Current);
+            UpdateLayoutMode();
         }
     }
 
@@ -446,7 +489,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         return current.GridUnitType == next.GridUnitType && Math.Abs(current.Value - next.Value) < 0.5;
     }
 
-    private void UpdateDetailMode()
+    private void UpdateDetailMode(bool resetSplit = false)
     {
         var width = DetailSplit.ActualWidth;
 
@@ -461,12 +504,19 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             ? width < DetailSplitWidth * scale
             : width < DetailStackWidth * scale;
 
-        if (_detailApplied && stacked == _detailStacked)
+        if (!resetSplit && _detailApplied && stacked == _detailStacked)
         {
             return;
         }
 
-        RememberDetailSplit();
+        if (resetSplit)
+        {
+            _detailChattersWidth = null;
+        }
+        else
+        {
+            RememberDetailSplit();
+        }
 
         _detailStacked = stacked;
         _detailApplied = true;
@@ -523,7 +573,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         }
     }
 
-    private void UpdateLayoutMode()
+    private void UpdateLayoutMode(bool resetSplit = false)
     {
         var width = ActualWidth;
 
@@ -540,7 +590,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
         var compactStack = ApplyHeightBudget(width, scale, sideBySide);
 
-        if (_layoutApplied && sideBySide == _sideBySide && compactStack == _compactStack)
+        if (!resetSplit && _layoutApplied && sideBySide == _sideBySide && compactStack == _compactStack)
         {
             if (sideBySide)
             {
@@ -554,7 +604,15 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             return;
         }
 
-        RememberSplit();
+        if (resetSplit)
+        {
+            _detailWidth = DetailMinWidth;
+            _detailShare = null;
+        }
+        else
+        {
+            RememberSplit();
+        }
 
         _sideBySide = sideBySide;
         _compactStack = compactStack;
@@ -578,15 +636,29 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         IsSummaryStacked = width < SummarySplitWidth * scale;
 
         var height = ActualHeight;
-        var summaryConstrained = height > 0 && height < SummaryCollapseHeight * scale;
-        SummaryStripMaxHeight = summaryConstrained ? Math.Max(130, height * 0.38) : double.PositiveInfinity;
+        var viewModel = DataContext as StreamHistoryPageViewModel;
+        var headerHeight = HeaderStack.Children.OfType<UIElement>()
+            .Where(child => !ReferenceEquals(child, SummaryStrip))
+            .Sum(child => child.DesiredSize.Height);
+        var remaining = Math.Max(0, height - headerHeight);
+        var listBudget = (2 * CompactRowMinHeight + 56) * scale;
+        var detailBudget = 150 * scale;
+        var trendBudget = (TrendStripCompactHeight + 20) * scale;
+        var summaryBudget = remaining - listBudget - detailBudget - trendBudget;
+        var summaryConstrained = height > 0 && (height < SummaryCollapseHeight * scale
+            || !sideBySide && summaryBudget < (IsSummaryStacked ? 330 : 230) * scale);
+        SummaryStripMaxHeight = summaryConstrained
+            ? Math.Max(130, sideBySide ? height * 0.38 : summaryBudget)
+            : double.PositiveInfinity;
 
-        var compactStack = !sideBySide && height > 0 && height < ConstrainedStackHeight * scale;
+        var compactStack = !sideBySide && height > 0
+            && (height < ConstrainedStackHeight * scale || remaining < listBudget + detailBudget);
 
-        if (DataContext is StreamHistoryPageViewModel viewModel)
+        if (viewModel is not null)
         {
             viewModel.IsSummaryHeightConstrained = summaryConstrained;
-            viewModel.IsTrendAutoHidden = compactStack;
+            viewModel.IsTrendAutoHidden = compactStack
+                || !sideBySide && height > 0 && remaining < listBudget + detailBudget + trendBudget;
         }
 
         return compactStack;
@@ -712,7 +784,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             : Math.Ceiling(tableOverhead + (CompactVisibleRows * MeasureSessionRowHeight()));
         var targetListMin = Math.Max(CompactListRowMinHeight, desiredTableHeight);
 
-        var detailTarget = hasSelection ? CompactDetailRowMinHeight : CompactDetailEmptyMinHeight;
+        var detailTarget = hasSelection ? CompactDetailRowMinHeight * scale : CompactDetailEmptyMinHeight;
         var detailFloor = hasSelection ? CompactDetailCardFloorHeight : CompactDetailEmptyFloorHeight;
 
         var totalHeight = ActualHeight;
@@ -815,17 +887,20 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.Sessions.CollectionChanged -= OnTableSessionsChanged;
         }
 
         DetachTrendCollection();
 
         _viewModel = e.NewValue as StreamHistoryPageViewModel;
         SyncSessionLists(_viewModel);
+        InvalidateTableColumnMinimums();
 
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            _viewModel.Sessions.CollectionChanged += OnTableSessionsChanged;
             AttachTrendCollection(_viewModel.Trend);
             _layoutApplied = false;
             UpdateLayoutMode();
@@ -848,17 +923,22 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         if (e.PropertyName == nameof(StreamHistoryPageViewModel.IsCardsView))
         {
             SyncSessionLists(viewModel);
+            QueueTableColumns();
         }
 
         if (e.PropertyName == nameof(StreamHistoryPageViewModel.IsCardsView)
-            || (_compactStack && e.PropertyName == nameof(StreamHistoryPageViewModel.HasSelection)))
+            || e.PropertyName == nameof(StreamHistoryPageViewModel.HasSelection))
         {
-            _layoutApplied = false;
+            if (e.PropertyName == nameof(StreamHistoryPageViewModel.IsCardsView))
+            {
+                _layoutApplied = false;
+            }
+
             UpdateLayoutMode();
         }
 
-        if (e.PropertyName is nameof(StreamHistoryPageViewModel.SelectedRow)
-            or nameof(StreamHistoryPageViewModel.IsCardsView))
+        if (e.PropertyName is nameof(StreamHistoryPageViewModel.IsCardsView)
+            || (e.PropertyName is nameof(StreamHistoryPageViewModel.SelectedRow) && !viewModel.IsRefreshingRows))
         {
             ScrollToSelection(viewModel);
         }
@@ -1115,22 +1195,25 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void ScrollToSelection(StreamHistoryPageViewModel viewModel)
     {
-        if (viewModel.SelectedRow is not { } row)
+        _sessionScroll?.Abort();
+        if (viewModel.SelectedRow?.Source.Id is not { } id)
         {
             return;
         }
 
-        _ = Dispatcher.BeginInvoke(
+        var list = viewModel.IsCardsView ? SessionCards : SessionsList;
+        ListInsertionAnchor.Cancel(list);
+        _sessionScroll = Dispatcher.BeginInvoke(
             () =>
             {
-                if (viewModel.IsCardsView)
+                _sessionScroll = null;
+                if (!ReferenceEquals(viewModel, _viewModel) || IsLoaded && !list.IsVisible
+                    || viewModel.SelectedRow is not { } row || row.Source.Id != id)
                 {
-                    SessionCards.ScrollIntoView(row);
+                    return;
                 }
-                else
-                {
-                    SessionsList.ScrollIntoView(row);
-                }
+
+                list.ScrollIntoView(row);
             },
             DispatcherPriority.Background);
     }
@@ -1167,17 +1250,6 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         }
 
         viewModel.FilterByGameCommand.Execute(segment);
-    }
-
-    private void OnSessionHiddenClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not MenuItem { DataContext: StreamSessionRowViewModel row }
-            || DataContext is not StreamHistoryPageViewModel viewModel)
-        {
-            return;
-        }
-
-        viewModel.SetSessionHiddenCommand.Execute(row);
     }
 
     private void OnCopySessionCanExecute(object sender, CanExecuteRoutedEventArgs e)
@@ -1252,9 +1324,56 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         return true;
     }
 
+    private void UpdateChatterAvailabilityTimer()
+    {
+        _chatterAvailabilityTimer.IsEnabled = ChatterList.IsLoaded && ChatterList.IsVisible;
+        if (_chatterAvailabilityTimer.IsEnabled)
+        {
+            UpdateVisibleChatterAvailability();
+        }
+    }
+
+    internal void UpdateVisibleChatterAvailability()
+    {
+        if (_viewModel is null || !ChatterList.IsVisible)
+        {
+            return;
+        }
+
+        _viewModel.UpdateChatterAvailability(RealizedChatters(ChatterList));
+    }
+
+    private static IEnumerable<StreamSessionChatterRowViewModel> RealizedChatters(DependencyObject root)
+    {
+        if (root is ListBoxItem { DataContext: StreamSessionChatterRowViewModel row })
+        {
+            yield return row;
+            yield break;
+        }
+
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            foreach (var chatter in RealizedChatters(VisualTreeHelper.GetChild(root, index)))
+            {
+                yield return chatter;
+            }
+        }
+    }
+
+    private void OnChatterRowPressed(object sender, MouseButtonEventArgs e)
+    {
+        _pressedChatter = (sender as ListBoxItem)?.DataContext as StreamSessionChatterRowViewModel;
+    }
+
     private void OnChatterRowActivated(object sender, MouseButtonEventArgs e)
     {
-        OpenChatter(sender);
+        var pressed = _pressedChatter;
+        _pressedChatter = null;
+        if (pressed is not null && sender is ListBoxItem { DataContext: var released }
+            && ReferenceEquals(pressed, released))
+        {
+            _viewModel?.TryOpenChatter(pressed);
+        }
     }
 
     private void OnChatterRowKeyDown(object sender, KeyEventArgs e)
@@ -1264,23 +1383,10 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             return;
         }
 
-        if (OpenChatter(sender))
+        if (sender is ListBoxItem { DataContext: StreamSessionChatterRowViewModel chatter })
         {
             e.Handled = true;
+            _viewModel?.TryOpenChatter(chatter);
         }
-    }
-
-    private bool OpenChatter(object sender)
-    {
-        if (sender is not ListBoxItem { DataContext: StreamSessionChatterRowViewModel chatter }
-            || DataContext is not StreamHistoryPageViewModel viewModel
-            || !chatter.CanOpen)
-        {
-            return false;
-        }
-
-        viewModel.OpenChatterCommand.Execute(chatter);
-
-        return true;
     }
 }

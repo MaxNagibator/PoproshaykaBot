@@ -188,7 +188,7 @@ public partial class ChatOverlayPreviewTileView : UserControl, IView<ChatOverlay
 
     private async Task InitializeWebViewAsync(ChatOverlayPreviewTileViewModel viewModel)
     {
-        if (App.IsGallery || _disposed || !IsVisible)
+        if (App.IsHeadless || _disposed || !IsVisible)
         {
             return;
         }

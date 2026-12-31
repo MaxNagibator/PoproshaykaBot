@@ -49,6 +49,18 @@ public sealed class YouTubeAccountLogin(
     public bool IsScopeSatisfied(IReadOnlySet<string> grantedScopes, string requiredScope) =>
         YouTubeScopes.IsScopeSatisfied(grantedScopes, requiredScope);
 
+    public RoleScopeAssessment EvaluateRoleScopes(PlatformAuthRole role, IReadOnlySet<string> grantedScopes)
+    {
+        if (YouTubeScopes.ContainsRequiredScopes(role, grantedScopes))
+        {
+            return new();
+        }
+
+        return ShouldTreatScopeMismatchAsSessionFailure(role, grantedScopes)
+            ? new(Error: $"не хватает обязательного права {YouTubeScopes.ForceSsl}. Войдите заново.")
+            : new(Warning: "выдано только право чтения (youtube.readonly). Обновление названия и описания трансляции недоступно.");
+    }
+
     public bool TryEvaluateScopeMismatch(
         PlatformAuthRole role,
         string[] expectedScopes,

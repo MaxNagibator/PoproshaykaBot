@@ -11,6 +11,7 @@ internal static class TestResources
 {
     public static Application Ensure()
     {
+        PackScheme.Ensure();
         return EnsureCore(AppResources.All);
     }
 

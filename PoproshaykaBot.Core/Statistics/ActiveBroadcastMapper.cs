@@ -174,6 +174,8 @@ internal static class ActiveBroadcastMapper
                 {
                     StartedAt = interval.StartedAt,
                     EndedAt = interval.EndedAt ?? (lastAlive > interval.StartedAt ? lastAlive : interval.StartedAt),
+                    OpenReason = interval.OpenReason,
+                    CloseReason = interval.EndedAt is null ? ObservationBoundary.LastCheckpoint : interval.CloseReason,
                 }),
                 startedAt,
                 endedAt);
