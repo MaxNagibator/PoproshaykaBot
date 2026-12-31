@@ -412,6 +412,10 @@ public sealed partial class BroadcastProfilesTileViewModel : DashboardTileViewMo
 
         return active.SyncState switch
         {
+            BroadcastProfileSyncState.Drifted when active.DriftDetails is not null =>
+                new($"{active.Name} · расходится с эфиром",
+                    $"Применён профиль «{active.Name}». {active.DriftDetails}",
+                    StatusSeverity.Warning),
             BroadcastProfileSyncState.Drifted when active.DriftedPlatformNames.Count > 0 =>
                 new($"{active.Name} · расходится: {string.Join(", ", active.DriftedPlatformNames)}",
                     $"Применён профиль «{active.Name}», расхождение на: {string.Join(", ", active.DriftedPlatformNames)}",
@@ -435,9 +439,14 @@ public sealed partial class BroadcastProfilesTileViewModel : DashboardTileViewMo
         };
     }
 
+    public string? DriftWarning => Items.Any(item => item.IsApplyInFlight)
+        ? null
+        : Items.FirstOrDefault(item => item.IsActive && item.HasDrift)?.DriftDetails;
+
     private void RefreshHeaderStatus()
     {
         HeaderStatus = DescribeProfileStatus(Items);
+        OnPropertyChanged(nameof(DriftWarning));
     }
 
     [RelayCommand(CanExecute = nameof(CanRetryLastApply))]

@@ -225,14 +225,22 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0"
-                   Text="{Binding UnsavedNotice}"
-                   FontSize="{DynamicResource Font.Size.S}"
-                   Foreground="{DynamicResource State.WarningText}"
-                   TextWrapping="Wrap"
-                   Margin="0,0,0,8"
-                   AutomationProperties.LiveSetting="Polite"
-                   Visibility="{Binding UnsavedNotice, Converter={StaticResource NullToVisibility}}" />
+        <StackPanel Grid.Row="0">
+            <TextBlock x:Name="DriftWarning"
+                       Text="{Binding DriftWarning}"
+                       FontSize="{DynamicResource Font.Size.S}"
+                       Foreground="{DynamicResource State.WarningText}"
+                       Margin="0,0,0,8"
+                       TextWrapping="Wrap"
+                       Visibility="{Binding DriftWarning, Converter={StaticResource NullToVisibility}}" />
+            <TextBlock Text="{Binding UnsavedNotice}"
+                       FontSize="{DynamicResource Font.Size.S}"
+                       Foreground="{DynamicResource State.WarningText}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,8"
+                       AutomationProperties.LiveSetting="Polite"
+                       Visibility="{Binding UnsavedNotice, Converter={StaticResource NullToVisibility}}" />
+        </StackPanel>
 
         <DockPanel Grid.Row="1"
                    LastChildFill="True"
