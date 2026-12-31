@@ -41,6 +41,19 @@ public sealed class PlatformBroadcastProfileSyncTests
         }
     }
 
+    [TestCase("Прохождение #4", "509658", null)]
+    [TestCase("Другой эфир", "509658", "Название отличается")]
+    [TestCase("Прохождение #4", "999", "Категория отличается")]
+    [TestCase("Другой эфир", "999", "Название и категория отличаются")]
+    public void TwitchSync_ReportsEveryDifference(string title, string gameId, string? reason)
+    {
+        var result = BroadcastProfileSyncMatcher.EvaluateTwitch(
+            new() { Title = "Прохождение #{n}", GameId = "509658" },
+            new() { Title = title, GameId = gameId, ViewerCount = 10 });
+        Assert.That(result.Reason, Is.EqualTo(reason));
+        Assert.That(result.State, Is.EqualTo(reason is null ? BroadcastProfileSyncState.Synced : BroadcastProfileSyncState.Drifted));
+    }
+
     [Test]
     public void TwitchApplier_EvaluateSync_Covers_Synced_Template_TitleDrift_GameDrift_And_Pending()
     {

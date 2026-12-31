@@ -205,6 +205,7 @@ public class BroadcastProfilesManager
         }
 
         var drifted = new List<StreamingPlatform>();
+        var reasons = new Dictionary<StreamingPlatform, string>();
         var pending = new List<StreamingPlatform>();
 
         foreach (var platform in targets)
@@ -221,6 +222,8 @@ public class BroadcastProfilesManager
             {
                 case BroadcastProfileSyncState.Drifted:
                     drifted.Add(platform);
+                    if (!string.IsNullOrWhiteSpace(evaluation.Reason))
+                        reasons[platform] = evaluation.Reason;
                     break;
 
                 case BroadcastProfileSyncState.Pending:
@@ -232,7 +235,7 @@ public class BroadcastProfilesManager
 
         if (drifted.Count > 0)
         {
-            return new(BroadcastProfileSyncState.Drifted, drifted, pending);
+            return new(BroadcastProfileSyncState.Drifted, drifted, pending) { DriftReasons = reasons };
         }
 
         if (pending.Count > 0)
