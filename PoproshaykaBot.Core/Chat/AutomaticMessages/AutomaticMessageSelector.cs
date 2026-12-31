@@ -10,13 +10,12 @@ public static class AutomaticMessageSelector
 
         foreach (var rule in rules)
         {
-            if (!rule.Enabled || rule.Trigger != fact.Trigger)
+            if (!MatchesTrigger(rule, fact))
             {
                 continue;
             }
 
-            var matches = MatchesTrigger(rule, fact)
-                && (rule.Otherwise ? rule.AlternativeBlockId is not null : MatchesConditions(rule.Conditions, fact));
+            var matches = rule.Otherwise ? rule.AlternativeBlockId is not null : MatchesConditions(rule.Conditions, fact);
 
             if (matches && (rule.AlternativeBlockId is not { } block || selectedBlocks.Add(block)))
             {
@@ -25,8 +24,11 @@ public static class AutomaticMessageSelector
         }
     }
 
-    private static bool MatchesTrigger(AutomaticMessageRule rule, AutomaticMessageFact fact)
+    internal static bool MatchesTrigger(AutomaticMessageRule rule, AutomaticMessageFact fact)
     {
+        if (!rule.Enabled || rule.Trigger != fact.Trigger)
+            return false;
+
         return rule.Trigger switch
         {
             AutomaticMessageTrigger.ObsOutputStopped => string.Equals(

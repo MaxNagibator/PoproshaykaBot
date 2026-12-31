@@ -295,6 +295,11 @@ public sealed class ObsOutputChannelBinder(
         var channel = settings.Channels.Find(entry => entry.IsConfigured && entry.Platform == StreamingPlatform.YouTube
             && ObsOutputNames.Matches(entry.ObsOutputName, outputName, isPrimaryStream: false));
         var broadcast = channel is null ? null : youtube.GetActiveBroadcast(channel.Key);
+        if (broadcast is not null && !string.Equals(broadcast.ChannelId, channel?.ChannelId, StringComparison.Ordinal))
+        {
+            broadcast = null;
+        }
+
         var fact = new AutomaticMessageFact(AutomaticMessageTrigger.ObsOutputStopped, at,
             automaticMessages.GetActiveProfile(), channel?.Key, broadcast?.LiveChatId, outputName,
             primaryActive && ObsOutputNames.IsPrimaryStreamAlias(twitch?.ObsOutputName),

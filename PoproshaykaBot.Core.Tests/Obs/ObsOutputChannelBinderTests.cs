@@ -39,6 +39,19 @@ public sealed class ObsOutputChannelBinderTests
     public async Task ConfirmedStop_UsesTheBoundEducationChat(
         bool primaryActive, bool sameConnection, string outputName, int expected,
         ChatDeliveryStatus status, AutomaticMessageOutcome expectedOutcome)
+        => await CheckStopAsync(primaryActive, sameConnection, outputName, expected, status, expectedOutcome);
+
+    [TestCase(false, "education", "Привяжите выход OBS")]
+    [TestCase(true, null, "Чат остановленного эфира недоступен")]
+    [TestCase(true, "game", "Чат остановленного эфира недоступен")]
+    public async Task MissingSource_ReportsWhyTheInvitationWasSkipped(bool bound, string? broadcastChannel, string detail)
+        => await CheckStopAsync(true, true, "Образование", 0, ChatDeliveryStatus.Sent,
+            AutomaticMessageOutcome.Skipped, bound, broadcastChannel, detail);
+
+    private async Task CheckStopAsync(
+        bool primaryActive, bool sameConnection, string outputName, int expected,
+        ChatDeliveryStatus status, AutomaticMessageOutcome expectedOutcome,
+        bool bound = true, string? broadcastChannel = "education", string? detail = null)
     {
         var ct = CancellationToken.None;
         var education = new ChannelKey(StreamingPlatform.YouTube, "education");
@@ -49,7 +62,7 @@ public sealed class ObsOutputChannelBinderTests
             [
                 new() { Platform = StreamingPlatform.Twitch, ChannelId = "twitch", IsConfigured = true, ObsOutputName = "primary" },
                 new() { Platform = education.Platform, ChannelId = education.ChannelId, DisplayName = "Образование",
-                    IsConfigured = true, ObsOutputName = "Образование" },
+                    IsConfigured = true, ObsOutputName = bound ? "Образование" : string.Empty },
                 new() { Platform = game.Platform, ChannelId = game.ChannelId, IsConfigured = true, ObsOutputName = "Игра" },
             ];
             settings.Platforms = [new() { Platform = game.Platform, ActiveChannelId = game.ChannelId }];
@@ -66,12 +79,15 @@ public sealed class ObsOutputChannelBinderTests
             ObsOutputName = "Образование",
             Text = message,
             Conditions = new() { RequirePrimaryTwitchOutput = true },
-            Destinations = [new(AutomaticMessageDestinationKind.SourceChat), new(AutomaticMessageDestinationKind.Channel, education)],
+            Destinations = detail is null
+                ? [new(AutomaticMessageDestinationKind.SourceChat), new(AutomaticMessageDestinationKind.Channel, education)]
+                : [new(AutomaticMessageDestinationKind.SourceChat)],
         }));
 
         var youtube = Substitute.For<IYouTubeActiveBroadcastSource>();
-        youtube.GetActiveBroadcast(education).Returns(
-            new YouTubeBroadcastSummary("video-a", education.ChannelId, "Образование", "chat-a", "Live", DateTimeOffset.UnixEpoch));
+        if (broadcastChannel is not null)
+            youtube.GetActiveBroadcast(education).Returns(
+                new YouTubeBroadcastSummary("video-a", broadcastChannel, "Образование", "chat-a", "Live", DateTimeOffset.UnixEpoch));
         var platform = Substitute.For<IChatPlatform>();
         platform.Id.Returns(StreamingPlatform.YouTube);
         platform.IsEnabled.Returns(true);
@@ -108,10 +124,15 @@ public sealed class ObsOutputChannelBinderTests
         });
         _obsClient.Raise("OutputStateChanged", stopped);
         _obsClient.Raise("OutputStateChanged", stopped);
-        if (expected > 0)
+        if (expected > 0 || detail is not null)
         {
             var outcome = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-            Assert.That((outcome.Channel, outcome.Outcome), Is.EqualTo(((ChannelKey?)education, expectedOutcome)));
+            Assert.That((outcome.Channel, outcome.Outcome), Is.EqualTo((bound ? (ChannelKey?)education : null, expectedOutcome)));
+            if (detail is not null)
+            {
+                Assert.That(outcome.Detail, Does.Contain(detail));
+                messenger.DidNotReceiveWithAnyArgs().SendTrackedTo(default!, default!, default, default!);
+            }
         }
 
         messenger.Received(expected).SendTrackedTo(Arg.Is<ChatOrigin>(origin => origin.Channel == education && origin.ChatId == "chat-a"),

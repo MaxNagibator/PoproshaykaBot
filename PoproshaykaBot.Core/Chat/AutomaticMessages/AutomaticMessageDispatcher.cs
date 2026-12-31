@@ -63,7 +63,21 @@ public sealed class AutomaticMessageDispatcher(
             }
         }
 
-        var rules = AutomaticMessageSelector.Select(store.Load().Rules, fact);
+        var saved = store.Load().Rules;
+        var rules = AutomaticMessageSelector.Select(saved, fact);
+        if (fact.Trigger == AutomaticMessageTrigger.ObsOutputStopped)
+        {
+            var matches = rules.ToArray();
+            if (matches.Length == 0)
+            {
+                var configured = saved.Any(rule => AutomaticMessageSelector.MatchesTrigger(rule, fact));
+                logger.LogDebug("Выход OBS «{Output}» остановлен. Автосообщение пропущено. {Reason}",
+                    fact.ObsOutputName, configured ? "Не выполнены условия правила" : "Нет включённого правила для этого выхода");
+                return;
+            }
+
+            rules = matches;
+        }
         var deliveries = rules.SelectMany(rule => DispatchRule(rule, fact, composeLegacySourceReply, timer)).ToArray();
         await Task.WhenAll(deliveries).ConfigureAwait(false);
     }
@@ -90,6 +104,13 @@ public sealed class AutomaticMessageDispatcher(
             yield break;
         }
 
+        if (fact.Trigger == AutomaticMessageTrigger.ObsOutputStopped && fact.SourceChannel is null
+            && rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.SourceChat))
+        {
+            yield return ReportAsync(rule, fact, null, $"Выход OBS «{fact.ObsOutputName}»",
+                AutomaticMessageOutcome.Skipped, "Привяжите выход OBS к каналу YouTube для отправки в его чат.");
+        }
+
         var channels = rule.Destinations.SelectMany(destination =>
             ResolveChannels(destination, fact, rule.Unavailable == AutomaticMessageUnavailable.WaitForChat)).Distinct().ToArray();
         var includesOverlay = rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.Overlay);
@@ -110,6 +131,13 @@ public sealed class AutomaticMessageDispatcher(
         }).ToArray();
         foreach (var (channel, streamId, origin) in routes)
         {
+            if (fact.Trigger == AutomaticMessageTrigger.ObsOutputStopped && channel == fact.SourceChannel && origin is null)
+            {
+                yield return ReportAsync(rule, fact, channel, catalog.ResolveDisplayName(channel) ?? channel.ChannelId,
+                    AutomaticMessageOutcome.Skipped, "Чат остановленного эфира недоступен. Проверьте привязку выхода OBS и доступ к чату.");
+                continue;
+            }
+
             yield return SendAsync(new(rule, fact, channel, streamId, timer is null ? text : Render(channel.Platform),
                     evt.SendCategory, mark, timer?.ChatResult, overlayAfterTimerDelivery ? PublishAfterChatAsync : null), origin,
                 mayWait: rule.Unavailable == AutomaticMessageUnavailable.WaitForChat);
