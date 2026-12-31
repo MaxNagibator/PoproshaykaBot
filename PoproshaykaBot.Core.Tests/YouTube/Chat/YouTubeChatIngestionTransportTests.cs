@@ -50,9 +50,12 @@ namespace PoproshaykaBot.Core.Tests.YouTube.Chat;
 [TestFixture]
 public sealed class YouTubeChatIngestionTransportTests : YouTubeChatIngestionTestFixture
 {
-    [Test]
-    public async Task Idle_rest_fallback_reduces_requests_and_resumes_at_the_server_interval()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Idle_rest_fallback_reduces_requests_and_resumes_at_the_server_interval(bool wakeEveryFiveSeconds)
     {
+        var received = new List<RawChatMessageReceived>();
+        using var sub = _eventBus.Subscribe<RawChatMessageReceived>(received.Add);
         var stream = new FakeStreamClient(_ => throw new YouTubeApiException(YouTubeApiErrorKind.TransportUnsupported, "HTTP/2 blocked"));
         var calls = 0;
         var active = false;
@@ -68,11 +71,13 @@ public sealed class YouTubeChatIngestionTransportTests : YouTubeChatIngestionTes
         using var ingestion = CreateIngestion(stream, poll);
         await ingestion.RunSingleIterationAsync(CancellationToken.None);
         var end = _clock.UtcNow.AddMinutes(5);
+        var nextRead = _clock.UtcNow;
         while (_clock.UtcNow < end)
         {
             var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
             Assert.That(delay, Is.GreaterThanOrEqualTo(serverInterval));
-            _clock.UtcNow += delay;
+            nextRead = _clock.UtcNow + delay;
+            _clock.UtcNow += wakeEveryFiveSeconds ? serverInterval : delay;
         }
 
         await TestContext.Out.WriteLineAsync($"REST calls in 5 minutes: {calls}");
@@ -80,8 +85,10 @@ public sealed class YouTubeChatIngestionTransportTests : YouTubeChatIngestionTes
         Assert.That(status.TransportTime![YouTubeChatTransport.RestPolling], Is.GreaterThanOrEqualTo(TimeSpan.FromMinutes(5)));
         Assert.That(status.TransportReasons!["gRPC.TransportUnsupported"], Is.EqualTo(1));
         Assert.That(calls, Is.LessThanOrEqualTo(13));
+        _clock.UtcNow = nextRead;
         active = true;
         Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(serverInterval));
+        Assert.That(received, Has.Count.EqualTo(1));
         var afterMessage = calls;
         Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(serverInterval));
         Assert.That(calls, Is.EqualTo(afterMessage));
@@ -89,6 +96,34 @@ public sealed class YouTubeChatIngestionTransportTests : YouTubeChatIngestionTes
         active = false;
         serverInterval = TimeSpan.FromSeconds(45);
         Assert.That(await ingestion.RunSingleIterationAsync(CancellationToken.None), Is.EqualTo(serverInterval));
+    }
+
+    [Test]
+    public async Task Repeated_short_streams_keep_the_reconnect_delay_across_early_wakeups()
+    {
+        var calls = 0;
+        var stream = new FakeStreamClient(_ =>
+        {
+            calls++;
+            return [];
+        });
+        using var ingestion = CreateIngestion(stream, new FakePollingClient((_, _) => throw new AssertionException("REST")));
+
+        foreach (var seconds in new[] { 2, 2, 5, 15, 30 })
+        {
+            var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+            Assert.That(delay, Is.EqualTo(TimeSpan.FromSeconds(seconds)));
+            if (seconds >= 5)
+            {
+                var previous = calls;
+                _clock.UtcNow += TimeSpan.FromSeconds(1);
+                delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+                Assert.That(calls, Is.EqualTo(previous));
+                Assert.That(delay, Is.EqualTo(TimeSpan.FromSeconds(seconds - 1)));
+            }
+            _clock.UtcNow += delay;
+        }
+        Assert.That(calls, Is.EqualTo(5));
     }
 
     [Test]

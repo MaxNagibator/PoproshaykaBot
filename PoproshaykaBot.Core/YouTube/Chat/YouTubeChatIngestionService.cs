@@ -54,6 +54,7 @@ internal sealed class YouTubeChatIngestionService
     private readonly YouTubeChatConnectionStatus _status;
     private readonly YouTubeChatReadSession _readSession;
     private readonly YouTubeChatBatchProcessor _batchProcessor;
+    private readonly Func<YouTubeChatTransportKind, TimeSpan, TimeSpan>? _idleSchedule;
 
     private readonly Lock _sync = new();
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
@@ -123,7 +124,8 @@ internal sealed class YouTubeChatIngestionService
         TimeProvider timeProvider,
         ILogger<YouTubeChatIngestionService> logger,
         YouTubeSettingsStore? settingsStore = null,
-        IYouTubeSentMessageTracker? sentMessageTracker = null)
+        IYouTubeSentMessageTracker? sentMessageTracker = null,
+        Func<YouTubeChatTransportKind, TimeSpan, TimeSpan>? idleSchedule = null)
         : this(
             CreateOfficialCompositeReader(streamClient, pollingClient, timeProvider),
             mapper,
@@ -138,6 +140,7 @@ internal sealed class YouTubeChatIngestionService
             settingsStore,
             sentMessageTracker)
     {
+        _idleSchedule = idleSchedule;
     }
 
     public string Name => "Чтение чата YouTube";
@@ -719,7 +722,7 @@ internal sealed class YouTubeChatIngestionService
 
             idleStream &= cursor.LastBatchWasIdle;
             lastPollingInterval = selectedTransport == YouTubeChatTransportKind.OfficialRest
-                ? GetIdleInterval(batch.PollingInterval, cursor.IdleRestPages)
+                ? GetIdleInterval(selectedTransport, batch.PollingInterval, cursor.IdleRestPages)
                 : batch.PollingInterval;
             _status.RecordTransportBatch(lastPollingInterval,
                 lastPollingInterval > MinimumRestInterval && lastPollingInterval > batch.PollingInterval);
@@ -730,10 +733,10 @@ internal sealed class YouTubeChatIngestionService
                 break;
             }
 
-            if (selectedTransport == YouTubeChatTransportKind.OfficialRest && batch.PollingInterval > TimeSpan.Zero)
+            if (selectedTransport == YouTubeChatTransportKind.OfficialRest)
             {
-                // События авторизации и настроек прерывают ожидание, но не отменяют минимум YouTube.
-                _officialRetry = new(broadcast, session, _timeProvider.GetUtcNow() + batch.PollingInterval);
+                // Пробуждение из-за настроек или авторизации не отменяет паузу пустого чата.
+                _officialRetry = new(broadcast, session, _timeProvider.GetUtcNow() + lastPollingInterval);
             }
         }
 
@@ -758,6 +761,7 @@ internal sealed class YouTubeChatIngestionService
             if (rapidCloses >= 3)
             {
                 var index = Math.Clamp(rapidCloses - 3, 0, RapidCloseDelays.Length - 1);
+                _officialRetry = new(broadcast, session, now + RapidCloseDelays[index]);
                 return new(RapidCloseDelays[index], RefreshSnapshot: false);
             }
 
@@ -768,7 +772,8 @@ internal sealed class YouTubeChatIngestionService
             {
                 cursor.IdleOfficialStreams = previousIdleStreams + 1;
                 var previousInterval = streamInterval;
-                streamInterval = GetIdleInterval(streamInterval, cursor.IdleOfficialStreams);
+                streamInterval = GetIdleInterval(selectedTransport, streamInterval, cursor.IdleOfficialStreams);
+                _officialRetry = new(broadcast, session, now + streamInterval);
                 _status.RecordTransportBatch(streamInterval, streamInterval > previousInterval);
             }
             var remainingFloor = MinimumStreamReconnectFloor - elapsed;
@@ -782,7 +787,7 @@ internal sealed class YouTubeChatIngestionService
             RefreshSnapshot: false);
     }
 
-    private static TimeSpan GetIdleInterval(TimeSpan serverInterval, int idleReads)
+    private TimeSpan GetIdleInterval(YouTubeChatTransportKind transport, TimeSpan serverInterval, int idleReads)
     {
         var floor = idleReads switch
         {
@@ -791,7 +796,8 @@ internal sealed class YouTubeChatIngestionService
             3 => TimeSpan.FromSeconds(20),
             _ => TimeSpan.FromSeconds(30)
         };
-        return serverInterval > floor ? serverInterval : floor;
+        var interval = _idleSchedule?.Invoke(transport, floor) ?? floor;
+        return serverInterval > interval ? serverInterval : interval;
     }
 
     private static CompositeYouTubeLiveChatReader CreateOfficialCompositeReader(

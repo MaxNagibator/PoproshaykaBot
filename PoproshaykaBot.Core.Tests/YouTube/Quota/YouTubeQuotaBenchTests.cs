@@ -198,7 +198,12 @@ public sealed class YouTubeQuotaBenchTests : YouTubeChatIngestionTestFixture
                     Assert.That(token, Is.EqualTo(expectedToken));
                     rest++;
                     return Task.FromResult(Batch());
-                }));
+                }), idleSchedule: cap.HasValue ? LimitIdleInterval : null);
+
+            TimeSpan LimitIdleInterval(YouTubeChatTransportKind kind, TimeSpan interval) =>
+                (!onlyGrpc || kind.IsOfficialStream()) && cap is { } seconds && interval.TotalSeconds > seconds
+                    ? TimeSpan.FromSeconds(seconds)
+                    : interval;
 
             var end = start + Duration;
             while (_clock.UtcNow < end)
@@ -209,10 +214,6 @@ public sealed class YouTubeQuotaBenchTests : YouTubeChatIngestionTestFixture
                 if (previousCalls != grpc + rest)
                 {
                     Assert.That(delay, Is.GreaterThanOrEqualTo(Interval));
-                    if (cap.HasValue && (!onlyGrpc || rest == 0) && delay.TotalSeconds > cap.Value)
-                    {
-                        delay = TimeSpan.FromSeconds(cap.Value);
-                    }
                 }
                 _clock.UtcNow += delay;
             }
@@ -297,6 +298,14 @@ public sealed class YouTubeQuotaBenchTests : YouTubeChatIngestionTestFixture
         {
             var delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
             Assert.That(delay.TotalSeconds, Is.EqualTo(seconds));
+            if (delay > Interval)
+            {
+                var previousSequence = sequence;
+                _clock.UtcNow += Interval;
+                delay = await ingestion.RunSingleIterationAsync(CancellationToken.None);
+                Assert.That(sequence, Is.EqualTo(previousSequence));
+                Assert.That(delay.TotalSeconds, Is.EqualTo(seconds - Interval.TotalSeconds));
+            }
             _clock.UtcNow += delay;
         }
         Assert.That(delivered, Has.Count.EqualTo(1));
